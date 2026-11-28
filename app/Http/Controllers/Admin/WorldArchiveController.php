@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Models\User;
 use App\Models\WorldArchive;
+use App\WorldStorage\ArchiveFormat;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DirectUploads;
 use App\WorldStorage\LinkImports;
@@ -15,6 +16,7 @@ use App\WorldStorage\WorldStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -31,9 +33,12 @@ class WorldArchiveController extends Controller
     public function store(Request $request, Server $server, Archives $archives): RedirectResponse
     {
         $request->validate([
-            'archive' => ['required', 'file', 'extensions:zip', 'max:'.((int) config('world_storage.upload_max_mb') * 1024)],
+            'archive' => ['required', 'file', 'max:'.((int) config('world_storage.upload_max_mb') * 1024), function (string $attribute, mixed $value, \Closure $fail): void {
+                if (! $value instanceof UploadedFile || ArchiveFormat::fromName($value->getClientOriginalName()) === null) {
+                    $fail('Upload a .zip or .tar.gz file.');
+                }
+            }],
         ], [
-            'archive.extensions' => 'Upload a .zip file.',
             'archive.max' => 'That zip is over the '.config('world_storage.upload_max_mb').' MB limit.',
             'archive.uploaded' => 'The upload didn\'t arrive: it may be over the server\'s upload limit.',
         ]);

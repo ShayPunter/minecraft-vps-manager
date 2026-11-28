@@ -258,6 +258,20 @@ a real paste would use the machine's clipboard.
   (Nov 28) in `ubuntu:24.04` (curl from a `file://` link, stubbed systemctl/cloud-init/java):
   hash matched `shasum`, files reported, a symlink zip refused with exit 27.
   E2E: `world-import.spec` (`import-admin@example.com`) writes into the fake storage folder.
+  tar.gz worlds (Shay, Nov 28): every way in (upload, direct S3, import folder, link) takes
+  `.zip`, `.tar.gz` or `.tgz` (`App\WorldStorage\ArchiveFormat`: by name, or by the first
+  bytes for uploads and links; links read 4 bytes first and hand them on through
+  `Links\PrefixedStream`). The stored file keeps its ending (`-upload.tar.gz`, `-link.tar.gz`,
+  `ARCHIVE_PATH_PATTERN`) and prepare.sh unpacks by it: `check_tar` (readable, the zip name
+  rules, empty refused, `tar -tvzf` lines must start `-` or `d`, so no symlink, hard link,
+  device or fifo) then `tar -xzf … --no-same-owner --no-same-permissions`. The first stop saves
+  a zip, so a server is on zip from then on. `App\WorldStorage\TarGz` reads uploads without
+  unpacking (ustar, GNU `L` long names, pax `path=`, header checksums; only types 0/7/5 pass)
+  for the rules and the world's own files. Server-pack URLs and .mrpacks stay zip-only.
+  Checked for real (Nov 28): GNU tar in `ubuntu:24.04` made a world (single folder, 190-char
+  path, gnu and pax formats) and symlink/hard link/device/fifo/`../` tarballs; `TarGz` and the
+  real prepare.sh both passed the two worlds (long name kept, run.sh 755, owner minecraft) and
+  refused the five. `TarGzWorldTest` builds its tars by hand; E2E uses `tests/e2e/tar.ts`.
   The ordinary upload form checks the file against `world.browserUploadMaxMb` (min of
   `upload_max_mb` and `browser_upload_max_mb`, 100: Cloudflare's cap) in `<Form :on-before>`
   and says so on `:on-network-error`: Cloudflare cuts a bigger request off mid-upload, which

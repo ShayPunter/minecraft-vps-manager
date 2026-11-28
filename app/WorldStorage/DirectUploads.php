@@ -92,8 +92,10 @@ class DirectUploads
             throw new RuntimeException('Direct uploads need S3 world storage.');
         }
 
-        if (! str_ends_with(strtolower($name), '.zip')) {
-            throw new RuntimeException('Upload a .zip file.');
+        $format = ArchiveFormat::fromName($name);
+
+        if ($format === null) {
+            throw new RuntimeException('Upload a .zip or .tar.gz file.');
         }
 
         if ($size <= 0) {
@@ -107,7 +109,7 @@ class DirectUploads
         $partBytes = $this->partBytes();
         $parts = (int) ceil($size / $partBytes);
         $hours = max(1, (int) config('world_storage.direct_upload_hours'));
-        $path = $this->archives->newPath($server, 'upload.zip');
+        $path = $this->archives->newPath($server, 'upload.'.$format);
 
         try {
             $upload = $this->s3->startUpload($settings, $path, $hours * 3600, $partBytes, $parts);

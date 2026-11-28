@@ -83,8 +83,8 @@ class LinkImportTest extends WorldStorageTestCase
 
         $cases = [
             'https://'.FakeLinkFetcher::HOST.'/missing.zip' => 'The link answered HTTP 404.',
-            $this->link('page.zip', '<!doctype html><title>Sign in to download</title>') => "That link didn't give a zip file (it may be a web page: use the direct download link).",
-            $this->link('tiny.zip', 'PK') => "That link didn't give a zip file (it may be a web page: use the direct download link).",
+            $this->link('page.zip', '<!doctype html><title>Sign in to download</title>') => "That link didn't give a zip or tar.gz file (it may be a web page: use the direct download link).",
+            $this->link('tiny.zip', 'PK') => "That link didn't give a zip or tar.gz file (it may be a web page: use the direct download link).",
             'https://elsewhere.example/world.zip' => "Couldn't find elsewhere.example.",
         ];
 

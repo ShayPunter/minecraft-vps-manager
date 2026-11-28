@@ -2,12 +2,13 @@
 
 namespace App\WorldStorage\Links;
 
+use App\WorldStorage\ArchiveFormat;
 use php_user_filter;
 
 /**
  * A read filter on a link import's download (#6094): counts the bytes as world storage reads
  * them, stops the read once the size cap is passed, and stops it at once when the file
- * doesn't start like a zip (a sharing site's web page instead of the file). The reason is
+ * doesn't start like a zip or tar.gz (a sharing site's web page instead of the file). The reason is
  * left in the LinkProgress it was given, since the reader only sees the read fail.
  *
  * @property LinkProgress $params
@@ -15,8 +16,6 @@ use php_user_filter;
 class CountingFilter extends php_user_filter
 {
     public const NAME = 'mvm.link-count';
-
-    private const ZIP_MAGIC = "PK\x03\x04";
 
     public static function register(): void
     {
@@ -33,8 +32,8 @@ class CountingFilter extends php_user_filter
             if (strlen($progress->head) < 4) {
                 $progress->head .= substr($bucket->data, 0, 4 - strlen($progress->head));
 
-                if (strlen($progress->head) === 4 && $progress->head !== self::ZIP_MAGIC) {
-                    $progress->error = "That link didn't give a zip file (it may be a web page: use the direct download link).";
+                if (strlen($progress->head) === 4 && ArchiveFormat::fromHead($progress->head) === null) {
+                    $progress->error = "That link didn't give a zip or tar.gz file (it may be a web page: use the direct download link).";
 
                     return PSFS_ERR_FATAL;
                 }

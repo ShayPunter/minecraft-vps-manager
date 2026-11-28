@@ -28,7 +28,7 @@ class Archives
     public const IMPORT_FOLDER = 'import';
 
     /** A file name in the import folder that the app (and prepare.sh) can use as it is. */
-    public const IMPORT_NAME_PATTERN = '/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,150}\.zip$/';
+    public const IMPORT_NAME_PATTERN = '/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,150}\.'.ArchiveFormat::SUFFIX_PATTERN.'$/';
 
     /** How many files in an import folder the admin page lists. */
     public const IMPORT_LIST_LIMIT = 50;
@@ -72,7 +72,7 @@ class Archives
         foreach ($paths as $path) {
             $name = basename($path);
 
-            if (in_array($path, $known, true) || ! str_ends_with(strtolower($name), '.zip')) {
+            if (in_array($path, $known, true) || ArchiveFormat::fromName($name) === null) {
                 continue;
             }
 
@@ -109,7 +109,7 @@ class Archives
     public function adoptImport(Server $server, string $name, User $by): WorldArchive
     {
         if (! self::isUsableImportName($name)) {
-            throw new RuntimeException('Rename the file to letters, digits, dots, dashes and underscores (ending .zip) first.');
+            throw new RuntimeException('Rename the file to letters, digits, dots, dashes and underscores (ending .zip, .tar.gz or .tgz) first.');
         }
 
         $path = $this->importFolder($server).'/'.$name;
@@ -180,11 +180,13 @@ class Archives
             throw new RuntimeException('The upload didn\'t arrive.');
         }
 
-        ZipInspector::assertSafe($local);
+        // A zip or a tar.gz, by its first bytes (#tar.gz): stored under its own ending, so
+        // prepare.sh unpacks it the right way. The first stop saves a zip either way.
+        $format = ArchiveFormat::assertSafe($local);
 
         $size = (int) filesize($local);
         $sha256 = (string) hash_file('sha256', $local);
-        $path = $this->newPath($server, 'upload.zip');
+        $path = $this->newPath($server, 'upload.'.$format);
         $disk = $this->storage->disk();
 
         $stream = fopen($local, 'rb');
@@ -211,7 +213,7 @@ class Archives
             throw new RuntimeException("World storage has {$stored} bytes of the {$size} uploaded: nothing was changed.");
         }
 
-        $archive = $this->record($server, $path, $size, $sha256, 'upload', null, $by, ServerFiles::fromZip($local));
+        $archive = $this->record($server, $path, $size, $sha256, 'upload', null, $by, ArchiveFormat::serverFiles($local));
 
         Log::info('World archive uploaded', ['server' => $server->slug, 'archive' => $archive->id, 'size' => $size, 'by' => $by->id]);
 

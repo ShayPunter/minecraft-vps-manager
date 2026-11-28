@@ -145,8 +145,8 @@ class DirectUploadTest extends WorldStorageTestCase
 
         WorldStorageSetting::query()->delete();
         $this->saveS3();
-        $this->actingAs($admin)->postJson('/admin/servers/atm9/world/direct', ['name' => 'w.tar.gz', 'size' => 10])
-            ->assertJson(['error' => 'Upload a .zip file.']);
+        $this->actingAs($admin)->postJson('/admin/servers/atm9/world/direct', ['name' => 'w.rar', 'size' => 10])
+            ->assertJson(['error' => 'Upload a .zip or .tar.gz file.']);
         $this->actingAs($admin)->postJson('/admin/servers/atm9/world/direct', ['name' => 'w.zip', 'size' => 0])
             ->assertJson(['error' => 'That file is empty.']);
         $this->actingAs($admin)->postJson('/admin/servers/atm9/world/direct', ['name' => 'w.zip', 'size' => 1024 ** 3 + 1])
