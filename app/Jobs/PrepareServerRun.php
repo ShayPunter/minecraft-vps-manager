@@ -20,7 +20,7 @@ class PrepareServerRun implements ShouldQueue
 
     public int $tries = 1;
 
-    // Above minecraft.pack_prepare_timeout (#5352), below the queue's retry_after (3600).
+    // Above minecraft.pack_prepare_timeout (#5352), below the queue's retry_after (14700).
     public int $timeout = 2700;
 
     public function __construct(public readonly int $runId)

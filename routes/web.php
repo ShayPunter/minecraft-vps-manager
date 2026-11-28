@@ -92,6 +92,10 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::post('servers/{server}/world/direct', [WorldArchiveController::class, 'startDirect'])->name('servers.world.direct.start');
         Route::post('servers/{server}/world/direct/complete', [WorldArchiveController::class, 'completeDirect'])->name('servers.world.direct.complete');
         Route::post('servers/{server}/world/direct/abort', [WorldArchiveController::class, 'abortDirect'])->name('servers.world.direct.abort');
+        // From a download link, streamed into storage by a queued job (#6094).
+        Route::post('servers/{server}/world/link', [WorldArchiveController::class, 'importLink'])
+            ->middleware('throttle:10,1')
+            ->name('servers.world.link');
         Route::get('servers/{server}/world/{archive}', [WorldArchiveController::class, 'show'])->name('servers.world.show');
 
         // DNS names for servers (#5338). Saving calls Cloudflare, so it's throttled.

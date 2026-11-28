@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\WorldArchive;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DirectUploads;
+use App\WorldStorage\LinkImports;
 use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\UnsafeArchive;
 use App\WorldStorage\WorldStorage;
@@ -155,6 +156,39 @@ class WorldArchiveController extends Controller
         $uploads->abort($server, (string) $request->input('token'));
 
         return response()->json(['ok' => true]);
+    }
+
+    /**
+     * Import from a download link (#6094): a queued job streams it into world storage, and
+     * the page shows its progress (`linkImport`).
+     */
+    public function importLink(Request $request, Server $server, LinkImports $imports): RedirectResponse
+    {
+        $data = $request->validate([
+            'url' => ['required', 'string', 'max:4000'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $imports->start($server, $user, trim($data['url']));
+        } catch (StorageUnavailable|RuntimeException $e) {
+            throw ValidationException::withMessages(['url' => $e->getMessage()]);
+        }
+
+        $status = $imports->status($server);
+        $message = match ($status['state'] ?? null) {
+            'done' => "Imported {$status['file_name']}. {$server->name} starts with it next time, and that start checks it.",
+            'failed' => null,
+            default => "Downloading from {$status['host']} into world storage. This page shows how far it got.",
+        };
+
+        if ($message !== null) {
+            Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
+        }
+
+        return back();
     }
 
     /**

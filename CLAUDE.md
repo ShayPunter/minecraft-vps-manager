@@ -264,6 +264,26 @@ a real paste would use the machine's clipboard.
   12 MB zip in 3 cross-origin PUTs to `adobe/s3mock:5.2.3`, the app completed it, and the
   object's SHA-256 matched. `S3IntegrationTest` covers `completeUpload()` against s3mock.
   E2E: `world-direct-upload.spec` (`direct-admin@example.com`, switches back to SFTP).
+  Link imports (#6094, `App\WorldStorage\LinkImports`): `POST …/world/link` (throttled
+  10/min) queues `ImportWorldFromLink` (`ShouldBeEncrypted`, so the signed link isn't
+  readable in `jobs`; 1 try, `link_import_timeout` 4 h; the database queue's `retry_after`
+  default is now 14700 to stay above it). The job streams the body straight into storage
+  with Flysystem `writeStream` (S3 `part_size` = `s3_part_mb`, so no 48 GB cap from the
+  SDK's 5 MB default), through `Links\CountingFilter` (a read stream filter: counts bytes,
+  stops past `link_max_gb`, refuses a body that doesn't start `PK\x03\x04`, reports progress
+  to the cache every 3 s). Recorded unchecked at `<slug>/…-link.zip`, `source=import`;
+  progress per server in the cache (`linkImport` prop: queued/downloading/done/failed, a
+  download silent for 10 min counts as failed), the page polls it every 3 s. The link is
+  never stored or logged (host only). `Links\PinnedHttpsFetcher` (PHP's https stream
+  wrapper, not Guzzle: curl would buffer the whole body to a temp file): resolves the host
+  once, every address must be `FILTER_FLAG_GLOBAL_RANGE`, connects to that address with
+  `Host` + TLS `peer_name` = the host name, follows ≤5 redirects by hand (each re-checked,
+  dot segments removed). `FakeLinkFetcher` in testing/e2e: `https://fake-links.invalid/<name>`
+  serves `.fake-links/<name>` from the fake storage folder. `PinnedHttpsFetcherTest` runs
+  against `php -S` (test-only `allowPlainLoopback`). Checked for real (Nov 28): GitHub's
+  archive link (302 → codeload, chunked) matched curl byte for byte; localhost,
+  169.254.169.254 and an expired certificate refused; a 160 MB body streamed into s3mock
+  with a 48 MB peak. E2E: `world-link-import.spec` (`link-admin@example.com`).
   `SftpIntegrationTest` runs against CI's `atmoz/sftp` service (`MVM_SFTP_TEST_*`); locally,
   run it in `php:8.4-cli` on a Docker network with `atmoz/sftp:alpine` (no published port).
   `league/flysystem-ftp` needs ext-ftp, which this PC's PHP lacks: `composer` commands here
