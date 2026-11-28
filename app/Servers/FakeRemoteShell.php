@@ -2,6 +2,7 @@
 
 namespace App\Servers;
 
+use App\WorldStorage\ArchiveFormat;
 use App\WorldStorage\WorldStorage;
 use Illuminate\Contracts\Cache\Repository;
 use ZipArchive;
@@ -184,7 +185,7 @@ class FakeRemoteShell implements RemoteShell
         file_put_contents($local, $bytes);
         $report = 'world_sha256='.hash('sha256', $bytes)."\n";
 
-        foreach (ServerFiles::fromZip($local) as $name => $contents) {
+        foreach (ArchiveFormat::serverFiles($local) as $name => $contents) {
             $report .= "mvmfile {$name} ".base64_encode($contents)."\n";
         }
 

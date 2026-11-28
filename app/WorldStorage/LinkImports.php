@@ -6,9 +6,11 @@ use App\Jobs\ImportWorldFromLink;
 use App\Models\Server;
 use App\Models\User;
 use App\WorldStorage\Links\CountingFilter;
+use App\WorldStorage\Links\LinkDownload;
 use App\WorldStorage\Links\LinkFetcher;
 use App\WorldStorage\Links\LinkProgress;
 use App\WorldStorage\Links\LinkRefused;
+use App\WorldStorage\Links\PrefixedStream;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -111,6 +113,30 @@ class LinkImports
                 throw new LinkRefused('The download is bigger than the '.config('world_storage.link_max_gb').' GB limit.');
             }
 
+            // The first bytes say zip or tar.gz, which names the stored file (prepare.sh unpacks
+            // by its ending); PrefixedStream hands them on to storage with the rest.
+            $head = '';
+
+            while (strlen($head) < 4 && ! feof($download->stream)) {
+                $chunk = fread($download->stream, 4 - strlen($head));
+
+                if ($chunk === false || $chunk === '') {
+                    break;
+                }
+
+                $head .= $chunk;
+            }
+
+            $format = ArchiveFormat::fromHead($head);
+
+            if ($format === null) {
+                fclose($download->stream);
+
+                throw new LinkRefused("That link didn't give a zip or tar.gz file (it may be a web page: use the direct download link).");
+            }
+
+            $download = new LinkDownload(PrefixedStream::wrap($download->stream, $head), $download->length);
+
             $this->put($server, ['state' => 'downloading', 'host' => $host, 'bytes' => 0, 'total' => $download->length, 'error' => null, 'file_name' => null]);
 
             $progress = new LinkProgress($this->maxBytes(), fn (int $bytes) => $this->put($server, [
@@ -119,7 +145,7 @@ class LinkImports
             CountingFilter::register();
             stream_filter_append($download->stream, CountingFilter::NAME, STREAM_FILTER_READ, $progress);
 
-            $path = $this->archives->newPath($server, 'link.zip');
+            $path = $this->archives->newPath($server, 'link.'.$format);
             $disk = $this->storage->disk($settings);
 
             try {
@@ -139,7 +165,7 @@ class LinkImports
             }
 
             if ($progress->bytes < 4) {
-                throw new RuntimeException("That link didn't give a zip file (it may be a web page: use the direct download link).");
+                throw new RuntimeException("That link didn't give a zip or tar.gz file (it may be a web page: use the direct download link).");
             }
 
             if ($download->length !== null && $progress->bytes !== $download->length) {

@@ -180,6 +180,6 @@ class PinnedHttpsFetcherTest extends TestCase
         $this->assertSame('The download is bigger than the 0 GB limit.', $big->error);
 
         $page = $read('<!doctype html>', 1000);
-        $this->assertSame("That link didn't give a zip file (it may be a web page: use the direct download link).", $page->error);
+        $this->assertSame("That link didn't give a zip or tar.gz file (it may be a web page: use the direct download link).", $page->error);
     }
 }

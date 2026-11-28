@@ -104,7 +104,9 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
         },
         direct,
     );
-    await expect(direct.getByText('Upload a .zip file.')).toBeVisible();
+    await expect(
+        direct.getByText('Upload a .zip or .tar.gz file.'),
+    ).toBeVisible();
 
     // Back to SFTP, so the specs after this one start and stop with it.
     await page.goto('/admin/world-storage');

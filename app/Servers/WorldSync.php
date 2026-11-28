@@ -7,6 +7,7 @@ use App\Minecraft\Packs\PackPlan;
 use App\Minecraft\Software;
 use App\Models\Server;
 use App\Models\WorldArchive;
+use App\WorldStorage\ArchiveFormat;
 use App\WorldStorage\S3Upload;
 use App\WorldStorage\StorageSettings;
 use InvalidArgumentException;
@@ -42,7 +43,7 @@ class WorldSync
 
     // An archive path: `<slug>/<file>.zip`, as Archives::newPath() makes them, or
     // `<slug>/import/<file>.zip` for an import (#6092, Archives::IMPORT_NAME_PATTERN).
-    public const ARCHIVE_PATH_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/(?:import\/)?[A-Za-z0-9._-]+\.zip$/';
+    public const ARCHIVE_PATH_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/(?:import\/)?[A-Za-z0-9._-]+\.(?:zip|tar\.gz|tgz)$/';
 
     /**
      * The files PrepareServerRun puts on the VPS: the script, and the storage login when a
@@ -161,6 +162,16 @@ class WorldSync
                 bad=$(zipinfo -1 "$1" | grep -E '^/|^[A-Za-z]:|\\|(^|/)\.\.(/|$)' | head -n 1 || true)
                 if [ -n "$bad" ]; then echo "$2 has an entry that would unpack outside the server folder: not unpacking it."; exit 27; fi
                 if zipinfo "$1" | grep -q '^l'; then echo "$2 holds a symbolic link, which isn't allowed: not unpacking it."; exit 27; fi
+            }
+            # check_tar <tar.gz> <what>: the same rules for a tar.gz world (App\WorldStorage\TarGz):
+            # nothing outside the folder, and only plain files and folders (no links, devices).
+            check_tar() {
+                if ! tar -tzf "$1" > "$M/work/names" 2>/dev/null; then echo "$2 isn't a readable tar.gz file."; exit 27; fi
+                bad=$(grep -E '^/|^[A-Za-z]:|\\|(^|/)\.\.(/|$)' "$M/work/names" | head -n 1 || true)
+                if [ -n "$bad" ]; then echo "$2 has an entry that would unpack outside the server folder: not unpacking it."; exit 27; fi
+                if ! [ -s "$M/work/names" ]; then echo "$2 is empty."; exit 27; fi
+                if tar -tvzf "$1" 2>/dev/null | grep -qv '^[-d]'; then echo "$2 holds a link or a special file, which isn't allowed: not unpacking it."; exit 27; fi
+                rm -f "$M/work/names"
             }
 
             SH;
@@ -447,23 +458,25 @@ class WorldSync
                 done
 
                 SH;
+            // A tar.gz world (an upload or import) is unpacked with tar: as root, without the
+            // archive's owners or modes, like unzip. The first stop saves the folder as a zip.
+            $tar = ArchiveFormat::fromName($archive->path) === ArchiveFormat::TAR_GZ;
+            $world = $tar ? '"$M/work/world.tgz"' : '"$M/work/world.zip"';
+            $unpack = $tar
+                ? "check_tar {$world} \"The saved world\"\nmkdir \"\$M/work/unpack\"\ntar -xzf {$world} -C \"\$M/work/unpack\" --no-same-owner --no-same-permissions\n"
+                : "check_zip {$world} \"The saved world\"\nmkdir \"\$M/work/unpack\"\nunzip -q {$world} -d \"\$M/work/unpack\"\n";
             $fetch = self::transferFunctions($storage)
                 .'P='.self::quote($archive->path)."\n"
-                .<<<'SH'
-                fetch "$P" "$M/work/world.zip"
-                size=$(stat -c %s "$M/work/world.zip")
-
-                SH
+                ."fetch \"\$P\" {$world}\n"
+                ."size=\$(stat -c %s {$world})\n\n"
                 ."if [ \"\$size\" != '{$size}' ]; then echo \"The downloaded world is \$size bytes, but {$size} were saved.\"; exit 21; fi\n"
-                .'sum=$(sha256sum "$M/work/world.zip" | cut -d " " -f 1)'."\n"
+                ."sum=\$(sha256sum {$world} | cut -d \" \" -f 1)\n"
                 .$compare
+                ."# A saved world gets the upload rules too (#5527): saves from before then kept links.\n"
+                .$unpack
                 .<<<'SH'
-                # A saved world gets the upload rules too (#5527): saves from before then kept links.
-                check_zip "$M/work/world.zip" "The saved world"
-                mkdir "$M/work/unpack"
-                unzip -q "$M/work/world.zip" -d "$M/work/unpack"
                 # Gone before the copy, so a big world needs two copies of disk, not three (#6092).
-                rm -f "$M/work/world.zip"
+                rm -f "$M/work/world.zip" "$M/work/world.tgz"
                 src="$M/work/unpack"
                 # A zip holding one folder (most modpack server packs): use what's inside it.
                 if [ "$(ls -A "$src" | wc -l)" = 1 ]; then

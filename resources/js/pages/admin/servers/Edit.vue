@@ -289,7 +289,7 @@ function beforeUpload(): boolean {
     }
 
     if (file.size > props.world.browserUploadMaxMb * 1024 * 1024) {
-        uploadError.value = `That zip is ${formatSize(file.size)}, and uploads from the browser stop at ${props.world.browserUploadMaxMb} MB. ${bigWorldHint}`;
+        uploadError.value = `That file is ${formatSize(file.size)}, and uploads from the browser stop at ${props.world.browserUploadMaxMb} MB. ${bigWorldHint}`;
         uploadFile.value!.value = '';
 
         return false;
@@ -568,13 +568,13 @@ defineOptions({
                         data-test="direct-upload"
                     >
                         <Label for="direct-archive"
-                            >Upload a world or modpack (.zip)</Label
+                            >Upload a world or modpack (.zip or .tar.gz)</Label
                         >
                         <input
                             id="direct-archive"
                             ref="directFile"
                             type="file"
-                            accept=".zip,application/zip"
+                            accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"
                             class="sr-only"
                             :disabled="
                                 props.world.running || direct.uploading.value
@@ -633,7 +633,7 @@ defineOptions({
                                 >{{
                                     direct.uploading.value
                                         ? 'Uploading…'
-                                        : 'Choose a .zip and upload'
+                                        : 'Choose a file and upload'
                                 }}</Button
                             >
                             <Button
@@ -660,14 +660,14 @@ defineOptions({
                         v-slot="{ errors, processing, progress }"
                     >
                         <Label for="archive"
-                            >Upload a world or modpack (.zip)</Label
+                            >Upload a world or modpack (.zip or .tar.gz)</Label
                         >
                         <input
                             id="archive"
                             ref="uploadFile"
                             type="file"
                             name="archive"
-                            accept=".zip,application/zip"
+                            accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"
                             class="sr-only"
                             :disabled="props.world.running"
                             @change="uploadPicked"
@@ -707,7 +707,7 @@ defineOptions({
                             >{{
                                 processing
                                     ? 'Uploading…'
-                                    : 'Choose a .zip and upload'
+                                    : 'Choose a file and upload'
                             }}</Button
                         >
                     </Form>
@@ -718,11 +718,11 @@ defineOptions({
                     >
                         <p class="text-sm font-medium">Import a big world</p>
                         <p class="text-sm text-muted-foreground">
-                            Copy the zip to the server's import folder on your
-                            world storage yourself (sftp, rsync or any S3
-                            client), then pick it here. Nothing is copied again:
-                            the next start downloads it from there and checks
-                            it.
+                            Copy the .zip or .tar.gz to the server's import
+                            folder on your world storage yourself (sftp, rsync
+                            or any S3 client), then pick it here. Nothing is
+                            copied again: the next start downloads it from there
+                            and checks it.
                         </p>
                         <p
                             v-if="props.imports?.folder"
@@ -824,9 +824,9 @@ defineOptions({
                             >Import from a download link</Label
                         >
                         <p class="text-sm text-muted-foreground">
-                            An https:// link straight to the zip (a pre-signed
-                            S3 link, your old host's backup link, a direct
-                            Dropbox or Drive link), up to
+                            An https:// link straight to the .zip or .tar.gz (a
+                            pre-signed S3 link, your old host's backup link, a
+                            direct Dropbox or Drive link), up to
                             {{ props.linkMaxGb }} GB. The app downloads it into
                             world storage itself, and the next start checks it.
                             The link isn't kept.

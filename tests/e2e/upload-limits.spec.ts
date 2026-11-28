@@ -1,4 +1,5 @@
 import { expect, logIn, openSection, test, uploadZip } from './fixtures';
+import { tarGz } from './tar';
 import { zip } from './zip';
 
 // The upload form never just does nothing (#6092 follow-up). Its one button opens the file
@@ -44,7 +45,7 @@ test('the upload button picks a file, uploads it, and says why when it cannot', 
     const error = page.locator('[data-test="upload-error"]');
     await expect(page.getByText('Up to 1 MB.')).toBeVisible();
     await expect(page.locator('[data-test="upload-world"]')).toHaveText(
-        'Choose a .zip and upload',
+        'Choose a file and upload',
     );
 
     // Over the browser limit: refused before anything is sent.
@@ -54,7 +55,7 @@ test('the upload button picks a file, uploads it, and says why when it cannot', 
         buffer: zip({ 'world/region.mca': 'x'.repeat(1536 * 1024) }),
     });
     await expect(error).toHaveText(
-        'That zip is 1.5 MB, and uploads from the browser stop at 1 MB. Use "Import a big world" or "Import from a download link" below.',
+        'That file is 1.5 MB, and uploads from the browser stop at 1 MB. Use "Import a big world" or "Import from a download link" below.',
     );
     expect(posts).toEqual([]);
 
@@ -94,4 +95,30 @@ test('the upload button picks a file, uploads it, and says why when it cannot', 
     await expect(
         page.locator('[data-test="server-sections"] [data-section="world"]'),
     ).toHaveAttribute('aria-current', 'page');
+
+    // A .tar.gz goes up too, kept as one (the first stop saves a zip), and its
+    // server.properties fills the form.
+    await uploadZip(page, {
+        name: 'old-host-backup.tar.gz',
+        mimeType: 'application/gzip',
+        buffer: tarGz({
+            'Backup/server.properties': 'motd=From a tarball\n',
+            'Backup/world/level.dat': 'level',
+        }),
+    });
+    await expect(
+        page.getByText(
+            /Uploaded .*-upload\.tar\.gz\. Upload Limits starts with it next time\./,
+        ),
+    ).toBeVisible();
+    await expect(page.locator('[data-test="archives"] li')).toHaveCount(2);
+    await expect(
+        page.locator('[data-test="archives"] li').first(),
+    ).toContainText('-upload.tar.gz');
+    await page.goto('/admin/servers/upload-limits/edit');
+    await openSection(page, 'properties');
+    await expect(page.locator('[data-test="config-source"]')).toContainText(
+        'Filled from the saved world.',
+    );
+    await expect(page.getByLabel('MOTD')).toHaveValue('From a tarball');
 });

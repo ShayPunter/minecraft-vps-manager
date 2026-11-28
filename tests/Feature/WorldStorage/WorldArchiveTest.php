@@ -101,7 +101,7 @@ class WorldArchiveTest extends WorldStorageTestCase
         file_put_contents($fake, 'not a zip');
 
         $this->actingAs($admin)->post('/admin/servers/atm9/world', ['archive' => $this->upload($fake)])
-            ->assertSessionHasErrors(['archive' => 'That file isn\'t a zip archive.']);
+            ->assertSessionHasErrors(['archive' => 'That file isn\'t a zip or tar.gz archive.']);
     }
 
     public function test_upload_needs_storage_set_up_and_the_server_stopped(): void

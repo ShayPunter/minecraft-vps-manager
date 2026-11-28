@@ -74,7 +74,7 @@ one before the VPS is deleted. Servers can't start until world storage is set up
    and `post_max_size` (Forge → server → PHP) and nginx's `client_max_body_size` to match
    `MVM_WORLD_UPLOAD_MAX_MB` (default 4096). Behind Cloudflare (Free/Pro) a browser upload
    over 100 MB fails whatever these say, so the form refuses a bigger file before sending it
-   (`MVM_BROWSER_UPLOAD_MAX_MB`, default 100; raise it on a paid Cloudflare plan). **Bigger worlds:** copy the zip yourself into
+   (`MVM_BROWSER_UPLOAD_MAX_MB`, default 100; raise it on a paid Cloudflare plan). Uploads and imports take `.zip`, `.tar.gz` or `.tgz`; a server is saved as a zip from its first stop on. **Bigger worlds:** copy the file yourself into
    `<base folder>/<server slug>/import/` on world storage (sftp, rsync, or any S3 client
    with the bucket and prefix), then on the server's page press **Look for files** and
    **Use this**. Nothing is copied again: the next start downloads it, checks the zip and

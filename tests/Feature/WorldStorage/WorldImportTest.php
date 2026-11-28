@@ -130,9 +130,9 @@ class WorldImportTest extends WorldStorageTestCase
         $this->putImport('atm9', 'empty.zip', '');
         $this->putImport('other', 'theirs.zip', 'x');
 
-        $rename = 'Rename the file to letters, digits, dots, dashes and underscores (ending .zip) first.';
+        $rename = 'Rename the file to letters, digits, dots, dashes and underscores (ending .zip, .tar.gz or .tgz) first.';
 
-        foreach (['has space.zip', '../other/import/theirs.zip', 'a..zip', '.hidden.zip', 'world.tar.gz', 'sub/x.zip'] as $name) {
+        foreach (['has space.zip', '../other/import/theirs.zip', 'a..zip', '.hidden.zip', 'world.rar', 'sub/x.zip'] as $name) {
             $this->actingAs($admin)->post('/admin/servers/atm9/world/import', ['name' => $name])
                 ->assertSessionHasErrors(['import' => $rename]);
         }
