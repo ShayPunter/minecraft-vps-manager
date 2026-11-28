@@ -147,6 +147,13 @@ class E2ESeeder extends Seeder
             'email' => 'link-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // upload-limits.spec (#6092 follow-up), its own admin for Fortify's login limit.
+        User::factory()->admin()->create([
+            'name' => 'Uma Upload',
+            'email' => 'upload-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

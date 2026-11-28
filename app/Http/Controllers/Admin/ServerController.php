@@ -107,6 +107,7 @@ class ServerController extends Controller
                 'storageProblem' => $storageProblem,
                 'running' => $server->activeRun()->exists(),
                 'uploadMaxMb' => (int) config('world_storage.upload_max_mb'),
+                'browserUploadMaxMb' => min((int) config('world_storage.upload_max_mb'), (int) config('world_storage.browser_upload_max_mb')),
                 // S3 storage (#6093): the browser uploads straight to the bucket instead.
                 'direct' => $direct->available() ? ['maxGb' => (int) config('world_storage.s3_max_world_gb')] : null,
                 'keep' => (int) config('world_storage.keep'),

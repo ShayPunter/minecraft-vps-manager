@@ -45,6 +45,8 @@ const props = defineProps<{
         storageProblem: string | null;
         running: boolean;
         uploadMaxMb: number;
+        // What a browser upload can carry through Cloudflare (#6092 follow-up).
+        browserUploadMaxMb: number;
         direct: { maxGb: number } | null;
         keep: number;
     };
@@ -102,13 +104,51 @@ const directFile = ref<HTMLInputElement | null>(null);
 function startDirectUpload(): void {
     const file = directFile.value?.files?.[0];
 
-    if (file) {
-        void direct.upload(file).then(() => {
-            if (!direct.error.value && directFile.value) {
-                directFile.value.value = '';
-            }
-        });
+    if (!file) {
+        direct.error.value = 'Choose a .zip file first.';
+
+        return;
     }
+
+    void direct.upload(file).then(() => {
+        if (!direct.error.value && directFile.value) {
+            directFile.value.value = '';
+        }
+    });
+}
+
+// The ordinary upload form (#6092 follow-up): Cloudflare cuts a request over 100 MB off
+// mid-upload, which Inertia sees as a network error and shows nothing for. So the size is
+// checked before anything is sent, and a dropped upload says so.
+const uploadError = ref<string | null>(null);
+const uploadFile = ref<HTMLInputElement | null>(null);
+const bigWorldHint =
+    'Use "Import a big world" or "Import from a download link" below.';
+
+function beforeUpload(): boolean {
+    const file = uploadFile.value?.files?.[0];
+
+    if (!file) {
+        uploadError.value = 'Choose a .zip file first.';
+
+        return false;
+    }
+
+    if (file.size > props.world.browserUploadMaxMb * 1024 * 1024) {
+        uploadError.value = `That zip is ${formatSize(file.size)}, and uploads from the browser stop at ${props.world.browserUploadMaxMb} MB. ${bigWorldHint}`;
+
+        return false;
+    }
+
+    uploadError.value = null;
+
+    return true;
+}
+
+function uploadDropped(): boolean {
+    uploadError.value = `The upload didn't reach the app (the connection dropped or the file was too big). ${bigWorldHint}`;
+
+    return false;
 }
 
 const lookingForImports = ref(false);
@@ -382,12 +422,15 @@ defineOptions({
                 v-bind="WorldArchiveController.store.form(props.server.slug)"
                 class="space-y-3"
                 :options="{ preserveScroll: true }"
+                :on-before="beforeUpload"
+                :on-network-error="uploadDropped"
                 reset-on-success
                 v-slot="{ errors, processing, progress }"
             >
                 <Label for="archive">Upload a world or modpack (.zip)</Label>
                 <input
                     id="archive"
+                    ref="uploadFile"
                     type="file"
                     name="archive"
                     accept=".zip,application/zip"
@@ -395,10 +438,9 @@ defineOptions({
                     :disabled="props.world.running"
                 />
                 <p class="text-sm text-muted-foreground">
-                    Up to {{ props.world.uploadMaxMb }} MB. It becomes the
-                    current world: the server folder is unpacked from it on the
-                    next start. Browser uploads over about 100 MB fail behind
-                    Cloudflare: import bigger worlds below.
+                    Up to {{ props.world.browserUploadMaxMb }} MB. It becomes
+                    the current world: the server folder is unpacked from it on
+                    the next start. Bigger worlds: import them below.
                     <template v-if="props.world.running"
                         >Stop the server first.</template
                     >
@@ -409,7 +451,10 @@ defineOptions({
                     max="100"
                     class="w-full"
                 />
-                <InputError :message="errors.archive" />
+                <InputError
+                    :message="uploadError ?? errors.archive"
+                    data-test="upload-error"
+                />
                 <Button
                     type="submit"
                     variant="outline"

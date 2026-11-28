@@ -43,6 +43,11 @@ return [
     // post_max_size (and nginx's client_max_body_size) must allow it too.
     'upload_max_mb' => (int) (env('MVM_WORLD_UPLOAD_MAX_MB') ?: 4096),
 
+    // What a browser upload can carry to the app: Cloudflare (Free/Pro) refuses request
+    // bodies over 100 MB, cutting the upload off. The upload form checks the file against
+    // the smaller of this and upload_max_mb before sending it. Raise it on a paid plan.
+    'browser_upload_max_mb' => max(1, (int) (env('MVM_BROWSER_UPLOAD_MAX_MB') ?: 100)),
+
     // Direct uploads to an S3 bucket (#6093): how long the browser's part links last.
     'direct_upload_hours' => max(1, (int) (env('MVM_DIRECT_UPLOAD_HOURS') ?: 12)),
 

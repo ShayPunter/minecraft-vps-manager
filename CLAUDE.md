@@ -247,6 +247,13 @@ a real paste would use the machine's clipboard.
   (Nov 28) in `ubuntu:24.04` (curl from a `file://` link, stubbed systemctl/cloud-init/java):
   hash matched `shasum`, files reported, a symlink zip refused with exit 27.
   E2E: `world-import.spec` (`import-admin@example.com`) writes into the fake storage folder.
+  The ordinary upload form checks the file against `world.browserUploadMaxMb` (min of
+  `upload_max_mb` and `browser_upload_max_mb`, 100: Cloudflare's cap) in `<Form :on-before>`
+  and says so on `:on-network-error`: Cloudflare cuts a bigger request off mid-upload, which
+  Inertia treats as a network error and shows nothing for (Shay: "clicking the upload button
+  does nothing"). Both upload buttons say "Choose a .zip file first." with no file. E2E sets
+  the limit to 1 MB; `upload-limits.spec` (`upload-admin@example.com`) takes the expected
+  ERR_CONNECTION_RESET out of `consoleErrors` after its simulated cut-off.
   Direct S3 uploads (#6093, `App\WorldStorage\DirectUploads`): with S3 storage the server
   page's upload form (`world.direct`) goes browser → bucket. `POST …/world/direct` (fetch,
   so refusals are a 200 with `error`) starts a multipart upload and returns one signed
