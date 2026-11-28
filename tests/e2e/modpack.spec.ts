@@ -1,4 +1,4 @@
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, openSection, test } from './fixtures';
 
 // Modpacks (#5352). APP_ENV=e2e: Modrinth is the fake (Cobble Pack AAAAAAAA on Fabric,
 // versions 2.0.0 for 26.3 and 1.0.0 for 1.21.11; Forge Frontier BBBBBBBB on NeoForge), so
@@ -44,6 +44,7 @@ test('an admin makes a server from a server-pack URL, then switches it to a Modr
     await expect(page.getByText('Created All the Mods 10.')).toBeVisible();
 
     await page.goto('/admin/servers/atm10/edit');
+    await openSection(page, 'software');
     await expect(page.getByLabel('Software')).toHaveValue('pack_url');
     await expect(page.getByLabel('Server pack URL')).toHaveValue(
         'https://mediafilez.forgecdn.net/files/7012/345/ServerFiles-8.6.zip',
@@ -78,6 +79,7 @@ test('an admin makes a server from a server-pack URL, then switches it to a Modr
 
     // After a reload the picker shows the saved pack and version.
     await page.goto('/admin/servers/atm10/edit');
+    await openSection(page, 'software');
     await expect(page.getByLabel('Software')).toHaveValue('modrinth');
     await expect(page.locator('[data-test="modrinth-picked"]')).toHaveText(
         'Picked: Cobble Pack',

@@ -1,5 +1,5 @@
 import { expect, test as base } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /** Every test fails on a console error or an uncaught page error. */
 export const test = base.extend<{ consoleErrors: string[] }>({
@@ -35,4 +35,31 @@ export async function logIn(
 
 export async function logOut(page: Page): Promise<void> {
     await page.context().clearCookies();
+}
+
+/**
+ * The server edit page shows one section at a time (side menu): open one by its key
+ * (general, machine, software, address, properties, players, files, world).
+ */
+export async function openSection(page: Page, key: string): Promise<void> {
+    const item = page.locator(
+        `[data-test="server-sections"] [data-section="${key}"]`,
+    );
+    await item.click();
+    await expect(item).toHaveAttribute('aria-current', 'page');
+}
+
+/**
+ * Upload a zip the way an admin does: open the World section, press the upload button,
+ * pick the file in the chooser (picking it starts the upload).
+ */
+export async function uploadZip(
+    page: Page,
+    file: { name: string; mimeType: string; buffer: Buffer },
+    scope: Page | Locator = page,
+): Promise<void> {
+    await openSection(page, 'world');
+    const chooser = page.waitForEvent('filechooser');
+    await scope.locator('[data-test="upload-world"]').click();
+    await (await chooser).setFiles(file);
 }

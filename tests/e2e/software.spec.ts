@@ -1,4 +1,4 @@
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, openSection, test } from './fixtures';
 
 // Vanilla / Paper / Fabric servers (#5351). APP_ENV=e2e: the versions come from the fake
 // (26.3, 26.2, 1.21.11; 26.x needs Java 25), so nothing calls Mojang or PaperMC. CX33 is
@@ -29,6 +29,7 @@ test('an admin makes a Paper server, then switches it to Fabric and back to a cu
 
     // The app picked the Java and the memory flags.
     await page.goto('/admin/servers/paper-survival/edit');
+    await openSection(page, 'software');
     await expect(page.getByLabel('Software')).toHaveValue('paper');
     await expect(page.getByLabel('Minecraft version')).toHaveValue('1.21.11');
     await expect(page.locator('[data-test="install-command"]')).toHaveText(
@@ -47,6 +48,7 @@ test('an admin makes a Paper server, then switches it to Fabric and back to a cu
     await expect(page.getByText('Saved Paper Survival.')).toBeVisible();
 
     await page.goto('/admin/servers/paper-survival/edit');
+    await openSection(page, 'software');
     await expect(page.getByLabel('Software')).toHaveValue('fabric');
     await expect(page.getByLabel('Minecraft version')).toHaveValue('26.3');
     await expect(page.locator('[data-test="install-command"]')).toHaveText(
@@ -65,6 +67,7 @@ test('an admin makes a Paper server, then switches it to Fabric and back to a cu
     await expect(page.getByText('Saved Paper Survival.')).toBeVisible();
 
     await page.goto('/admin/servers/paper-survival/edit');
+    await openSection(page, 'software');
     await expect(page.getByLabel('Software')).toHaveValue('custom');
     await expect(page.getByLabel('Start command')).toHaveValue('./run.sh');
 });

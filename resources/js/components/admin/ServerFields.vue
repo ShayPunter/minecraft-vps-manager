@@ -24,7 +24,13 @@ const props = defineProps<{
     server?: ServerDefinition;
     hasSavedWorld?: boolean;
     guestStarts?: GuestStartLimits;
+    // The server page's side menu (one section at a time); the create page shows them all.
+    section?: string;
 }>();
+
+function show(name: string): boolean {
+    return props.section === undefined || props.section === name;
+}
 
 // What it runs (#5351). New servers default to Vanilla at the newest release, unless the
 // version lists couldn't be loaded; existing servers keep what they have.
@@ -179,448 +185,474 @@ const currentTypeRetired = computed(
 </script>
 
 <template>
-    <div class="grid gap-2">
-        <Label for="name">Name</Label>
-        <Input
-            id="name"
-            name="name"
-            :default-value="server?.name ?? ''"
-            required
-            autocomplete="off"
-        />
-        <InputError :message="errors.name" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="slug">Slug</Label>
-        <Input
-            id="slug"
-            name="slug"
-            :default-value="server?.slug ?? ''"
-            required
-            autocomplete="off"
-            placeholder="all-the-mods-9"
-        />
-        <p class="text-sm text-muted-foreground">
-            Lowercase letters, digits and dashes. Names the VPS and its service.
-        </p>
-        <InputError :message="errors.slug" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="description">Description</Label>
-        <Input
-            id="description"
-            name="description"
-            :default-value="server?.description ?? ''"
-            autocomplete="off"
-        />
-        <InputError :message="errors.description" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="visibility">Visibility</Label>
-        <select
-            id="visibility"
-            name="visibility"
-            :class="selectClass"
-            @change="
-                visibility = ($event.target as HTMLSelectElement)
-                    .value as Visibility
-            "
-        >
-            <option
-                v-for="option in visibilityOptions"
-                :key="option.value"
-                :value="option.value"
-                :selected="option.value === visibility"
-            >
-                {{ option.label }}
-            </option>
-        </select>
-        <p class="text-sm text-muted-foreground" data-test="visibility-help">
-            {{
-                visibilityOptions.find((o) => o.value === visibility)
-                    ?.description
-            }}
-        </p>
-        <p
-            v-if="guestStartsText"
-            class="text-sm text-muted-foreground"
-            data-test="guest-starts"
-        >
-            {{ guestStartsText }}
-        </p>
-        <InputError :message="errors.visibility" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="icon_url">Icon URL</Label>
-        <Input
-            id="icon_url"
-            name="icon_url"
-            type="url"
-            :default-value="server?.icon_url ?? ''"
-            :placeholder="iconPlaceholder"
-            autocomplete="off"
-        />
-        <InputError :message="errors.icon_url" />
-    </div>
-
-    <p
-        v-if="catalog.error"
-        class="text-sm text-destructive"
-        data-test="catalog-error"
-    >
-        {{ catalog.error }} Type the Hetzner names by hand.
-    </p>
-
-    <div class="grid gap-2">
-        <Label for="location">Location</Label>
-        <!-- :selected on the options, not :value on the select: Vue sets the value before the options exist. -->
-        <select
-            v-if="catalog.locations.length > 0"
-            id="location"
-            name="location"
-            :class="selectClass"
-            @change="location = ($event.target as HTMLSelectElement).value"
-        >
-            <option
-                v-for="option in catalog.locations"
-                :key="option.name"
-                :value="option.name"
-                :selected="option.name === location"
-            >
-                {{ option.label }}
-            </option>
-        </select>
-        <Input
-            v-else
-            id="location"
-            name="location"
-            :default-value="location"
-            required
-        />
-        <InputError :message="errors.location" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="server_type">Server type</Label>
-        <select
-            v-if="catalog.types.length > 0"
-            id="server_type"
-            name="server_type"
-            :class="selectClass"
-        >
-            <option v-if="currentTypeRetired" :value="serverType" selected>
-                {{ serverType }} (can't be ordered here)
-            </option>
-            <optgroup
-                v-for="group in groupsHere"
-                :key="group.name"
-                :label="group.name"
-            >
-                <option
-                    v-for="option in group.types"
-                    :key="option.name"
-                    :value="option.name"
-                    :selected="option.name === serverType"
-                >
-                    {{ option.label }} · {{ option.prices[location].hourly }} ·
-                    {{ option.prices[location].monthly }}
-                </option>
-            </optgroup>
-        </select>
-        <Input
-            v-else
-            id="server_type"
-            name="server_type"
-            :default-value="serverType"
-            required
-        />
-        <p
-            v-if="currentTypeRetired"
-            class="text-sm text-destructive"
-            data-test="type-retired"
-        >
-            {{ serverType }} can't be ordered in this location any more. Pick
-            another type before saving.
-        </p>
-        <p class="text-sm text-muted-foreground">
-            Billed by the hour, only while the server runs.
-        </p>
-        <InputError :message="errors.server_type" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="software">Software</Label>
-        <select
-            id="software"
-            name="software"
-            :class="selectClass"
-            @change="
-                chooseSoftware(
-                    ($event.target as HTMLSelectElement).value as SoftwareValue,
-                )
-            "
-        >
-            <option
-                v-for="option in props.software.options"
-                :key="option.value"
-                :value="option.value"
-                :selected="option.value === chosen"
-            >
-                {{ option.label }}
-            </option>
-        </select>
-        <p
-            v-if="props.software.error"
-            class="text-sm text-destructive"
-            data-test="software-error"
-        >
-            {{ props.software.error }} Vanilla, Paper and Fabric need it;
-            modpacks and your own start command still work.
-        </p>
-        <InputError :message="errors.software" />
-    </div>
-
-    <div v-if="versioned" class="grid gap-2">
-        <Label for="minecraft_version">Minecraft version</Label>
-        <select
-            v-if="versionsHere.length > 0"
-            id="minecraft_version"
-            name="minecraft_version"
-            :class="selectClass"
-            @change="
-                minecraftVersion = ($event.target as HTMLSelectElement).value
-            "
-        >
-            <option
-                v-for="(version, i) in versionsHere"
-                :key="version"
-                :value="version"
-                :selected="version === minecraftVersion"
-            >
-                {{ version }}{{ i === 0 ? ' (latest)' : '' }}
-            </option>
-        </select>
-        <Input
-            v-else
-            id="minecraft_version"
-            v-model="minecraftVersion"
-            name="minecraft_version"
-            required
-            autocomplete="off"
-        />
-        <p class="text-sm text-muted-foreground" data-test="install-hint">
-            <template v-if="hasSavedWorld">
-                This server has a saved world, so starts use that. Changing the
-                version here doesn't reinstall it.
-            </template>
-            <template v-else>
-                The first start installs it (the jar is checked against the hash
-                its source publishes) and the first stop saves the whole folder,
-                so later starts don't reinstall.
-            </template>
-            Java and the memory flags follow the version and the server
-            type<template v-if="savedInstallCommand"
-                >:
-                <span class="font-mono" data-test="install-command">{{
-                    savedInstallCommand
-                }}</span></template
-            >.
-        </p>
-        <InputError :message="errors.minecraft_version" />
-    </div>
-
-    <div v-if="chosen === 'pack_url'" class="grid gap-2">
-        <Label for="pack_url">Server pack URL</Label>
-        <Input
-            id="pack_url"
-            name="pack_url"
-            type="url"
-            :default-value="server?.pack_url ?? ''"
-            :placeholder="packUrlPlaceholder"
-            required
-            autocomplete="off"
-        />
-        <p class="text-sm text-muted-foreground">
-            The download link of the pack's server files zip (on CurseForge: the
-            pack's Files tab → Server Pack). A Forge or NeoForge installer in it
-            (All the Mods 10 ships one) runs on the first start.
-        </p>
-        <InputError :message="errors.pack_url" />
-    </div>
-
-    <ModrinthPicker
-        v-if="chosen === 'modrinth'"
-        :project-id="server?.modrinth_project_id"
-        :version-id="server?.modrinth_version_id"
-        :title="server?.modrinth_title"
-        :errors="errors"
-        :select-class="selectClass"
-    />
-
-    <p
-        v-if="isPack"
-        class="text-sm text-muted-foreground"
-        data-test="pack-hint"
-    >
-        <template v-if="hasSavedWorld">
-            This server has a saved world, so starts use that. Changing the pack
-            here doesn't reinstall it.
-        </template>
-        <template v-else>
-            The first start installs the pack and its loader, and the first stop
-            saves the whole folder, so later starts don't reinstall.
-        </template>
-        It starts Java directly (never the pack's own restart script), with
-        memory from the server type<template
-            v-if="server?.heap_mb && server.software === chosen"
-            >: {{ server.heap_mb }} MB</template
-        >. The run's log warns if the pack asks for more.
-    </p>
-
-    <div v-if="chosen === 'custom'" class="grid gap-2">
-        <Label for="start_command">Start command</Label>
-        <Input
-            id="start_command"
-            name="start_command"
-            :default-value="server?.start_command ?? './run.sh'"
-            required
-            autocomplete="off"
-            class="font-mono"
-        />
-        <p class="text-sm text-muted-foreground">
-            Runs in the server's folder on the VPS.
-        </p>
-        <InputError :message="errors.start_command" />
-    </div>
-
-    <div v-if="chosen === 'custom' || chosen === 'pack_url'" class="grid gap-2">
-        <Label for="java_version">Java version</Label>
-        <select id="java_version" name="java_version" :class="selectClass">
-            <option
-                v-for="version in javaVersions"
-                :key="version"
-                :value="version"
-                :selected="version === (server?.java_version ?? 21)"
-            >
-                Java {{ version }}
-            </option>
-        </select>
-        <InputError :message="errors.java_version" />
-    </div>
-
-    <div class="grid gap-2">
-        <div class="flex items-center gap-2">
-            <input
-                id="eula"
-                type="checkbox"
-                name="eula"
-                value="1"
-                :checked="!!server?.eula_accepted_at"
-                class="size-4"
-            />
-            <Label for="eula"
-                >I accept the Minecraft EULA for this server</Label
-            >
-        </div>
-        <p class="text-sm text-muted-foreground" data-test="eula-hint">
-            Minecraft won't start until its EULA is accepted. Ticked, every
-            start writes eula.txt with eula=true. Read it at
-            <a
-                :href="eulaUrl"
-                target="_blank"
-                rel="noopener"
-                class="underline"
-                >{{ eulaUrl }}</a
-            >.
-            <template v-if="server?.eula_accepted_at"
-                >Accepted by
-                {{ server.eula_accepted_by ?? 'a deleted user' }} on
-                {{ eulaAcceptedOn }}.</template
-            >
-        </p>
-        <InputError :message="errors.eula" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="idle_minutes">Stop after (minutes with nobody on)</Label>
-        <Input
-            id="idle_minutes"
-            name="idle_minutes"
-            type="number"
-            min="5"
-            max="240"
-            :default-value="server?.idle_minutes ?? 15"
-            required
-        />
-        <p class="text-sm text-muted-foreground">
-            The world is saved, then the VPS is deleted. Time before Minecraft
-            is up doesn't count.
-        </p>
-        <InputError :message="errors.idle_minutes" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="subdomain">Subdomain (optional)</Label>
-        <div class="flex items-center gap-2">
+    <div v-show="show('general')" class="space-y-6" data-section="general">
+        <div class="grid gap-2">
+            <Label for="name">Name</Label>
             <Input
-                id="subdomain"
-                v-model="subdomain"
-                name="subdomain"
-                placeholder="atm9"
+                id="name"
+                name="name"
+                :default-value="server?.name ?? ''"
+                required
                 autocomplete="off"
             />
-            <span
-                v-if="dnsDomain"
-                class="text-sm whitespace-nowrap text-muted-foreground"
-                >.{{ dnsDomain }}</span
-            >
+            <InputError :message="errors.name" />
         </div>
-        <p class="text-sm text-muted-foreground" data-test="subdomain-hint">
-            <template v-if="dnsDomain && subdomain">
-                Players join with
-                <span class="font-mono"
-                    >{{ subdomain.trim().toLowerCase() }}.{{ dnsDomain }}</span
+
+        <div class="grid gap-2">
+            <Label for="slug">Slug</Label>
+            <Input
+                id="slug"
+                name="slug"
+                :default-value="server?.slug ?? ''"
+                required
+                autocomplete="off"
+                placeholder="all-the-mods-9"
+            />
+            <p class="text-sm text-muted-foreground">
+                Lowercase letters, digits and dashes. Names the VPS and its
+                service.
+            </p>
+            <InputError :message="errors.slug" />
+        </div>
+
+        <div class="grid gap-2">
+            <Label for="description">Description</Label>
+            <Input
+                id="description"
+                name="description"
+                :default-value="server?.description ?? ''"
+                autocomplete="off"
+            />
+            <InputError :message="errors.description" />
+        </div>
+
+        <div class="grid gap-2">
+            <Label for="visibility">Visibility</Label>
+            <select
+                id="visibility"
+                name="visibility"
+                :class="selectClass"
+                @change="
+                    visibility = ($event.target as HTMLSelectElement)
+                        .value as Visibility
+                "
+            >
+                <option
+                    v-for="option in visibilityOptions"
+                    :key="option.value"
+                    :value="option.value"
+                    :selected="option.value === visibility"
                 >
-                while it runs.
-            </template>
-            <template v-else-if="dnsDomain">
-                A name that points at the VPS while the server runs.
-            </template>
-            <template v-else>
-                Set up Admin → DNS to give servers a name instead of an IP.
-            </template>
-        </p>
-        <InputError :message="errors.subdomain" />
+                    {{ option.label }}
+                </option>
+            </select>
+            <p
+                class="text-sm text-muted-foreground"
+                data-test="visibility-help"
+            >
+                {{
+                    visibilityOptions.find((o) => o.value === visibility)
+                        ?.description
+                }}
+            </p>
+            <p
+                v-if="guestStartsText"
+                class="text-sm text-muted-foreground"
+                data-test="guest-starts"
+            >
+                {{ guestStartsText }}
+            </p>
+            <InputError :message="errors.visibility" />
+        </div>
+
+        <div class="grid gap-2">
+            <Label for="icon_url">Icon URL</Label>
+            <Input
+                id="icon_url"
+                name="icon_url"
+                type="url"
+                :default-value="server?.icon_url ?? ''"
+                :placeholder="iconPlaceholder"
+                autocomplete="off"
+            />
+            <InputError :message="errors.icon_url" />
+        </div>
     </div>
 
-    <div v-if="dnsDomain" class="grid gap-2">
-        <div class="flex items-center gap-2">
-            <input
-                id="wake_on_join"
-                v-model="wakeOnJoin"
-                type="checkbox"
-                name="wake_on_join"
-                value="1"
-                class="size-4"
-            />
-            <Label for="wake_on_join">Wake on join</Label>
-        </div>
-        <p class="text-sm text-muted-foreground" data-test="wake-on-join-hint">
-            While it's stopped, its name points at the waker: the Minecraft
-            server list shows it as asleep, and joining starts it. Anyone who
-            knows the name can start it this way. The guest limits don't apply
-            to joins; the limit on servers running at once does.
-            <template v-if="!wakerAddress"
-                ><strong
-                    >Set the waker address in Admin → DNS first, or nothing
-                    answers the name while it's stopped.</strong
-                ></template
-            >
+    <div v-show="show('machine')" class="space-y-6" data-section="machine">
+        <p
+            v-if="catalog.error"
+            class="text-sm text-destructive"
+            data-test="catalog-error"
+        >
+            {{ catalog.error }} Type the Hetzner names by hand.
         </p>
-        <InputError :message="errors.wake_on_join" />
+
+        <div class="grid gap-2">
+            <Label for="location">Location</Label>
+            <!-- :selected on the options, not :value on the select: Vue sets the value before the options exist. -->
+            <select
+                v-if="catalog.locations.length > 0"
+                id="location"
+                name="location"
+                :class="selectClass"
+                @change="location = ($event.target as HTMLSelectElement).value"
+            >
+                <option
+                    v-for="option in catalog.locations"
+                    :key="option.name"
+                    :value="option.name"
+                    :selected="option.name === location"
+                >
+                    {{ option.label }}
+                </option>
+            </select>
+            <Input
+                v-else
+                id="location"
+                name="location"
+                :default-value="location"
+                required
+            />
+            <InputError :message="errors.location" />
+        </div>
+
+        <div class="grid gap-2">
+            <Label for="server_type">Server type</Label>
+            <select
+                v-if="catalog.types.length > 0"
+                id="server_type"
+                name="server_type"
+                :class="selectClass"
+            >
+                <option v-if="currentTypeRetired" :value="serverType" selected>
+                    {{ serverType }} (can't be ordered here)
+                </option>
+                <optgroup
+                    v-for="group in groupsHere"
+                    :key="group.name"
+                    :label="group.name"
+                >
+                    <option
+                        v-for="option in group.types"
+                        :key="option.name"
+                        :value="option.name"
+                        :selected="option.name === serverType"
+                    >
+                        {{ option.label }} ·
+                        {{ option.prices[location].hourly }} ·
+                        {{ option.prices[location].monthly }}
+                    </option>
+                </optgroup>
+            </select>
+            <Input
+                v-else
+                id="server_type"
+                name="server_type"
+                :default-value="serverType"
+                required
+            />
+            <p
+                v-if="currentTypeRetired"
+                class="text-sm text-destructive"
+                data-test="type-retired"
+            >
+                {{ serverType }} can't be ordered in this location any more.
+                Pick another type before saving.
+            </p>
+            <p class="text-sm text-muted-foreground">
+                Billed by the hour, only while the server runs.
+            </p>
+            <InputError :message="errors.server_type" />
+        </div>
+
+        <div class="grid gap-2">
+            <Label for="idle_minutes"
+                >Stop after (minutes with nobody on)</Label
+            >
+            <Input
+                id="idle_minutes"
+                name="idle_minutes"
+                type="number"
+                min="5"
+                max="240"
+                :default-value="server?.idle_minutes ?? 15"
+                required
+            />
+            <p class="text-sm text-muted-foreground">
+                The world is saved, then the VPS is deleted. Time before
+                Minecraft is up doesn't count.
+            </p>
+            <InputError :message="errors.idle_minutes" />
+        </div>
+    </div>
+
+    <div v-show="show('software')" class="space-y-6" data-section="software">
+        <div class="grid gap-2">
+            <Label for="software">Software</Label>
+            <select
+                id="software"
+                name="software"
+                :class="selectClass"
+                @change="
+                    chooseSoftware(
+                        ($event.target as HTMLSelectElement)
+                            .value as SoftwareValue,
+                    )
+                "
+            >
+                <option
+                    v-for="option in props.software.options"
+                    :key="option.value"
+                    :value="option.value"
+                    :selected="option.value === chosen"
+                >
+                    {{ option.label }}
+                </option>
+            </select>
+            <p
+                v-if="props.software.error"
+                class="text-sm text-destructive"
+                data-test="software-error"
+            >
+                {{ props.software.error }} Vanilla, Paper and Fabric need it;
+                modpacks and your own start command still work.
+            </p>
+            <InputError :message="errors.software" />
+        </div>
+
+        <div v-if="versioned" class="grid gap-2">
+            <Label for="minecraft_version">Minecraft version</Label>
+            <select
+                v-if="versionsHere.length > 0"
+                id="minecraft_version"
+                name="minecraft_version"
+                :class="selectClass"
+                @change="
+                    minecraftVersion = ($event.target as HTMLSelectElement)
+                        .value
+                "
+            >
+                <option
+                    v-for="(version, i) in versionsHere"
+                    :key="version"
+                    :value="version"
+                    :selected="version === minecraftVersion"
+                >
+                    {{ version }}{{ i === 0 ? ' (latest)' : '' }}
+                </option>
+            </select>
+            <Input
+                v-else
+                id="minecraft_version"
+                v-model="minecraftVersion"
+                name="minecraft_version"
+                required
+                autocomplete="off"
+            />
+            <p class="text-sm text-muted-foreground" data-test="install-hint">
+                <template v-if="hasSavedWorld">
+                    This server has a saved world, so starts use that. Changing
+                    the version here doesn't reinstall it.
+                </template>
+                <template v-else>
+                    The first start installs it (the jar is checked against the
+                    hash its source publishes) and the first stop saves the
+                    whole folder, so later starts don't reinstall.
+                </template>
+                Java and the memory flags follow the version and the server
+                type<template v-if="savedInstallCommand"
+                    >:
+                    <span class="font-mono" data-test="install-command">{{
+                        savedInstallCommand
+                    }}</span></template
+                >.
+            </p>
+            <InputError :message="errors.minecraft_version" />
+        </div>
+
+        <div v-if="chosen === 'pack_url'" class="grid gap-2">
+            <Label for="pack_url">Server pack URL</Label>
+            <Input
+                id="pack_url"
+                name="pack_url"
+                type="url"
+                :default-value="server?.pack_url ?? ''"
+                :placeholder="packUrlPlaceholder"
+                required
+                autocomplete="off"
+            />
+            <p class="text-sm text-muted-foreground">
+                The download link of the pack's server files zip (on CurseForge:
+                the pack's Files tab → Server Pack). A Forge or NeoForge
+                installer in it (All the Mods 10 ships one) runs on the first
+                start.
+            </p>
+            <InputError :message="errors.pack_url" />
+        </div>
+
+        <ModrinthPicker
+            v-if="chosen === 'modrinth'"
+            :project-id="server?.modrinth_project_id"
+            :version-id="server?.modrinth_version_id"
+            :title="server?.modrinth_title"
+            :errors="errors"
+            :select-class="selectClass"
+        />
+
+        <p
+            v-if="isPack"
+            class="text-sm text-muted-foreground"
+            data-test="pack-hint"
+        >
+            <template v-if="hasSavedWorld">
+                This server has a saved world, so starts use that. Changing the
+                pack here doesn't reinstall it.
+            </template>
+            <template v-else>
+                The first start installs the pack and its loader, and the first
+                stop saves the whole folder, so later starts don't reinstall.
+            </template>
+            It starts Java directly (never the pack's own restart script), with
+            memory from the server type<template
+                v-if="server?.heap_mb && server.software === chosen"
+                >: {{ server.heap_mb }} MB</template
+            >. The run's log warns if the pack asks for more.
+        </p>
+
+        <div v-if="chosen === 'custom'" class="grid gap-2">
+            <Label for="start_command">Start command</Label>
+            <Input
+                id="start_command"
+                name="start_command"
+                :default-value="server?.start_command ?? './run.sh'"
+                required
+                autocomplete="off"
+                class="font-mono"
+            />
+            <p class="text-sm text-muted-foreground">
+                Runs in the server's folder on the VPS.
+            </p>
+            <InputError :message="errors.start_command" />
+        </div>
+
+        <div
+            v-if="chosen === 'custom' || chosen === 'pack_url'"
+            class="grid gap-2"
+        >
+            <Label for="java_version">Java version</Label>
+            <select id="java_version" name="java_version" :class="selectClass">
+                <option
+                    v-for="version in javaVersions"
+                    :key="version"
+                    :value="version"
+                    :selected="version === (server?.java_version ?? 21)"
+                >
+                    Java {{ version }}
+                </option>
+            </select>
+            <InputError :message="errors.java_version" />
+        </div>
+
+        <div class="grid gap-2">
+            <div class="flex items-center gap-2">
+                <input
+                    id="eula"
+                    type="checkbox"
+                    name="eula"
+                    value="1"
+                    :checked="!!server?.eula_accepted_at"
+                    class="size-4"
+                />
+                <Label for="eula"
+                    >I accept the Minecraft EULA for this server</Label
+                >
+            </div>
+            <p class="text-sm text-muted-foreground" data-test="eula-hint">
+                Minecraft won't start until its EULA is accepted. Ticked, every
+                start writes eula.txt with eula=true. Read it at
+                <a
+                    :href="eulaUrl"
+                    target="_blank"
+                    rel="noopener"
+                    class="underline"
+                    >{{ eulaUrl }}</a
+                >.
+                <template v-if="server?.eula_accepted_at"
+                    >Accepted by
+                    {{ server.eula_accepted_by ?? 'a deleted user' }} on
+                    {{ eulaAcceptedOn }}.</template
+                >
+            </p>
+            <InputError :message="errors.eula" />
+        </div>
+    </div>
+
+    <div v-show="show('address')" class="space-y-6" data-section="address">
+        <div class="grid gap-2">
+            <Label for="subdomain">Subdomain (optional)</Label>
+            <div class="flex items-center gap-2">
+                <Input
+                    id="subdomain"
+                    v-model="subdomain"
+                    name="subdomain"
+                    placeholder="atm9"
+                    autocomplete="off"
+                />
+                <span
+                    v-if="dnsDomain"
+                    class="text-sm whitespace-nowrap text-muted-foreground"
+                    >.{{ dnsDomain }}</span
+                >
+            </div>
+            <p class="text-sm text-muted-foreground" data-test="subdomain-hint">
+                <template v-if="dnsDomain && subdomain">
+                    Players join with
+                    <span class="font-mono"
+                        >{{ subdomain.trim().toLowerCase() }}.{{
+                            dnsDomain
+                        }}</span
+                    >
+                    while it runs.
+                </template>
+                <template v-else-if="dnsDomain">
+                    A name that points at the VPS while the server runs.
+                </template>
+                <template v-else>
+                    Set up Admin → DNS to give servers a name instead of an IP.
+                </template>
+            </p>
+            <InputError :message="errors.subdomain" />
+        </div>
+
+        <div v-if="dnsDomain" class="grid gap-2">
+            <div class="flex items-center gap-2">
+                <input
+                    id="wake_on_join"
+                    v-model="wakeOnJoin"
+                    type="checkbox"
+                    name="wake_on_join"
+                    value="1"
+                    class="size-4"
+                />
+                <Label for="wake_on_join">Wake on join</Label>
+            </div>
+            <p
+                class="text-sm text-muted-foreground"
+                data-test="wake-on-join-hint"
+            >
+                While it's stopped, its name points at the waker: the Minecraft
+                server list shows it as asleep, and joining starts it. Anyone
+                who knows the name can start it this way. The guest limits don't
+                apply to joins; the limit on servers running at once does.
+                <template v-if="!wakerAddress"
+                    ><strong
+                        >Set the waker address in Admin → DNS first, or nothing
+                        answers the name while it's stopped.</strong
+                    ></template
+                >
+            </p>
+            <InputError :message="errors.wake_on_join" />
+        </div>
     </div>
 </template>

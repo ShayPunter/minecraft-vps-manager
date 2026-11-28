@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, openSection, test } from './fixtures';
 import { zip } from './zip';
 
 // Imports (#6092): a zip too big for the browser is copied into `<slug>/import/` on world
@@ -50,6 +50,7 @@ test('an admin imports a zip from the storage folder and its first start checks 
     writeFileSync(join(folder, 'needs rename.zip'), zip({ 'a.txt': 'a' }));
 
     await page.goto('/admin/servers/big-import/edit');
+    await openSection(page, 'world');
     const section = page.locator('[data-test="world-import"]');
     await expect(section.locator('[data-test="imports"]')).toHaveCount(0);
     await section.locator('[data-test="look-for-imports"]').click();
@@ -90,12 +91,14 @@ test('an admin imports a zip from the storage folder and its first start checks 
     );
 
     await page.goto('/admin/servers/big-import/edit');
+    await openSection(page, 'world');
     await expect(
         page.locator('[data-test="archives"] li').first(),
     ).toContainText('big-world.zip');
     await expect(page.locator('[data-test="archive-unchecked"]')).toHaveCount(
         0,
     );
+    await openSection(page, 'properties');
     await expect(page.locator('[data-test="config-source"]')).toContainText(
         'Filled from the saved world.',
     );

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, openSection, test } from './fixtures';
 
 // #5321: the Server type list is grouped by the provider's category, sorted cheapest first,
 // shows hourly and monthly prices, and leaves out types retired in the chosen location.
@@ -69,6 +69,7 @@ test('the server type list is grouped, priced, skips retired types and flags a r
     await expect(page.getByText('Created Big Helsinki.')).toBeVisible();
 
     await page.getByRole('link', { name: 'Edit Big Helsinki' }).click();
+    await openSection(page, 'machine');
     await expect(page.getByLabel('Server type')).toHaveValue('cx53');
     await expect(page.locator('[data-test="type-retired"]')).toHaveCount(0);
 

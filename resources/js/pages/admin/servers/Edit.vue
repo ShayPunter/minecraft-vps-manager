@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Form, Head, Link, router } from '@inertiajs/vue3';
-import { onUnmounted, ref, watch } from 'vue';
+import { Form, Head, Link, router, usePage } from '@inertiajs/vue3';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useDirectUpload } from '@/composables/useDirectUpload';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
@@ -11,7 +11,7 @@ import ServerFields from '@/components/admin/ServerFields.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { index } from '@/routes/admin/servers';
+import { index, log as serverLog } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
 import type {
     GuestStartLimits,
@@ -73,6 +73,152 @@ const props = defineProps<{
     linkMaxGb: number;
 }>();
 
+// The page is split into sections with a side menu, one shown at a time (like Settings).
+// The form sections all belong to the one server form, so Save keeps every field; the
+// hidden ones are only hidden (v-show). The open section is kept in the URL hash and,
+// for this server, in sessionStorage, so a save or an upload (a full Inertia visit back to
+// this page) comes back to it.
+type SectionKey =
+    | 'general'
+    | 'machine'
+    | 'software'
+    | 'address'
+    | 'properties'
+    | 'players'
+    | 'files'
+    | 'world';
+
+const sections: { key: SectionKey; title: string; description: string }[] = [
+    {
+        key: 'general',
+        title: 'General',
+        description: 'Name, who can see it, and its share link.',
+    },
+    {
+        key: 'machine',
+        title: 'Machine',
+        description: 'Where the VPS runs, its size, and when it stops.',
+    },
+    {
+        key: 'software',
+        title: 'Software',
+        description: 'What it runs and how it starts.',
+    },
+    {
+        key: 'address',
+        title: 'Address',
+        description: 'A name for the server instead of an IP.',
+    },
+    {
+        key: 'properties',
+        title: 'server.properties',
+        description: 'Minecraft settings, written before every start.',
+    },
+    {
+        key: 'players',
+        title: 'Players',
+        description: 'The whitelist and operators.',
+    },
+    {
+        key: 'files',
+        title: 'Files',
+        description: 'run.sh and user_jvm_args.txt.',
+    },
+    {
+        key: 'world',
+        title: 'World',
+        description: `Saved worlds, uploads and imports. The newest ${props.world.keep} archives are kept; the current one is what the next start downloads.`,
+    },
+];
+
+// Which section a server-form field is in, to jump to the first one with an error.
+const fieldSections: Record<string, SectionKey> = {
+    name: 'general',
+    slug: 'general',
+    description: 'general',
+    visibility: 'general',
+    icon_url: 'general',
+    location: 'machine',
+    server_type: 'machine',
+    idle_minutes: 'machine',
+    software: 'software',
+    minecraft_version: 'software',
+    pack_url: 'software',
+    modrinth_project_id: 'software',
+    modrinth_version_id: 'software',
+    start_command: 'software',
+    java_version: 'software',
+    eula: 'software',
+    subdomain: 'address',
+    wake_on_join: 'address',
+    extra_properties: 'properties',
+    whitelist_players: 'players',
+    ops_players: 'players',
+    whitelist: 'players',
+    ops: 'players',
+    run_sh: 'files',
+    user_jvm_args: 'files',
+};
+
+function sectionOf(field: string): SectionKey {
+    if (field.startsWith('props')) {
+        return 'properties';
+    }
+
+    return fieldSections[field.split('.')[0]] ?? 'general';
+}
+
+const page = usePage();
+const storageKey = `mvm:server-section:${props.server.slug}`;
+const isSection = (value: unknown): value is SectionKey =>
+    sections.some((item) => item.key === value);
+const section = ref<SectionKey>('general');
+const current = computed(
+    () => sections.find((item) => item.key === section.value) ?? sections[0],
+);
+const isFormSection = computed(() => section.value !== 'world');
+
+// Sections with a field error from the last save.
+const sectionsWithErrors = computed(() => {
+    const errors = (page.props.errors ?? {}) as Record<string, string>;
+    const keys = Object.keys(errors).filter(
+        (key) => !['archive', 'import', 'url', 'direct'].includes(key),
+    );
+
+    return new Set(keys.map(sectionOf));
+});
+
+function open(key: SectionKey): void {
+    section.value = key;
+    window.sessionStorage.setItem(storageKey, key);
+    window.history.replaceState(window.history.state, '', `#${key}`);
+}
+
+onMounted(() => {
+    const fromHash = window.location.hash.slice(1);
+    const saved = window.sessionStorage.getItem(storageKey);
+    const firstError = sections.find((item) =>
+        sectionsWithErrors.value.has(item.key),
+    );
+
+    if (firstError) {
+        open(firstError.key);
+    } else if (isSection(fromHash)) {
+        open(fromHash);
+    } else if (isSection(saved)) {
+        open(saved);
+    }
+});
+
+// A failed save that keeps this page mounted: show the first section with an error.
+watch(sectionsWithErrors, (withErrors) => {
+    const firstError = sections.find((item) => withErrors.has(item.key));
+
+    if (firstError && !withErrors.has(section.value)) {
+        open(firstError.key);
+    }
+});
+
 // While a link import runs, ask for its progress (and the archive list) every 3 s.
 let linkPoll: number | undefined;
 
@@ -101,21 +247,22 @@ const direct = useDirectUpload({
 });
 const directFile = ref<HTMLInputElement | null>(null);
 
+// Upload opens the file picker, and choosing a file starts the upload (Shay: "I assumed
+// clicking upload would just allow me to select a file and then upload it").
 function startDirectUpload(): void {
-    const file = directFile.value?.files?.[0];
+    const input = directFile.value;
+    const file = input?.files?.[0];
 
-    if (!file) {
-        direct.error.value = 'Choose a .zip file first.';
-
+    if (!input || !file) {
         return;
     }
 
-    void direct.upload(file).then(() => {
-        if (!direct.error.value && directFile.value) {
-            directFile.value.value = '';
-        }
-    });
+    pickedName.value = file.name;
+    // Cleared now, so picking the same file again (after an error) still starts an upload.
+    void direct.upload(file).finally(() => (input.value = ''));
 }
+
+const pickedName = ref<string | null>(null);
 
 // The ordinary upload form (#6092 follow-up): Cloudflare cuts a request over 100 MB off
 // mid-upload, which Inertia sees as a network error and shows nothing for. So the size is
@@ -125,17 +272,25 @@ const uploadFile = ref<HTMLInputElement | null>(null);
 const bigWorldHint =
     'Use "Import a big world" or "Import from a download link" below.';
 
+function uploadPicked(): void {
+    const file = uploadFile.value?.files?.[0];
+
+    if (file) {
+        pickedName.value = file.name;
+        uploadFile.value?.form?.requestSubmit();
+    }
+}
+
 function beforeUpload(): boolean {
     const file = uploadFile.value?.files?.[0];
 
     if (!file) {
-        uploadError.value = 'Choose a .zip file first.';
-
         return false;
     }
 
     if (file.size > props.world.browserUploadMaxMb * 1024 * 1024) {
         uploadError.value = `That zip is ${formatSize(file.size)}, and uploads from the browser stop at ${props.world.browserUploadMaxMb} MB. ${bigWorldHint}`;
+        uploadFile.value!.value = '';
 
         return false;
     }
@@ -147,6 +302,10 @@ function beforeUpload(): boolean {
 
 function uploadDropped(): boolean {
     uploadError.value = `The upload didn't reach the app (the connection dropped or the file was too big). ${bigWorldHint}`;
+
+    if (uploadFile.value) {
+        uploadFile.value.value = '';
+    }
 
     return false;
 }
@@ -200,458 +359,563 @@ defineOptions({
 <template>
     <Head :title="`Edit ${props.server.name}`" />
 
-    <div class="flex max-w-xl flex-col gap-6 p-4">
+    <div class="px-4 py-6">
         <Heading
             :title="`Edit ${props.server.name}`"
             description="Changes apply from the next start."
         />
 
-        <Form
-            v-bind="ServerController.update.form(props.server.slug)"
-            class="space-y-6"
-            v-slot="{ errors, processing }"
-        >
-            <ServerFields
-                :errors="errors"
-                :catalog="catalog"
-                :java-versions="javaVersions"
-                :software="software"
-                :dns-domain="dnsDomain"
-                :waker-address="wakerAddress"
-                :server="props.server"
-                :has-saved-world="world.archives.some((a) => a.current)"
-                :guest-starts="guestStarts"
-            />
-            <ServerConfigFields
-                :errors="errors"
-                :config="config"
-                :running="world.running"
-            />
-
-            <div class="flex items-center gap-4">
-                <Button :disabled="processing" data-test="save-server"
-                    >Save</Button
+        <div class="flex flex-col gap-6 lg:flex-row lg:gap-12">
+            <aside class="w-full lg:w-48 lg:shrink-0">
+                <nav
+                    class="flex flex-row flex-wrap gap-1 lg:flex-col"
+                    aria-label="Server sections"
+                    data-test="server-sections"
                 >
-                <Button variant="ghost" as-child>
-                    <Link :href="index()">Cancel</Link>
-                </Button>
-            </div>
-        </Form>
-
-        <section
-            v-if="props.server.share_url"
-            class="space-y-3 border-t pt-6"
-            data-test="share-section"
-        >
-            <Heading
-                variant="small"
-                title="Share link"
-                description="Anyone with this link can see and start this server, without an account. New link turns the old one off at once."
-            />
-            <p class="flex flex-wrap items-center gap-1 text-sm">
-                <code
-                    class="rounded bg-muted px-1 py-0.5 font-mono break-all"
-                    data-test="share-url"
-                    >{{ props.server.share_url }}</code
-                >
-                <CopyAddress
-                    :address="props.server.share_url"
-                    :server-name="props.server.name"
-                    :label="`Copy the share link of ${props.server.name}`"
-                />
-            </p>
-            <Form
-                v-bind="
-                    ServerController.regenerateShareLink.form(props.server.slug)
-                "
-                :options="{ preserveScroll: true }"
-                v-slot="{ processing }"
-            >
-                <Button
-                    type="submit"
-                    variant="outline"
-                    size="sm"
-                    :disabled="processing"
-                    data-test="new-share-link"
-                    >New link</Button
-                >
-            </Form>
-        </section>
-
-        <section class="space-y-4 border-t pt-6" data-test="world-section">
-            <Heading
-                variant="small"
-                title="World"
-                :description="`The newest ${props.world.keep} archives are kept. The current one is what the next start downloads.`"
-            />
-
-            <p
-                v-if="props.world.storageProblem"
-                class="text-sm text-destructive"
-                data-test="world-storage-problem"
-            >
-                {{ props.world.storageProblem }}
-                <Link :href="worldStorage()" class="underline"
-                    >Open World storage</Link
-                >
-            </p>
-
-            <p
-                v-if="props.world.archives.length === 0"
-                class="text-sm text-muted-foreground"
-                data-test="no-archives"
-            >
-                No saved world yet: the first start makes a new one.
-            </p>
-            <ul v-else class="divide-y rounded-xl border" data-test="archives">
-                <li
-                    v-for="archive in props.world.archives"
-                    :key="archive.id"
-                    class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
-                    :data-test="`archive-${archive.id}`"
-                >
-                    <div>
-                        <p class="font-mono text-xs">
-                            {{ archive.file_name }}
-                            <span
-                                v-if="archive.current"
-                                class="ml-1 rounded bg-primary px-1.5 py-0.5 font-sans text-primary-foreground"
-                                >current</span
-                            >
-                        </p>
-                        <p class="text-xs text-muted-foreground">
-                            {{ formatSize(archive.size) }} ·
-                            {{ describe(archive) }} ·
-                            {{ formatDate(archive.created_at) }}
-                        </p>
-                        <p
-                            v-if="!archive.checked"
-                            class="text-xs text-muted-foreground"
-                            data-test="archive-unchecked"
-                        >
-                            Not checked yet: its next start checks the zip and
-                            works out its SHA-256.
-                        </p>
-                    </div>
-                    <Button variant="outline" size="sm" as-child>
-                        <a
-                            :href="
-                                WorldArchiveController.show.url([
-                                    props.server.slug,
-                                    archive.id,
-                                ])
-                            "
-                            :aria-label="`Download ${archive.file_name}`"
-                            download
-                            >Download</a
-                        >
-                    </Button>
-                </li>
-            </ul>
-
-            <div
-                v-if="props.world.direct"
-                class="space-y-3"
-                data-test="direct-upload"
-            >
-                <Label for="direct-archive"
-                    >Upload a world or modpack (.zip)</Label
-                >
-                <input
-                    id="direct-archive"
-                    ref="directFile"
-                    type="file"
-                    accept=".zip,application/zip"
-                    class="block w-full text-sm"
-                    :disabled="props.world.running || direct.uploading.value"
-                />
-                <p class="text-sm text-muted-foreground">
-                    Up to {{ props.world.direct.maxGb }} GB, straight to the S3
-                    bucket (it needs the CORS rule from Admin → World storage).
-                    It becomes the current world, and the next start checks it.
-                    <template v-if="props.world.running"
-                        >Stop the server first.</template
-                    >
-                </p>
-                <template v-if="direct.uploading.value">
-                    <progress
-                        :value="direct.percent.value"
-                        max="100"
-                        class="w-full"
-                    />
-                    <p
-                        class="text-sm text-muted-foreground"
-                        data-test="direct-progress"
-                    >
-                        {{ direct.percent.value }}% ·
-                        {{ formatSize(direct.sent.value) }} of
-                        {{ formatSize(direct.total.value) }}
-                        <template v-if="direct.bytesPerSecond.value > 0">
-                            · {{ formatSize(direct.bytesPerSecond.value) }}/s
-                        </template>
-                    </p>
-                </template>
-                <InputError
-                    :message="direct.error.value ?? undefined"
-                    data-test="direct-error"
-                />
-                <div class="flex gap-2">
                     <Button
-                        type="button"
-                        variant="outline"
-                        :disabled="
-                            direct.uploading.value || props.world.running
-                        "
-                        data-test="upload-world"
-                        @click="startDirectUpload"
-                        >Upload</Button
-                    >
-                    <Button
-                        v-if="direct.uploading.value"
+                        v-for="item in sections"
+                        :key="item.key"
                         type="button"
                         variant="ghost"
-                        data-test="cancel-direct-upload"
-                        @click="direct.cancel()"
-                        >Cancel</Button
+                        :class="[
+                            'justify-start lg:w-full',
+                            { 'bg-muted': section === item.key },
+                        ]"
+                        :aria-current="
+                            section === item.key ? 'page' : undefined
+                        "
+                        :data-section="item.key"
+                        @click="open(item.key)"
                     >
-                </div>
-            </div>
+                        {{ item.title }}
+                        <span
+                            v-if="sectionsWithErrors.has(item.key)"
+                            class="ml-auto size-2 rounded-full bg-destructive"
+                            aria-label="has an error"
+                        />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        class="justify-start lg:w-full"
+                        as-child
+                    >
+                        <Link :href="serverLog(props.server.slug)">Log</Link>
+                    </Button>
+                </nav>
+            </aside>
 
-            <Form
-                v-else
-                v-bind="WorldArchiveController.store.form(props.server.slug)"
-                class="space-y-3"
-                :options="{ preserveScroll: true }"
-                :on-before="beforeUpload"
-                :on-network-error="uploadDropped"
-                reset-on-success
-                v-slot="{ errors, processing, progress }"
-            >
-                <Label for="archive">Upload a world or modpack (.zip)</Label>
-                <input
-                    id="archive"
-                    ref="uploadFile"
-                    type="file"
-                    name="archive"
-                    accept=".zip,application/zip"
-                    class="block w-full text-sm"
-                    :disabled="props.world.running"
+            <div class="min-w-0 flex-1 space-y-6 lg:max-w-xl">
+                <Heading
+                    variant="small"
+                    :title="current.title"
+                    :description="current.description"
                 />
-                <p class="text-sm text-muted-foreground">
-                    Up to {{ props.world.browserUploadMaxMb }} MB. It becomes
-                    the current world: the server folder is unpacked from it on
-                    the next start. Bigger worlds: import them below.
-                    <template v-if="props.world.running"
-                        >Stop the server first.</template
-                    >
-                </p>
-                <progress
-                    v-if="progress"
-                    :value="progress.percentage"
-                    max="100"
-                    class="w-full"
-                />
-                <InputError
-                    :message="uploadError ?? errors.archive"
-                    data-test="upload-error"
-                />
-                <Button
-                    type="submit"
-                    variant="outline"
-                    :disabled="processing || props.world.running"
-                    data-test="upload-world"
-                    >Upload</Button
-                >
-            </Form>
 
-            <div class="space-y-3 border-t pt-4" data-test="world-import">
-                <p class="text-sm font-medium">Import a big world</p>
-                <p class="text-sm text-muted-foreground">
-                    Copy the zip to the server's import folder on your world
-                    storage yourself (sftp, rsync or any S3 client), then pick
-                    it here. Nothing is copied again: the next start downloads
-                    it from there and checks it.
-                </p>
-                <p
-                    v-if="props.imports?.folder"
-                    class="text-sm"
-                    data-test="import-folder"
+                <Form
+                    v-show="isFormSection"
+                    v-bind="ServerController.update.form(props.server.slug)"
+                    class="space-y-6"
+                    v-slot="{ errors, processing }"
                 >
-                    Folder:
-                    <span class="font-mono text-xs break-all">{{
-                        props.imports.folder
-                    }}</span>
-                </p>
-                <Button
-                    type="button"
-                    variant="outline"
-                    :disabled="lookingForImports"
-                    data-test="look-for-imports"
-                    @click="lookForImports"
-                    >Look for files</Button
+                    <ServerFields
+                        :section="section"
+                        :errors="errors"
+                        :catalog="catalog"
+                        :java-versions="javaVersions"
+                        :software="software"
+                        :dns-domain="dnsDomain"
+                        :waker-address="wakerAddress"
+                        :server="props.server"
+                        :has-saved-world="world.archives.some((a) => a.current)"
+                        :guest-starts="guestStarts"
+                    />
+                    <ServerConfigFields
+                        :section="section"
+                        :errors="errors"
+                        :config="config"
+                        :running="world.running"
+                    />
+
+                    <div class="flex items-center gap-4">
+                        <Button :disabled="processing" data-test="save-server"
+                            >Save</Button
+                        >
+                        <Button variant="ghost" as-child>
+                            <Link :href="index()">Cancel</Link>
+                        </Button>
+                    </div>
+                </Form>
+
+                <section
+                    v-if="props.server.share_url"
+                    v-show="section === 'general'"
+                    class="space-y-3 border-t pt-6"
+                    data-test="share-section"
                 >
-                <p
-                    v-if="props.imports?.error"
-                    class="text-sm text-destructive"
-                    data-test="import-error"
-                >
-                    {{ props.imports.error }}
-                </p>
-                <p
-                    v-else-if="
-                        props.imports && props.imports.files.length === 0
-                    "
-                    class="text-sm text-muted-foreground"
-                    data-test="no-imports"
-                >
-                    No zips waiting in the import folder.
-                </p>
-                <ul
-                    v-else-if="props.imports"
-                    class="divide-y rounded-xl border"
-                    data-test="imports"
-                >
-                    <li
-                        v-for="file in props.imports.files"
-                        :key="file.name"
-                        class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
+                    <Heading
+                        variant="small"
+                        title="Share link"
+                        description="Anyone with this link can see and start this server, without an account. New link turns the old one off at once."
+                    />
+                    <p class="flex flex-wrap items-center gap-1 text-sm">
+                        <code
+                            class="rounded bg-muted px-1 py-0.5 font-mono break-all"
+                            data-test="share-url"
+                            >{{ props.server.share_url }}</code
+                        >
+                        <CopyAddress
+                            :address="props.server.share_url"
+                            :server-name="props.server.name"
+                            :label="`Copy the share link of ${props.server.name}`"
+                        />
+                    </p>
+                    <Form
+                        v-bind="
+                            ServerController.regenerateShareLink.form(
+                                props.server.slug,
+                            )
+                        "
+                        :options="{ preserveScroll: true }"
+                        v-slot="{ processing }"
                     >
-                        <div>
-                            <p class="font-mono text-xs break-all">
-                                {{ file.name }}
-                            </p>
-                            <p class="text-xs text-muted-foreground">
-                                {{ formatSize(file.size) }} ·
-                                {{ formatDate(file.modified_at) }}
-                            </p>
-                            <p
-                                v-if="!file.usable"
-                                class="text-xs text-destructive"
+                        <Button
+                            type="submit"
+                            variant="outline"
+                            size="sm"
+                            :disabled="processing"
+                            data-test="new-share-link"
+                            >New link</Button
+                        >
+                    </Form>
+                </section>
+
+                <section
+                    v-show="section === 'world'"
+                    class="space-y-4"
+                    data-test="world-section"
+                >
+                    <p
+                        v-if="props.world.storageProblem"
+                        class="text-sm text-destructive"
+                        data-test="world-storage-problem"
+                    >
+                        {{ props.world.storageProblem }}
+                        <Link :href="worldStorage()" class="underline"
+                            >Open World storage</Link
+                        >
+                    </p>
+
+                    <p
+                        v-if="props.world.archives.length === 0"
+                        class="text-sm text-muted-foreground"
+                        data-test="no-archives"
+                    >
+                        No saved world yet: the first start makes a new one.
+                    </p>
+                    <ul
+                        v-else
+                        class="divide-y rounded-xl border"
+                        data-test="archives"
+                    >
+                        <li
+                            v-for="archive in props.world.archives"
+                            :key="archive.id"
+                            class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
+                            :data-test="`archive-${archive.id}`"
+                        >
+                            <div>
+                                <p class="font-mono text-xs">
+                                    {{ archive.file_name }}
+                                    <span
+                                        v-if="archive.current"
+                                        class="ml-1 rounded bg-primary px-1.5 py-0.5 font-sans text-primary-foreground"
+                                        >current</span
+                                    >
+                                </p>
+                                <p class="text-xs text-muted-foreground">
+                                    {{ formatSize(archive.size) }} ·
+                                    {{ describe(archive) }} ·
+                                    {{ formatDate(archive.created_at) }}
+                                </p>
+                                <p
+                                    v-if="!archive.checked"
+                                    class="text-xs text-muted-foreground"
+                                    data-test="archive-unchecked"
+                                >
+                                    Not checked yet: its next start checks the
+                                    zip and works out its SHA-256.
+                                </p>
+                            </div>
+                            <Button variant="outline" size="sm" as-child>
+                                <a
+                                    :href="
+                                        WorldArchiveController.show.url([
+                                            props.server.slug,
+                                            archive.id,
+                                        ])
+                                    "
+                                    :aria-label="`Download ${archive.file_name}`"
+                                    download
+                                    >Download</a
+                                >
+                            </Button>
+                        </li>
+                    </ul>
+
+                    <div
+                        v-if="props.world.direct"
+                        class="space-y-3"
+                        data-test="direct-upload"
+                    >
+                        <Label for="direct-archive"
+                            >Upload a world or modpack (.zip)</Label
+                        >
+                        <input
+                            id="direct-archive"
+                            ref="directFile"
+                            type="file"
+                            accept=".zip,application/zip"
+                            class="sr-only"
+                            :disabled="
+                                props.world.running || direct.uploading.value
+                            "
+                            @change="startDirectUpload"
+                        />
+                        <p class="text-sm text-muted-foreground">
+                            Up to {{ props.world.direct.maxGb }} GB, straight to
+                            the S3 bucket (it needs the CORS rule from Admin →
+                            World storage). It becomes the current world, and
+                            the next start checks it.
+                            <template v-if="props.world.running"
+                                >Stop the server first.</template
                             >
-                                {{
-                                    file.size === 0
-                                        ? 'It is empty.'
-                                        : 'Rename it to letters, digits, dots, dashes and underscores first.'
-                                }}
+                        </p>
+                        <template v-if="direct.uploading.value">
+                            <p class="text-sm" data-test="uploading-name">
+                                Uploading {{ pickedName }}…
                             </p>
+                            <progress
+                                :value="direct.percent.value"
+                                max="100"
+                                class="w-full"
+                            />
+                            <p
+                                class="text-sm text-muted-foreground"
+                                data-test="direct-progress"
+                            >
+                                {{ direct.percent.value }}% ·
+                                {{ formatSize(direct.sent.value) }} of
+                                {{ formatSize(direct.total.value) }}
+                                <template
+                                    v-if="direct.bytesPerSecond.value > 0"
+                                >
+                                    ·
+                                    {{
+                                        formatSize(direct.bytesPerSecond.value)
+                                    }}/s
+                                </template>
+                            </p>
+                        </template>
+                        <InputError
+                            :message="direct.error.value ?? undefined"
+                            data-test="direct-error"
+                        />
+                        <div class="flex gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                :disabled="
+                                    direct.uploading.value ||
+                                    props.world.running
+                                "
+                                data-test="upload-world"
+                                @click="directFile?.click()"
+                                >{{
+                                    direct.uploading.value
+                                        ? 'Uploading…'
+                                        : 'Choose a .zip and upload'
+                                }}</Button
+                            >
+                            <Button
+                                v-if="direct.uploading.value"
+                                type="button"
+                                variant="ghost"
+                                data-test="cancel-direct-upload"
+                                @click="direct.cancel()"
+                                >Cancel</Button
+                            >
                         </div>
+                    </div>
+
+                    <Form
+                        v-else
+                        v-bind="
+                            WorldArchiveController.store.form(props.server.slug)
+                        "
+                        class="space-y-3"
+                        :options="{ preserveScroll: true }"
+                        :on-before="beforeUpload"
+                        :on-network-error="uploadDropped"
+                        reset-on-success
+                        v-slot="{ errors, processing, progress }"
+                    >
+                        <Label for="archive"
+                            >Upload a world or modpack (.zip)</Label
+                        >
+                        <input
+                            id="archive"
+                            ref="uploadFile"
+                            type="file"
+                            name="archive"
+                            accept=".zip,application/zip"
+                            class="sr-only"
+                            :disabled="props.world.running"
+                            @change="uploadPicked"
+                        />
+                        <p class="text-sm text-muted-foreground">
+                            Up to {{ props.world.browserUploadMaxMb }} MB. It
+                            becomes the current world: the server folder is
+                            unpacked from it on the next start. Bigger worlds:
+                            import them below.
+                            <template v-if="props.world.running"
+                                >Stop the server first.</template
+                            >
+                        </p>
+                        <p
+                            v-if="processing"
+                            class="text-sm"
+                            data-test="uploading-name"
+                        >
+                            Uploading {{ pickedName }}…
+                        </p>
+                        <progress
+                            v-if="progress"
+                            :value="progress.percentage"
+                            max="100"
+                            class="w-full"
+                        />
+                        <InputError
+                            :message="uploadError ?? errors.archive"
+                            data-test="upload-error"
+                        />
+                        <Button
+                            type="button"
+                            variant="outline"
+                            :disabled="processing || props.world.running"
+                            data-test="upload-world"
+                            @click="uploadFile?.click()"
+                            >{{
+                                processing
+                                    ? 'Uploading…'
+                                    : 'Choose a .zip and upload'
+                            }}</Button
+                        >
+                    </Form>
+
+                    <div
+                        class="space-y-3 border-t pt-4"
+                        data-test="world-import"
+                    >
+                        <p class="text-sm font-medium">Import a big world</p>
+                        <p class="text-sm text-muted-foreground">
+                            Copy the zip to the server's import folder on your
+                            world storage yourself (sftp, rsync or any S3
+                            client), then pick it here. Nothing is copied again:
+                            the next start downloads it from there and checks
+                            it.
+                        </p>
+                        <p
+                            v-if="props.imports?.folder"
+                            class="text-sm"
+                            data-test="import-folder"
+                        >
+                            Folder:
+                            <span class="font-mono text-xs break-all">{{
+                                props.imports.folder
+                            }}</span>
+                        </p>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            :disabled="lookingForImports"
+                            data-test="look-for-imports"
+                            @click="lookForImports"
+                            >Look for files</Button
+                        >
+                        <p
+                            v-if="props.imports?.error"
+                            class="text-sm text-destructive"
+                            data-test="import-error"
+                        >
+                            {{ props.imports.error }}
+                        </p>
+                        <p
+                            v-else-if="
+                                props.imports &&
+                                props.imports.files.length === 0
+                            "
+                            class="text-sm text-muted-foreground"
+                            data-test="no-imports"
+                        >
+                            No zips waiting in the import folder.
+                        </p>
+                        <ul
+                            v-else-if="props.imports"
+                            class="divide-y rounded-xl border"
+                            data-test="imports"
+                        >
+                            <li
+                                v-for="file in props.imports.files"
+                                :key="file.name"
+                                class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
+                            >
+                                <div>
+                                    <p class="font-mono text-xs break-all">
+                                        {{ file.name }}
+                                    </p>
+                                    <p class="text-xs text-muted-foreground">
+                                        {{ formatSize(file.size) }} ·
+                                        {{ formatDate(file.modified_at) }}
+                                    </p>
+                                    <p
+                                        v-if="!file.usable"
+                                        class="text-xs text-destructive"
+                                    >
+                                        {{
+                                            file.size === 0
+                                                ? 'It is empty.'
+                                                : 'Rename it to letters, digits, dots, dashes and underscores first.'
+                                        }}
+                                    </p>
+                                </div>
+                                <Form
+                                    v-if="file.usable"
+                                    v-bind="
+                                        WorldArchiveController.import.form(
+                                            props.server.slug,
+                                        )
+                                    "
+                                    :options="{ preserveScroll: true }"
+                                    v-slot="{ processing }"
+                                >
+                                    <input
+                                        type="hidden"
+                                        name="name"
+                                        :value="file.name"
+                                    />
+                                    <Button
+                                        type="submit"
+                                        variant="outline"
+                                        size="sm"
+                                        :disabled="
+                                            processing || props.world.running
+                                        "
+                                        :aria-label="`Use ${file.name}`"
+                                        >Use this</Button
+                                    >
+                                </Form>
+                            </li>
+                        </ul>
+                        <InputError :message="$page.props.errors?.import" />
+                    </div>
+
+                    <div class="space-y-3 border-t pt-4" data-test="world-link">
+                        <Label for="world-link-url"
+                            >Import from a download link</Label
+                        >
+                        <p class="text-sm text-muted-foreground">
+                            An https:// link straight to the zip (a pre-signed
+                            S3 link, your old host's backup link, a direct
+                            Dropbox or Drive link), up to
+                            {{ props.linkMaxGb }} GB. The app downloads it into
+                            world storage itself, and the next start checks it.
+                            The link isn't kept.
+                        </p>
                         <Form
-                            v-if="file.usable"
                             v-bind="
-                                WorldArchiveController.import.form(
+                                WorldArchiveController.importLink.form(
                                     props.server.slug,
                                 )
                             "
+                            class="space-y-3"
                             :options="{ preserveScroll: true }"
-                            v-slot="{ processing }"
+                            reset-on-success
+                            v-slot="{ errors, processing }"
                         >
                             <input
-                                type="hidden"
-                                name="name"
-                                :value="file.name"
+                                id="world-link-url"
+                                name="url"
+                                type="url"
+                                inputmode="url"
+                                autocomplete="off"
+                                placeholder="https://"
+                                class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
+                                :disabled="props.world.running"
                             />
+                            <InputError :message="errors.url" />
                             <Button
                                 type="submit"
                                 variant="outline"
-                                size="sm"
-                                :disabled="processing || props.world.running"
-                                :aria-label="`Use ${file.name}`"
-                                >Use this</Button
+                                :disabled="
+                                    processing ||
+                                    props.world.running ||
+                                    props.linkImport?.state === 'queued' ||
+                                    props.linkImport?.state === 'downloading'
+                                "
+                                data-test="import-link"
+                                >Import</Button
                             >
                         </Form>
-                    </li>
-                </ul>
-                <InputError :message="$page.props.errors?.import" />
-            </div>
-
-            <div class="space-y-3 border-t pt-4" data-test="world-link">
-                <Label for="world-link-url">Import from a download link</Label>
-                <p class="text-sm text-muted-foreground">
-                    An https:// link straight to the zip (a pre-signed S3 link,
-                    your old host's backup link, a direct Dropbox or Drive
-                    link), up to {{ props.linkMaxGb }} GB. The app downloads it
-                    into world storage itself, and the next start checks it. The
-                    link isn't kept.
-                </p>
-                <Form
-                    v-bind="
-                        WorldArchiveController.importLink.form(
-                            props.server.slug,
-                        )
-                    "
-                    class="space-y-3"
-                    :options="{ preserveScroll: true }"
-                    reset-on-success
-                    v-slot="{ errors, processing }"
-                >
-                    <input
-                        id="world-link-url"
-                        name="url"
-                        type="url"
-                        inputmode="url"
-                        autocomplete="off"
-                        placeholder="https://"
-                        class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
-                        :disabled="props.world.running"
-                    />
-                    <InputError :message="errors.url" />
-                    <Button
-                        type="submit"
-                        variant="outline"
-                        :disabled="
-                            processing ||
-                            props.world.running ||
-                            props.linkImport?.state === 'queued' ||
-                            props.linkImport?.state === 'downloading'
-                        "
-                        data-test="import-link"
-                        >Import</Button
-                    >
-                </Form>
-                <div
-                    v-if="props.linkImport"
-                    class="text-sm"
-                    data-test="link-import-status"
-                    :data-state="props.linkImport.state"
-                >
-                    <p v-if="props.linkImport.state === 'queued'">
-                        Waiting for the queue to download from
-                        {{ props.linkImport.host }}…
-                    </p>
-                    <template
-                        v-else-if="props.linkImport.state === 'downloading'"
-                    >
-                        <progress
-                            v-if="props.linkImport.total"
-                            :value="props.linkImport.bytes"
-                            :max="props.linkImport.total"
-                            class="w-full"
-                        />
-                        <p class="text-muted-foreground">
-                            Downloading from {{ props.linkImport.host }}:
-                            {{ formatSize(props.linkImport.bytes) }}
-                            <template v-if="props.linkImport.total"
-                                >of
-                                {{
-                                    formatSize(props.linkImport.total)
-                                }}</template
+                        <div
+                            v-if="props.linkImport"
+                            class="text-sm"
+                            data-test="link-import-status"
+                            :data-state="props.linkImport.state"
+                        >
+                            <p v-if="props.linkImport.state === 'queued'">
+                                Waiting for the queue to download from
+                                {{ props.linkImport.host }}…
+                            </p>
+                            <template
+                                v-else-if="
+                                    props.linkImport.state === 'downloading'
+                                "
                             >
-                        </p>
-                    </template>
-                    <p
-                        v-else-if="props.linkImport.state === 'done'"
-                        class="text-muted-foreground"
-                    >
-                        Imported {{ props.linkImport.file_name }} ({{
-                            formatSize(props.linkImport.bytes)
-                        }}) from {{ props.linkImport.host }}.
-                    </p>
-                    <p v-else class="text-destructive">
-                        The import from {{ props.linkImport.host }} failed:
-                        {{ props.linkImport.error }}
-                    </p>
-                </div>
+                                <progress
+                                    v-if="props.linkImport.total"
+                                    :value="props.linkImport.bytes"
+                                    :max="props.linkImport.total"
+                                    class="w-full"
+                                />
+                                <p class="text-muted-foreground">
+                                    Downloading from
+                                    {{ props.linkImport.host }}:
+                                    {{ formatSize(props.linkImport.bytes) }}
+                                    <template v-if="props.linkImport.total"
+                                        >of
+                                        {{
+                                            formatSize(props.linkImport.total)
+                                        }}</template
+                                    >
+                                </p>
+                            </template>
+                            <p
+                                v-else-if="props.linkImport.state === 'done'"
+                                class="text-muted-foreground"
+                            >
+                                Imported {{ props.linkImport.file_name }} ({{
+                                    formatSize(props.linkImport.bytes)
+                                }}) from {{ props.linkImport.host }}.
+                            </p>
+                            <p v-else class="text-destructive">
+                                The import from
+                                {{ props.linkImport.host }} failed:
+                                {{ props.linkImport.error }}
+                            </p>
+                        </div>
+                    </div>
+                </section>
             </div>
-        </section>
+        </div>
     </div>
 </template>
