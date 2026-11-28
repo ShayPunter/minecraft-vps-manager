@@ -204,6 +204,17 @@ a real paste would use the machine's clipboard.
   `ServerType`'s fields change, or the cached arrays no longer fit the constructor.
   E2E's `server-types.spec` signs in as `catalog-admin@example.com` (Fortify's login limit).
 - The welcome page has no app layout, so it mounts its own `<Toaster />`.
+- Server edit page sections (Shay, Nov 28: "hard to navigate"): a side menu like Settings
+  (General, Machine, Software, Address, server.properties, Players, Files, World, plus a
+  Log link), one section shown at a time. The form sections are all the one server form
+  (`ServerFields` / `ServerConfigFields` take a `section` prop and `v-show` their groups;
+  the create page passes none and shows everything), so Save keeps every field. The open
+  section is in the URL hash and `sessionStorage` (`mvm:server-section:<slug>`), so a save
+  or upload comes back to it; a failed save opens the first section with an error
+  (`fieldSections` in Edit.vue: add new fields there) and dots it in the menu. Uploads are
+  one button: it opens the file picker and picking a file starts the upload. E2E:
+  `openSection(page, key)` and `uploadZip(page, file, scope?)` in `fixtures.ts` (a hidden
+  field can't be filled, so open its section first).
 - Front-end weight (#5753): the layouts are `defineAsyncComponent`s in `app.ts` (own chunks;
   `/` and `/s/{token}` load none), defined once so Inertia keeps the same layout mounted
   across visits. Server lists poll through `useStatusPoll` (`composables/useStatusPoll.ts`):

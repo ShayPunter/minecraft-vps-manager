@@ -1,4 +1,4 @@
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, openSection, test, uploadZip } from './fixtures';
 import { zip } from './zip';
 
 // World storage (#5288). APP_ENV=e2e: the "storage server" is a local folder and the
@@ -95,15 +95,15 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
     await page.locator('[data-test="save-server"]').click();
     await expect(page.getByText('Created Storage Test.')).toBeVisible();
     await page.getByRole('link', { name: 'Edit Storage Test' }).click();
+    await openSection(page, 'world');
     await expect(page.locator('[data-test="no-archives"]')).toBeVisible();
 
     // A zip that would unpack outside the server folder is refused.
-    await page.getByLabel('Upload a world or modpack (.zip)').setInputFiles({
+    await uploadZip(page, {
         name: 'evil.zip',
         mimeType: 'application/zip',
         buffer: zip({ 'ok.txt': 'fine', '../../etc/cron.d/x': 'bad' }),
     });
-    await page.locator('[data-test="upload-world"]').click();
     await expect(
         page.getByText(
             'The zip has an entry that would unpack outside the server folder',
@@ -116,12 +116,11 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
         'server.properties': 'motd=Storage Test',
         'world/level.dat': 'pretend level data',
     });
-    await page.getByLabel('Upload a world or modpack (.zip)').setInputFiles({
+    await uploadZip(page, {
         name: 'world.zip',
         mimeType: 'application/zip',
         buffer: world,
     });
-    await page.locator('[data-test="upload-world"]').click();
     await expect(
         page.getByText(
             /Uploaded .*-upload\.zip\. Storage Test starts with it next time\./,
@@ -160,6 +159,7 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
 
     await page.goto('/admin/servers');
     await page.getByRole('link', { name: 'Edit Storage Test' }).click();
+    await openSection(page, 'world');
     await expect(archives).toHaveCount(2);
     await expect(archives.first()).toContainText('saved on stop');
     await expect(archives.first()).toContainText('current');

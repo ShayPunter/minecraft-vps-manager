@@ -1,4 +1,4 @@
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, openSection, test, uploadZip } from './fixtures';
 import { zip } from './zip';
 
 // Direct uploads to an S3 bucket (#6093). In e2e the part links are the app's own fake part
@@ -41,12 +41,9 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
     await expect(page.getByText('Created Direct Upload.')).toBeVisible();
 
     await page.goto('/admin/servers/direct-upload/edit');
+    await openSection(page, 'world');
     const direct = page.locator('[data-test="direct-upload"]');
     await expect(direct).toContainText('straight to the S3 bucket');
-
-    // No file picked yet: it says so instead of doing nothing.
-    await direct.locator('[data-test="upload-world"]').click();
-    await expect(direct.getByText('Choose a .zip file first.')).toBeVisible();
 
     // zip() only stores, so this is an 11 MB zip.
     const world = zip({
@@ -65,12 +62,15 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
         }
     });
 
-    await page.getByLabel('Upload a world or modpack (.zip)').setInputFiles({
-        name: 'big-world.zip',
-        mimeType: 'application/zip',
-        buffer: world,
-    });
-    await direct.locator('[data-test="upload-world"]').click();
+    await uploadZip(
+        page,
+        {
+            name: 'big-world.zip',
+            mimeType: 'application/zip',
+            buffer: world,
+        },
+        direct,
+    );
     await expect(
         page.getByText(
             /Uploaded .*-upload\.zip\. Direct Upload starts with it next time, and that start checks it\./,
@@ -95,12 +95,15 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
     expect(Buffer.compare(await download.body(), world)).toBe(0);
 
     // A file that isn't a zip is refused before anything is sent.
-    await page.getByLabel('Upload a world or modpack (.zip)').setInputFiles({
-        name: 'notes.txt',
-        mimeType: 'text/plain',
-        buffer: Buffer.from('hi'),
-    });
-    await direct.locator('[data-test="upload-world"]').click();
+    await uploadZip(
+        page,
+        {
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('hi'),
+        },
+        direct,
+    );
     await expect(direct.getByText('Upload a .zip file.')).toBeVisible();
 
     // Back to SFTP, so the specs after this one start and stop with it.

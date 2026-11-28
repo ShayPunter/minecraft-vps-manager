@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, openSection, test } from './fixtures';
 import { zip } from './zip';
 
 // Imports from a download link (#6094). In e2e the fetcher is FakeLinkFetcher:
@@ -46,6 +46,7 @@ test('an admin imports a world from a download link', async ({ page }) => {
     );
 
     await page.goto('/admin/servers/link-import/edit');
+    await openSection(page, 'world');
     const section = page.locator('[data-test="world-link"]');
     const status = section.locator('[data-test="link-import-status"]');
 
