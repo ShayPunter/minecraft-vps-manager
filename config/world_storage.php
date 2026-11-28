@@ -42,4 +42,7 @@ return [
     // Largest world or modpack zip an admin may upload, in MB. PHP's upload_max_filesize and
     // post_max_size (and nginx's client_max_body_size) must allow it too.
     'upload_max_mb' => (int) (env('MVM_WORLD_UPLOAD_MAX_MB') ?: 4096),
+
+    // Direct uploads to an S3 bucket (#6093): how long the browser's part links last.
+    'direct_upload_hours' => max(1, (int) (env('MVM_DIRECT_UPLOAD_HOURS') ?: 12)),
 ];

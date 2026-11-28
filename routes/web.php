@@ -8,6 +8,7 @@ use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\WorldArchiveController;
 use App\Http\Controllers\Admin\WorldStorageController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FakeS3PartController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\RunLogIntakeController;
 use App\Http\Controllers\ServerStartController;
@@ -31,6 +32,16 @@ Route::post('runs/{run}/log', RunLogIntakeController::class)
     ->middleware('throttle:run-log')
     ->where('run', '[0-9]+')
     ->name('runs.log.store');
+
+// The browser's part uploads for a direct S3 upload (#6093) go here in testing and e2e only,
+// standing in for the bucket. Signed links; no session, no cookies, no CSRF.
+if (in_array(app()->environment(), ['testing', 'e2e'], true)) {
+    Route::put('_fake-s3/{token}/{part}', FakeS3PartController::class)
+        ->withoutMiddleware('web')
+        ->middleware('signed')
+        ->where(['token' => '[A-Za-z0-9]{40}', 'part' => '[0-9]+'])
+        ->name('fake-s3.part');
+}
 
 // Guests may start public servers; the controller 404s private ones for them.
 Route::post('servers/{server}/start', ServerStartController::class)
@@ -77,6 +88,10 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             ->name('world-storage.test');
         Route::post('servers/{server}/world', [WorldArchiveController::class, 'store'])->name('servers.world.store');
         Route::post('servers/{server}/world/import', [WorldArchiveController::class, 'import'])->name('servers.world.import');
+        // Straight from the browser to an S3 bucket (#6093).
+        Route::post('servers/{server}/world/direct', [WorldArchiveController::class, 'startDirect'])->name('servers.world.direct.start');
+        Route::post('servers/{server}/world/direct/complete', [WorldArchiveController::class, 'completeDirect'])->name('servers.world.direct.complete');
+        Route::post('servers/{server}/world/direct/abort', [WorldArchiveController::class, 'abortDirect'])->name('servers.world.direct.abort');
         Route::get('servers/{server}/world/{archive}', [WorldArchiveController::class, 'show'])->name('servers.world.show');
 
         // DNS names for servers (#5338). Saving calls Cloudflare, so it's throttled.

@@ -247,6 +247,23 @@ a real paste would use the machine's clipboard.
   (Nov 28) in `ubuntu:24.04` (curl from a `file://` link, stubbed systemctl/cloud-init/java):
   hash matched `shasum`, files reported, a symlink zip refused with exit 27.
   E2E: `world-import.spec` (`import-admin@example.com`) writes into the fake storage folder.
+  Direct S3 uploads (#6093, `App\WorldStorage\DirectUploads`): with S3 storage the server
+  page's upload form (`world.direct`) goes browser → bucket. `POST …/world/direct` (fetch,
+  so refusals are a 200 with `error`) starts a multipart upload and returns one signed
+  UploadPart link per part (`s3_part_mb`, links last `direct_upload_hours`, 12), pending
+  state in the cache under a 40-char token. `composables/useDirectUpload.ts` PUTs the parts
+  with XHR (3 at a time, 4 tries, progress + speed, cancel → `…/direct/abort`) and reads each
+  ETag, then `router.post('…/direct/complete', {token, etags})`: `S3Transfers::completeUpload()`
+  with the app's keys, size checked on the bucket, recorded unchecked (`sha256` null, so
+  the first start checks it like an import). The bucket needs a CORS rule (PUT from the
+  app's origin, `ExposeHeaders: ETag`): `DirectUploads::corsRule()`, shown on Admin → World
+  storage. In testing/e2e the part links are `PUT /_fake-s3/{token}/{part}`
+  (`FakeS3PartController`, signed, outside the web middleware, registered in those envs
+  only), parts kept in `.fake-s3-parts/` on the fake disk; E2E sets `MVM_S3_PART_MB=5`.
+  Checked for real (Nov 28): headless Chromium on `artisan serve` (localhost) uploaded a
+  12 MB zip in 3 cross-origin PUTs to `adobe/s3mock:5.2.3`, the app completed it, and the
+  object's SHA-256 matched. `S3IntegrationTest` covers `completeUpload()` against s3mock.
+  E2E: `world-direct-upload.spec` (`direct-admin@example.com`, switches back to SFTP).
   `SftpIntegrationTest` runs against CI's `atmoz/sftp` service (`MVM_SFTP_TEST_*`); locally,
   run it in `php:8.4-cli` on a Docker network with `atmoz/sftp:alpine` (no published port).
   `league/flysystem-ftp` needs ext-ftp, which this PC's PHP lacks: `composer` commands here

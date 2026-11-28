@@ -93,6 +93,39 @@ class S3Transfers
     }
 
     /**
+     * Finish a multipart upload whose parts someone else PUT with the signed links (the
+     * browser, #6093), with the ETag the bucket answered for each part.
+     *
+     * @param  array<int, string>  $etags  part number => ETag
+     *
+     * @throws Throwable when the bucket refuses (message is the provider's)
+     */
+    public function completeUpload(StorageSettings $settings, string $path, string $uploadId, array $etags): void
+    {
+        $this->checkS3($settings);
+        ksort($etags);
+
+        if ($this->storage->isFake()) {
+            $this->record('completed', $path, $uploadId);
+
+            return;
+        }
+
+        $parts = [];
+
+        foreach ($etags as $number => $etag) {
+            $parts[] = ['PartNumber' => $number, 'ETag' => $etag];
+        }
+
+        $this->client($settings)->completeMultipartUpload([
+            'Bucket' => $settings->bucket,
+            'Key' => $settings->objectKey($path),
+            'UploadId' => $uploadId,
+            'MultipartUpload' => ['Parts' => $parts],
+        ]);
+    }
+
+    /**
      * A save that didn't count: drop the unfinished parts, and the object if the VPS finished
      * the upload before the check failed. Never throws: the sweep-free leftovers are logged by
      * the caller, and S3's own lifecycle rules can clean the rest.

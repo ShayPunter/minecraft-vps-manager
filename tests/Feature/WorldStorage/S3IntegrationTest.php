@@ -126,6 +126,31 @@ class S3IntegrationTest extends TestCase
         $this->assertFalse($this->storage()->disk($settings)->exists($path));
     }
 
+    public function test_the_app_completes_an_upload_whose_parts_the_browser_sent(): void
+    {
+        // #6093: the browser PUTs parts with the links (only part links, no complete link),
+        // and the app completes it with its own keys and the ETags the browser read.
+        $settings = $this->settings();
+        $path = 'vanilla/it-'.bin2hex(random_bytes(4)).'-upload.zip';
+        $partBytes = 5 * 1024 * 1024;
+        $bytes = random_bytes($partBytes + 777);
+        $upload = $this->transfers()->startUpload($settings, $path, 900, $partBytes, 2);
+        $etags = [];
+
+        foreach (str_split($bytes, $partBytes) as $i => $chunk) {
+            // A browser's Blob from File.slice() has no type, so no Content-Type is sent.
+            $response = Http::withBody($chunk, '')->withHeaders(['Content-Type' => ''])->put($upload->partUrls[$i]);
+            $this->assertTrue($response->successful(), $response->body());
+            $etags[$i + 1] = $response->header('ETag');
+        }
+
+        $this->transfers()->completeUpload($settings, $path, $upload->uploadId, $etags);
+
+        $this->assertSame(strlen($bytes), $this->storage()->disk($settings)->size($path));
+        $this->assertSame(hash('sha256', $bytes), hash('sha256', (string) $this->storage()->disk($settings)->get($path)));
+        $this->storage()->disk($settings)->delete($path);
+    }
+
     public function test_an_aborted_upload_leaves_nothing(): void
     {
         $settings = $this->settings();

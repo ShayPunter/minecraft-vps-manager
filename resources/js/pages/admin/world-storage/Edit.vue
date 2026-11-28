@@ -31,6 +31,7 @@ const props = defineProps<{
     storage: StorageSettings;
     problem: string | null;
     fake: boolean;
+    corsRule: string;
 }>();
 
 defineOptions({
@@ -215,6 +216,20 @@ const sourceLabel = computed(() => {
                         On for MinIO and other self-hosted servers. Off for AWS,
                         Hetzner, R2 and B2.
                     </p>
+                </div>
+
+                <div class="grid gap-2" data-test="cors-rule">
+                    <p class="text-sm font-medium">Bucket CORS rule</p>
+                    <p class="text-sm text-muted-foreground">
+                        World uploads on the server pages go from the browser
+                        straight to the bucket, which only allows that with this
+                        CORS rule. Set it in the provider's console (or with
+                        <code>aws s3api put-bucket-cors</code>); the app doesn't
+                        set it for you.
+                    </p>
+                    <pre
+                        class="overflow-x-auto rounded-md border bg-muted p-3 text-xs"
+                        >{{ props.corsRule }}</pre>
                 </div>
             </template>
 

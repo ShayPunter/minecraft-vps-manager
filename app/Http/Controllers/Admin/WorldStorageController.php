@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\WorldStorageRequest;
 use App\Models\WorldStorageSetting;
+use App\WorldStorage\DirectUploads;
 use App\WorldStorage\StorageSettings;
 use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\WorldStorage;
@@ -59,6 +60,8 @@ class WorldStorageController extends Controller
             ],
             'problem' => $problem,
             'fake' => $storage->isFake(),
+            // The bucket CORS rule direct uploads need (#6093).
+            'corsRule' => json_encode(DirectUploads::corsRule(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
         ]);
     }
 

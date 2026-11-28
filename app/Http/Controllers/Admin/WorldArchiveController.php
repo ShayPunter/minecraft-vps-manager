@@ -7,9 +7,11 @@ use App\Models\Server;
 use App\Models\User;
 use App\Models\WorldArchive;
 use App\WorldStorage\Archives;
+use App\WorldStorage\DirectUploads;
 use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\UnsafeArchive;
 use App\WorldStorage\WorldStorage;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -79,6 +81,80 @@ class WorldArchiveController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => "Imported {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it."]);
 
         return back();
+    }
+
+    /**
+     * Start a direct upload to the S3 bucket (#6093): the browser gets one pre-signed link
+     * per part. Called with fetch(), so a refusal is a 200 with `error` (a 4xx would be a
+     * console error).
+     */
+    public function startDirect(Request $request, Server $server, DirectUploads $uploads): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'size' => ['required', 'integer', 'min:0'],
+        ]);
+
+        if ($server->activeRun()->exists()) {
+            return response()->json(['error' => "Stop {$server->name} first: its stop would save over the upload."]);
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            return response()->json($uploads->start($server, $user, $data['name'], (int) $data['size']));
+        } catch (StorageUnavailable|RuntimeException $e) {
+            return response()->json(['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * The browser has PUT every part: finish the upload and make it the current world.
+     */
+    public function completeDirect(Request $request, Server $server, DirectUploads $uploads): RedirectResponse
+    {
+        $data = $request->validate([
+            'token' => ['required', 'string'],
+            'etags' => ['required', 'array', 'max:10000'],
+            'etags.*' => ['required', 'string', 'max:200'],
+        ]);
+
+        if ($server->activeRun()->exists()) {
+            $uploads->abort($server, $data['token']);
+
+            throw ValidationException::withMessages(['direct' => "Stop {$server->name} first: its stop would save over the upload."]);
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+        /** @var array<int|string, string> $etags */
+        $etags = $data['etags'];
+        $byPart = [];
+
+        foreach ($etags as $part => $etag) {
+            $byPart[(int) $part] = $etag;
+        }
+
+        try {
+            $archive = $uploads->complete($server, $user, $data['token'], $byPart);
+        } catch (StorageUnavailable|RuntimeException $e) {
+            throw ValidationException::withMessages(['direct' => $e->getMessage()]);
+        }
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => "Uploaded {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it."]);
+
+        return back();
+    }
+
+    /**
+     * Cancelled in the browser: drop the parts already in the bucket.
+     */
+    public function abortDirect(Request $request, Server $server, DirectUploads $uploads): JsonResponse
+    {
+        $uploads->abort($server, (string) $request->input('token'));
+
+        return response()->json(['ok' => true]);
     }
 
     /**

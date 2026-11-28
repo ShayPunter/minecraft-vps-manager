@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Form, Head, Link, router } from '@inertiajs/vue3';
 import { ref } from 'vue';
+import { useDirectUpload } from '@/composables/useDirectUpload';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
 import CopyAddress from '@/components/CopyAddress.vue';
@@ -44,6 +45,7 @@ const props = defineProps<{
         storageProblem: string | null;
         running: boolean;
         uploadMaxMb: number;
+        direct: { maxGb: number } | null;
         keep: number;
     };
     // The import folder (#6092): only sent on "Look for files".
@@ -58,6 +60,26 @@ const props = defineProps<{
         error: string | null;
     };
 }>();
+
+// S3 world storage (#6093): straight from the browser to the bucket.
+const direct = useDirectUpload({
+    start: WorldArchiveController.startDirect.url(props.server.slug),
+    complete: WorldArchiveController.completeDirect.url(props.server.slug),
+    abort: WorldArchiveController.abortDirect.url(props.server.slug),
+});
+const directFile = ref<HTMLInputElement | null>(null);
+
+function startDirectUpload(): void {
+    const file = directFile.value?.files?.[0];
+
+    if (file) {
+        void direct.upload(file).then(() => {
+            if (!direct.error.value && directFile.value) {
+                directFile.value.value = '';
+            }
+        });
+    }
+}
 
 const lookingForImports = ref(false);
 
@@ -257,7 +279,76 @@ defineOptions({
                 </li>
             </ul>
 
+            <div
+                v-if="props.world.direct"
+                class="space-y-3"
+                data-test="direct-upload"
+            >
+                <Label for="direct-archive"
+                    >Upload a world or modpack (.zip)</Label
+                >
+                <input
+                    id="direct-archive"
+                    ref="directFile"
+                    type="file"
+                    accept=".zip,application/zip"
+                    class="block w-full text-sm"
+                    :disabled="props.world.running || direct.uploading.value"
+                />
+                <p class="text-sm text-muted-foreground">
+                    Up to {{ props.world.direct.maxGb }} GB, straight to the S3
+                    bucket (it needs the CORS rule from Admin → World storage).
+                    It becomes the current world, and the next start checks it.
+                    <template v-if="props.world.running"
+                        >Stop the server first.</template
+                    >
+                </p>
+                <template v-if="direct.uploading.value">
+                    <progress
+                        :value="direct.percent.value"
+                        max="100"
+                        class="w-full"
+                    />
+                    <p
+                        class="text-sm text-muted-foreground"
+                        data-test="direct-progress"
+                    >
+                        {{ direct.percent.value }}% ·
+                        {{ formatSize(direct.sent.value) }} of
+                        {{ formatSize(direct.total.value) }}
+                        <template v-if="direct.bytesPerSecond.value > 0">
+                            · {{ formatSize(direct.bytesPerSecond.value) }}/s
+                        </template>
+                    </p>
+                </template>
+                <InputError
+                    :message="direct.error.value ?? undefined"
+                    data-test="direct-error"
+                />
+                <div class="flex gap-2">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        :disabled="
+                            direct.uploading.value || props.world.running
+                        "
+                        data-test="upload-world"
+                        @click="startDirectUpload"
+                        >Upload</Button
+                    >
+                    <Button
+                        v-if="direct.uploading.value"
+                        type="button"
+                        variant="ghost"
+                        data-test="cancel-direct-upload"
+                        @click="direct.cancel()"
+                        >Cancel</Button
+                    >
+                </div>
+            </div>
+
             <Form
+                v-else
                 v-bind="WorldArchiveController.store.form(props.server.slug)"
                 class="space-y-3"
                 :options="{ preserveScroll: true }"
