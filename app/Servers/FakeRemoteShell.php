@@ -50,7 +50,7 @@ class FakeRemoteShell implements RemoteShell
         }
 
         if ($command === WorldSync::PREPARE_COMMAND) {
-            return new ShellResult(0, "prepared\n");
+            return new ShellResult(0, $this->importReport($host, $state['files'])."prepared\n");
         }
 
         if (preg_match('#^'.preg_quote(WorldSync::SAVE_COMMAND, '#')." '([^']+)'$#", $command, $m) === 1) {
@@ -151,6 +151,46 @@ class FakeRemoteShell implements RemoteShell
     public function files(): array
     {
         return $this->state()['files'];
+    }
+
+    /**
+     * An import's first start (#6092): like the real prepare.sh, report the downloaded zip's
+     * SHA-256 and its own files when the script was written to work them out.
+     *
+     * @param  list<array{host: string, path: string, contents: string, mode: int}>  $files
+     */
+    private function importReport(string $host, array $files): string
+    {
+        $script = null;
+
+        foreach ($files as $file) {
+            if ($file['host'] === $host && $file['path'] === WorldSync::DIR.'/prepare.sh') {
+                $script = $file['contents'];
+            }
+        }
+
+        if ($script === null || ! str_contains($script, 'echo "world_sha256=$sum"') || preg_match("/^P='([^']+)'$/m", $script, $m) !== 1) {
+            return '';
+        }
+
+        $disk = app(WorldStorage::class)->disk();
+
+        if (! $disk->exists($m[1])) {
+            return '';
+        }
+
+        $bytes = (string) $disk->get($m[1]);
+        $local = tempnam(sys_get_temp_dir(), 'mvm-fake-prepare');
+        file_put_contents($local, $bytes);
+        $report = 'world_sha256='.hash('sha256', $bytes)."\n";
+
+        foreach (ServerFiles::fromZip($local) as $name => $contents) {
+            $report .= "mvmfile {$name} ".base64_encode($contents)."\n";
+        }
+
+        @unlink($local);
+
+        return $report;
     }
 
     private function save(string $path, bool $empty): ShellResult

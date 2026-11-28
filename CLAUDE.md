@@ -234,6 +234,19 @@ a real paste would use the machine's clipboard.
   paths, `..`, backslashes, drive letters or symlinks), are refused while a run is active,
   and are size-checked on storage before they count. Downloads stream through the app.
   Deleting a server keeps its archives unless `delete_archives` is ticked.
+  Imports (#6092, for worlds over the ~100 MB Cloudflare cap): the admin copies a zip into
+  `<slug>/import/` on storage by hand; the server page's "Look for files" is an
+  `Inertia::optional` `imports` prop (partial reload only, so the page never waits on
+  storage; `WorldArchiveController::importsFor`), and `POST /admin/servers/{slug}/world/import`
+  (`Archives::adoptImport`) records it **where it is** (no copy, `source=import`,
+  `sha256` and `files` null; `IMPORT_NAME_PATTERN`, no `..`). The app never reads it (Forge
+  may lack the disk): its first start's prepare.sh still checks the size and `check_zip`,
+  then prints `world_sha256=` and `mvmfile` lines instead of comparing a hash, and
+  `ServerLauncher::prepare()` calls `Archives::markChecked()` on success only. prepare.sh
+  deletes world.zip before the copy into the folder (2× disk, not 3×). Checked for real
+  (Nov 28) in `ubuntu:24.04` (curl from a `file://` link, stubbed systemctl/cloud-init/java):
+  hash matched `shasum`, files reported, a symlink zip refused with exit 27.
+  E2E: `world-import.spec` (`import-admin@example.com`) writes into the fake storage folder.
   `SftpIntegrationTest` runs against CI's `atmoz/sftp` service (`MVM_SFTP_TEST_*`); locally,
   run it in `php:8.4-cli` on a Docker network with `atmoz/sftp:alpine` (no published port).
   `league/flysystem-ftp` needs ext-ftp, which this PC's PHP lacks: `composer` commands here

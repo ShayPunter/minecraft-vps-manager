@@ -76,6 +76,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             ->middleware('throttle:10,1')
             ->name('world-storage.test');
         Route::post('servers/{server}/world', [WorldArchiveController::class, 'store'])->name('servers.world.store');
+        Route::post('servers/{server}/world/import', [WorldArchiveController::class, 'import'])->name('servers.world.import');
         Route::get('servers/{server}/world/{archive}', [WorldArchiveController::class, 'show'])->name('servers.world.show');
 
         // DNS names for servers (#5338). Saving calls Cloudflare, so it's throttled.

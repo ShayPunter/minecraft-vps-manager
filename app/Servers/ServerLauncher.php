@@ -646,13 +646,18 @@ class ServerLauncher
             return;
         }
 
-        $this->log->append($run, 'prepare', $result->output);
+        $this->log->append($run, 'prepare', ServerFiles::withoutFileLines($result->output));
 
         if (! $result->succeeded()) {
             $output = mb_substr(trim($result->output), -500);
             $this->giveUp($run, "Setting up the server failed (exit {$result->exitCode}".($output !== '' ? ": {$output}" : '').').');
 
             return;
+        }
+
+        // An import's first start (#6092): the VPS checked the zip and worked out its hash.
+        if ($archive !== null && ! $archive->isChecked() && preg_match('/^world_sha256=([0-9a-f]{64})$/m', $result->output, $m) === 1) {
+            $this->archives->markChecked($archive, $m[1], ServerFiles::fromSaveOutput($result->output));
         }
 
         $run->refresh();

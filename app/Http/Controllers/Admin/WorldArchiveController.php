@@ -9,6 +9,7 @@ use App\Models\WorldArchive;
 use App\WorldStorage\Archives;
 use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\UnsafeArchive;
+use App\WorldStorage\WorldStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -50,6 +51,60 @@ class WorldArchiveController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => "Uploaded {$archive->fileName()}. {$server->name} starts with it next time."]);
 
         return back();
+    }
+
+    /**
+     * Use a zip from the server's import folder (#6092), for worlds too big to upload
+     * through the browser (Cloudflare refuses request bodies over 100 MB).
+     */
+    public function import(Request $request, Server $server, Archives $archives): RedirectResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+        ]);
+
+        if ($server->activeRun()->exists()) {
+            throw ValidationException::withMessages(['import' => "Stop {$server->name} first: its stop would save over the import."]);
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $archive = $archives->adoptImport($server, $data['name'], $user);
+        } catch (StorageUnavailable|RuntimeException $e) {
+            throw ValidationException::withMessages(['import' => $e->getMessage()]);
+        }
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => "Imported {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it."]);
+
+        return back();
+    }
+
+    /**
+     * The import folder's contents for the server page (#6092). Asked for by the page's
+     * "Look for files" button only, so opening the page never waits on the storage server.
+     *
+     * @return array{folder: string|null, files: list<array{name: string, size: int, modified_at: string|null, usable: bool}>, error: string|null}
+     */
+    public static function importsFor(Server $server, Archives $archives, WorldStorage $storage): array
+    {
+        try {
+            $settings = $storage->settings();
+        } catch (StorageUnavailable $e) {
+            return ['folder' => null, 'files' => [], 'error' => $e->getMessage()];
+        }
+
+        $folder = $archives->importFolder($server).'/';
+        $shown = $settings->isS3()
+            ? 's3://'.$settings->bucket.'/'.$settings->objectKey($folder)
+            : rtrim($settings->root, '/').'/'.$folder.' on '.$settings->host;
+
+        try {
+            return ['folder' => $shown, 'files' => $archives->waitingImports($server), 'error' => null];
+        } catch (StorageUnavailable|RuntimeException $e) {
+            return ['folder' => $shown, 'files' => [], 'error' => $e->getMessage()];
+        }
     }
 
     public function show(Request $request, Server $server, WorldArchive $archive, Archives $archives): StreamedResponse|RedirectResponse

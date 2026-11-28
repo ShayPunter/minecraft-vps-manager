@@ -64,7 +64,7 @@ class ServerController extends Controller
         return to_route('admin.servers.index');
     }
 
-    public function edit(Server $server, ServerCatalog $catalog, WorldStorage $storage): Response
+    public function edit(Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives): Response
     {
         try {
             $storage->settings();
@@ -96,6 +96,7 @@ class ServerController extends Controller
                         'file_name' => $archive->fileName(),
                         'size' => $archive->size,
                         'sha256' => $archive->sha256,
+                        'checked' => $archive->isChecked(),
                         'source' => $archive->source,
                         'uploaded_by' => $archive->uploader?->name,
                         'created_at' => $archive->created_at?->toIso8601String(),
@@ -106,6 +107,8 @@ class ServerController extends Controller
                 'uploadMaxMb' => (int) config('world_storage.upload_max_mb'),
                 'keep' => (int) config('world_storage.keep'),
             ],
+            // The import folder (#6092), only on the page's "Look for files" partial reload.
+            'imports' => Inertia::optional(fn (): array => WorldArchiveController::importsFor($server, $archives, $storage)),
         ]);
     }
 

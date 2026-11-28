@@ -14,8 +14,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $server_id
  * @property string $path relative to the storage server's base folder
  * @property int $size bytes
- * @property string $sha256
- * @property string $source upload or save
+ * @property string|null $sha256 null for an import (#6092) until its first start has checked it
+ * @property string $source upload, save or import
  * @property int|null $server_run_id the run whose stop saved it
  * @property int|null $uploaded_by
  * @property array<string, string>|null $files its server.properties, run.sh etc. as saved (#5377, ServerFiles); null before #5377
@@ -45,6 +45,15 @@ class WorldArchive extends Model
     public function fileName(): string
     {
         return basename($this->path);
+    }
+
+    /**
+     * Whether the app knows the zip's SHA-256 and has seen it pass the zip rules. An import
+     * (#6092) is only checked by its first start, on the VPS.
+     */
+    public function isChecked(): bool
+    {
+        return $this->sha256 !== null;
     }
 
     /**

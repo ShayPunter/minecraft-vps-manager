@@ -40,8 +40,9 @@ class WorldSync
     /** prepare.sh/save.sh exit with this when another one still holds the lock: try again later. */
     public const EXIT_BUSY = 75;
 
-    // An archive path: `<slug>/<file>.zip`, as Archives::newPath() makes them.
-    public const ARCHIVE_PATH_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/[A-Za-z0-9._-]+\.zip$/';
+    // An archive path: `<slug>/<file>.zip`, as Archives::newPath() makes them, or
+    // `<slug>/import/<file>.zip` for an import (#6092, Archives::IMPORT_NAME_PATTERN).
+    public const ARCHIVE_PATH_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/(?:import\/)?[A-Za-z0-9._-]+\.zip$/';
 
     /**
      * The files PrepareServerRun puts on the VPS: the script, and the storage login when a
@@ -427,12 +428,25 @@ class WorldSync
                 throw new InvalidArgumentException("Refusing archive path [{$archive->path}].");
             }
 
-            if (preg_match('/^[0-9a-f]{64}$/', $archive->sha256) !== 1) {
+            if ($archive->sha256 !== null && preg_match('/^[0-9a-f]{64}$/', $archive->sha256) !== 1) {
                 throw new InvalidArgumentException('The archive has no valid SHA-256.');
             }
 
             $size = (string) $archive->size;
             $sha = $archive->sha256;
+            // An import (#6092) has no hash yet: this start works it out and reports it
+            // (`world_sha256=`), with the world's own files, for Archives::markChecked().
+            $compare = $sha !== null
+                ? "if [ \"\$sum\" != '{$sha}' ]; then echo \"The downloaded world doesn't match the saved one (SHA-256 differs).\"; exit 22; fi\n"
+                : "echo \"world_sha256=\$sum\"\n";
+            $report = $sha !== null ? '' : <<<'SH'
+                for name in server.properties run.sh user_jvm_args.txt whitelist.json ops.json; do
+                    if [ -f "$DIR/$name" ] && [ ! -L "$DIR/$name" ] && [ "$(stat -c %s "$DIR/$name")" -le 65536 ]; then
+                        echo "mvmfile $name $(base64 -w 0 "$DIR/$name")"
+                    fi
+                done
+
+                SH;
             $fetch = self::transferFunctions($storage)
                 .'P='.self::quote($archive->path)."\n"
                 .<<<'SH'
@@ -442,12 +456,14 @@ class WorldSync
                 SH
                 ."if [ \"\$size\" != '{$size}' ]; then echo \"The downloaded world is \$size bytes, but {$size} were saved.\"; exit 21; fi\n"
                 .'sum=$(sha256sum "$M/work/world.zip" | cut -d " " -f 1)'."\n"
-                ."if [ \"\$sum\" != '{$sha}' ]; then echo \"The downloaded world doesn't match the saved one (SHA-256 differs).\"; exit 22; fi\n"
+                .$compare
                 .<<<'SH'
                 # A saved world gets the upload rules too (#5527): saves from before then kept links.
                 check_zip "$M/work/world.zip" "The saved world"
                 mkdir "$M/work/unpack"
                 unzip -q "$M/work/world.zip" -d "$M/work/unpack"
+                # Gone before the copy, so a big world needs two copies of disk, not three (#6092).
+                rm -f "$M/work/world.zip"
                 src="$M/work/unpack"
                 # A zip holding one folder (most modpack server packs): use what's inside it.
                 if [ "$(ls -A "$src" | wc -l)" = 1 ]; then
@@ -455,9 +471,10 @@ class WorldSync
                     if [ -d "$src/$only" ] && [ ! -L "$src/$only" ]; then src="$src/$only"; fi
                 fi
                 cp -a "$src/." "$DIR/"
-                rm -rf "$M/work/unpack" "$M/work/world.zip"
+                rm -rf "$M/work/unpack"
 
-                SH;
+                SH
+                .$report;
         }
 
         return self::header($server, 'put the world in place and start Minecraft')
