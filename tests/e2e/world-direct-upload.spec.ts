@@ -44,6 +44,10 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
     const direct = page.locator('[data-test="direct-upload"]');
     await expect(direct).toContainText('straight to the S3 bucket');
 
+    // No file picked yet: it says so instead of doing nothing.
+    await direct.locator('[data-test="upload-world"]').click();
+    await expect(direct.getByText('Choose a .zip file first.')).toBeVisible();
+
     // zip() only stores, so this is an 11 MB zip.
     const world = zip({
         'server.properties': 'motd=Direct\n',

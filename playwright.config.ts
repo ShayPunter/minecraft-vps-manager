@@ -28,6 +28,9 @@ const appEnv = {
     WORLD_STORAGE_FAKE_ROOT: join(tmpdir(), 'mvm-e2e', 'world-storage'),
     // Direct S3 uploads (#6093) in 5 MB parts (S3's minimum), so a small zip has several.
     MVM_S3_PART_MB: '5',
+    // The upload form's browser limit (Cloudflare's 100 MB in production), small here so
+    // upload-limits.spec can go over it with a small zip.
+    MVM_BROWSER_UPLOAD_MAX_MB: '1',
 };
 
 export default defineConfig({
