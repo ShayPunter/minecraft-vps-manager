@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Form, Head, Link, router } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { onUnmounted, ref, watch } from 'vue';
 import { useDirectUpload } from '@/composables/useDirectUpload';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
@@ -59,7 +59,37 @@ const props = defineProps<{
         }[];
         error: string | null;
     };
+    // An import from a link (#6094), from the cache.
+    linkImport: {
+        state: 'queued' | 'downloading' | 'done' | 'failed';
+        host: string;
+        bytes: number;
+        total: number | null;
+        error: string | null;
+        file_name: string | null;
+    } | null;
+    linkMaxGb: number;
 }>();
+
+// While a link import runs, ask for its progress (and the archive list) every 3 s.
+let linkPoll: number | undefined;
+
+watch(
+    () => props.linkImport?.state,
+    (state) => {
+        window.clearInterval(linkPoll);
+        linkPoll = undefined;
+
+        if (state === 'queued' || state === 'downloading') {
+            linkPoll = window.setInterval(
+                () => router.reload({ only: ['linkImport', 'world'] }),
+                3000,
+            );
+        }
+    },
+    { immediate: true },
+);
+onUnmounted(() => window.clearInterval(linkPoll));
 
 // S3 world storage (#6093): straight from the browser to the bucket.
 const direct = useDirectUpload({
@@ -487,6 +517,95 @@ defineOptions({
                     </li>
                 </ul>
                 <InputError :message="$page.props.errors?.import" />
+            </div>
+
+            <div class="space-y-3 border-t pt-4" data-test="world-link">
+                <Label for="world-link-url">Import from a download link</Label>
+                <p class="text-sm text-muted-foreground">
+                    An https:// link straight to the zip (a pre-signed S3 link,
+                    your old host's backup link, a direct Dropbox or Drive
+                    link), up to {{ props.linkMaxGb }} GB. The app downloads it
+                    into world storage itself, and the next start checks it. The
+                    link isn't kept.
+                </p>
+                <Form
+                    v-bind="
+                        WorldArchiveController.importLink.form(
+                            props.server.slug,
+                        )
+                    "
+                    class="space-y-3"
+                    :options="{ preserveScroll: true }"
+                    reset-on-success
+                    v-slot="{ errors, processing }"
+                >
+                    <input
+                        id="world-link-url"
+                        name="url"
+                        type="url"
+                        inputmode="url"
+                        autocomplete="off"
+                        placeholder="https://"
+                        class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
+                        :disabled="props.world.running"
+                    />
+                    <InputError :message="errors.url" />
+                    <Button
+                        type="submit"
+                        variant="outline"
+                        :disabled="
+                            processing ||
+                            props.world.running ||
+                            props.linkImport?.state === 'queued' ||
+                            props.linkImport?.state === 'downloading'
+                        "
+                        data-test="import-link"
+                        >Import</Button
+                    >
+                </Form>
+                <div
+                    v-if="props.linkImport"
+                    class="text-sm"
+                    data-test="link-import-status"
+                    :data-state="props.linkImport.state"
+                >
+                    <p v-if="props.linkImport.state === 'queued'">
+                        Waiting for the queue to download from
+                        {{ props.linkImport.host }}…
+                    </p>
+                    <template
+                        v-else-if="props.linkImport.state === 'downloading'"
+                    >
+                        <progress
+                            v-if="props.linkImport.total"
+                            :value="props.linkImport.bytes"
+                            :max="props.linkImport.total"
+                            class="w-full"
+                        />
+                        <p class="text-muted-foreground">
+                            Downloading from {{ props.linkImport.host }}:
+                            {{ formatSize(props.linkImport.bytes) }}
+                            <template v-if="props.linkImport.total"
+                                >of
+                                {{
+                                    formatSize(props.linkImport.total)
+                                }}</template
+                            >
+                        </p>
+                    </template>
+                    <p
+                        v-else-if="props.linkImport.state === 'done'"
+                        class="text-muted-foreground"
+                    >
+                        Imported {{ props.linkImport.file_name }} ({{
+                            formatSize(props.linkImport.bytes)
+                        }}) from {{ props.linkImport.host }}.
+                    </p>
+                    <p v-else class="text-destructive">
+                        The import from {{ props.linkImport.host }} failed:
+                        {{ props.linkImport.error }}
+                    </p>
+                </div>
             </div>
         </section>
     </div>

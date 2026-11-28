@@ -45,4 +45,9 @@ return [
 
     // Direct uploads to an S3 bucket (#6093): how long the browser's part links last.
     'direct_upload_hours' => max(1, (int) (env('MVM_DIRECT_UPLOAD_HOURS') ?: 12)),
+
+    // Imports from a download link (#6094): the biggest download, and how long the job may
+    // run. Keep the timeout below the database queue's retry_after (config/queue.php).
+    'link_max_gb' => max(1, (int) (env('MVM_LINK_IMPORT_MAX_GB') ?: 50)),
+    'link_import_timeout' => max(60, (int) (env('MVM_LINK_IMPORT_TIMEOUT') ?: 14400)),
 ];

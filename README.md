@@ -84,6 +84,12 @@ one before the VPS is deleted. Servers can't start until world storage is set up
    default 12), so there's no 100 MB limit. The bucket needs the CORS rule shown on Admin →
    World storage (PUT from the app's address, ETag exposed); set it in the provider's
    console or with `aws s3api put-bucket-cors`.
+   **From a download link:** paste an https:// link straight to the zip (a pre-signed S3
+   link, an old host's backup link, a direct Dropbox/Drive link) under "Import from a
+   download link". A queued job streams it into world storage (up to
+   `MVM_LINK_IMPORT_MAX_GB`, 50; `MVM_LINK_IMPORT_TIMEOUT`, 4 h); the page shows progress.
+   It occupies one queue worker while it runs. If Forge's env sets `DB_QUEUE_RETRY_AFTER`,
+   keep it above the timeout (the default is 14700 s).
 8. **DNS (optional)**: give servers a name like `atm9.example.com` instead of an IP. The domain
    must be on Cloudflare. In Cloudflare, My Profile → API Tokens → Create Token → the
    **Edit zone DNS** template, Zone Resources: Include → Specific zone → your domain. Copy

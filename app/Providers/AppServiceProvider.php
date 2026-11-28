@@ -24,6 +24,9 @@ use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
 use App\Servers\SshRemoteShell;
 use App\Servers\TcpMinecraftProbe;
+use App\WorldStorage\Links\FakeLinkFetcher;
+use App\WorldStorage\Links\LinkFetcher;
+use App\WorldStorage\Links\PinnedHttpsFetcher;
 use App\WorldStorage\WorldStorage;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -104,6 +107,11 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(PlayerLookup::class, fn ($app): PlayerLookup => $app->environment('testing', 'e2e')
             ? new FakePlayers
             : new MojangPlayers);
+
+        // Link imports (#6094): tests and E2E serve links from the fake storage folder.
+        $this->app->singleton(LinkFetcher::class, fn ($app): LinkFetcher => $app->environment('testing', 'e2e')
+            ? new FakeLinkFetcher($app->make(WorldStorage::class))
+            : new PinnedHttpsFetcher);
 
         // Tests and E2E keep worlds in a local folder, whatever the settings say (#5288).
         $this->app->singleton(WorldStorage::class, fn ($app): WorldStorage => new WorldStorage(

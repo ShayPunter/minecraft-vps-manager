@@ -19,6 +19,7 @@ use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DirectUploads;
+use App\WorldStorage\LinkImports;
 use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\WorldStorage;
 use Illuminate\Http\RedirectResponse;
@@ -65,7 +66,7 @@ class ServerController extends Controller
         return to_route('admin.servers.index');
     }
 
-    public function edit(Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct): Response
+    public function edit(Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct, LinkImports $links): Response
     {
         try {
             $storage->settings();
@@ -112,6 +113,9 @@ class ServerController extends Controller
             ],
             // The import folder (#6092), only on the page's "Look for files" partial reload.
             'imports' => Inertia::optional(fn (): array => WorldArchiveController::importsFor($server, $archives, $storage)),
+            // An import from a link (#6094): its progress, from the cache.
+            'linkImport' => $links->status($server),
+            'linkMaxGb' => (int) config('world_storage.link_max_gb'),
         ]);
     }
 

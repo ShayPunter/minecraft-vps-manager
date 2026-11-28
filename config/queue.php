@@ -41,8 +41,10 @@ return [
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
             // Above StopServerRun's (2700 s) and PrepareServerRun's (2700 s) timeouts, or a slow world
-            // save or download would be picked up twice (#5288).
-            'retry_after' => (int) (env('DB_QUEUE_RETRY_AFTER') ?: 3600),
+            // save or download would be picked up twice (#5288), and above ImportWorldFromLink's
+            // (world_storage.link_import_timeout, 4 h, #6094). Every job here has one try, so a
+            // long value only delays clearing a job whose worker died.
+            'retry_after' => (int) (env('DB_QUEUE_RETRY_AFTER') ?: 14700),
             'after_commit' => false,
         ],
 

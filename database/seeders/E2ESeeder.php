@@ -140,6 +140,13 @@ class E2ESeeder extends Seeder
             'email' => 'direct-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // world-link-import.spec (#6094), its own admin for Fortify's login limit.
+        User::factory()->admin()->create([
+            'name' => 'Lin Link',
+            'email' => 'link-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */
