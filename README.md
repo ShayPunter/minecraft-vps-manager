@@ -79,6 +79,11 @@ one before the VPS is deleted. Servers can't start until world storage is set up
    **Use this**. Nothing is copied again: the next start downloads it, checks the zip and
    works out its SHA-256. The VPS needs room for the zip plus the unpacked world (and the
    world twice over while a stop saves it).
+   **With S3 storage** the server page's upload goes from the browser straight to the
+   bucket in parts (up to `MVM_S3_MAX_WORLD_GB`, links valid `MVM_DIRECT_UPLOAD_HOURS`,
+   default 12), so there's no 100 MB limit. The bucket needs the CORS rule shown on Admin →
+   World storage (PUT from the app's address, ETag exposed); set it in the provider's
+   console or with `aws s3api put-bucket-cors`.
 8. **DNS (optional)**: give servers a name like `atm9.example.com` instead of an IP. The domain
    must be on Cloudflare. In Cloudflare, My Profile → API Tokens → Create Token → the
    **Edit zone DNS** template, Zone Resources: Include → Specific zone → your domain. Copy

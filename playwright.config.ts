@@ -26,6 +26,8 @@ const appEnv = {
     MVM_CHECK_INTERVAL: '0',
     // World storage (#5288): a local folder, emptied by serve.mjs.
     WORLD_STORAGE_FAKE_ROOT: join(tmpdir(), 'mvm-e2e', 'world-storage'),
+    // Direct S3 uploads (#6093) in 5 MB parts (S3's minimum), so a small zip has several.
+    MVM_S3_PART_MB: '5',
 };
 
 export default defineConfig({
