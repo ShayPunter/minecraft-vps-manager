@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Form, Head, Link } from '@inertiajs/vue3';
+import { Form, Head, Link, router } from '@inertiajs/vue3';
+import { ref } from 'vue';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
 import CopyAddress from '@/components/CopyAddress.vue';
@@ -33,8 +34,9 @@ const props = defineProps<{
             id: number;
             file_name: string;
             size: number;
-            sha256: string;
-            source: 'upload' | 'save';
+            sha256: string | null;
+            checked: boolean;
+            source: 'upload' | 'save' | 'import';
             uploaded_by: string | null;
             created_at: string | null;
             current: boolean;
@@ -44,7 +46,28 @@ const props = defineProps<{
         uploadMaxMb: number;
         keep: number;
     };
+    // The import folder (#6092): only sent on "Look for files".
+    imports?: {
+        folder: string | null;
+        files: {
+            name: string;
+            size: number;
+            modified_at: string | null;
+            usable: boolean;
+        }[];
+        error: string | null;
+    };
 }>();
+
+const lookingForImports = ref(false);
+
+function lookForImports(): void {
+    router.reload({
+        only: ['imports'],
+        onStart: () => (lookingForImports.value = true),
+        onFinish: () => (lookingForImports.value = false),
+    });
+}
 
 function formatSize(bytes: number): string {
     if (bytes >= 1024 ** 3) {
@@ -66,13 +89,13 @@ function describe(archive: {
     source: string;
     uploaded_by: string | null;
 }): string {
-    if (archive.source !== 'upload') {
+    if (archive.source === 'save') {
         return 'saved on stop';
     }
 
-    return archive.uploaded_by
-        ? `uploaded by ${archive.uploaded_by}`
-        : 'uploaded';
+    const verb = archive.source === 'import' ? 'imported' : 'uploaded';
+
+    return archive.uploaded_by ? `${verb} by ${archive.uploaded_by}` : verb;
 }
 
 defineOptions({
@@ -209,6 +232,14 @@ defineOptions({
                             {{ describe(archive) }} ·
                             {{ formatDate(archive.created_at) }}
                         </p>
+                        <p
+                            v-if="!archive.checked"
+                            class="text-xs text-muted-foreground"
+                            data-test="archive-unchecked"
+                        >
+                            Not checked yet: its next start checks the zip and
+                            works out its SHA-256.
+                        </p>
                     </div>
                     <Button variant="outline" size="sm" as-child>
                         <a
@@ -245,7 +276,8 @@ defineOptions({
                 <p class="text-sm text-muted-foreground">
                     Up to {{ props.world.uploadMaxMb }} MB. It becomes the
                     current world: the server folder is unpacked from it on the
-                    next start.
+                    next start. Browser uploads over about 100 MB fail behind
+                    Cloudflare: import bigger worlds below.
                     <template v-if="props.world.running"
                         >Stop the server first.</template
                     >
@@ -265,6 +297,106 @@ defineOptions({
                     >Upload</Button
                 >
             </Form>
+
+            <div class="space-y-3 border-t pt-4" data-test="world-import">
+                <p class="text-sm font-medium">Import a big world</p>
+                <p class="text-sm text-muted-foreground">
+                    Copy the zip to the server's import folder on your world
+                    storage yourself (sftp, rsync or any S3 client), then pick
+                    it here. Nothing is copied again: the next start downloads
+                    it from there and checks it.
+                </p>
+                <p
+                    v-if="props.imports?.folder"
+                    class="text-sm"
+                    data-test="import-folder"
+                >
+                    Folder:
+                    <span class="font-mono text-xs break-all">{{
+                        props.imports.folder
+                    }}</span>
+                </p>
+                <Button
+                    type="button"
+                    variant="outline"
+                    :disabled="lookingForImports"
+                    data-test="look-for-imports"
+                    @click="lookForImports"
+                    >Look for files</Button
+                >
+                <p
+                    v-if="props.imports?.error"
+                    class="text-sm text-destructive"
+                    data-test="import-error"
+                >
+                    {{ props.imports.error }}
+                </p>
+                <p
+                    v-else-if="
+                        props.imports && props.imports.files.length === 0
+                    "
+                    class="text-sm text-muted-foreground"
+                    data-test="no-imports"
+                >
+                    No zips waiting in the import folder.
+                </p>
+                <ul
+                    v-else-if="props.imports"
+                    class="divide-y rounded-xl border"
+                    data-test="imports"
+                >
+                    <li
+                        v-for="file in props.imports.files"
+                        :key="file.name"
+                        class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
+                    >
+                        <div>
+                            <p class="font-mono text-xs break-all">
+                                {{ file.name }}
+                            </p>
+                            <p class="text-xs text-muted-foreground">
+                                {{ formatSize(file.size) }} ·
+                                {{ formatDate(file.modified_at) }}
+                            </p>
+                            <p
+                                v-if="!file.usable"
+                                class="text-xs text-destructive"
+                            >
+                                {{
+                                    file.size === 0
+                                        ? 'It is empty.'
+                                        : 'Rename it to letters, digits, dots, dashes and underscores first.'
+                                }}
+                            </p>
+                        </div>
+                        <Form
+                            v-if="file.usable"
+                            v-bind="
+                                WorldArchiveController.import.form(
+                                    props.server.slug,
+                                )
+                            "
+                            :options="{ preserveScroll: true }"
+                            v-slot="{ processing }"
+                        >
+                            <input
+                                type="hidden"
+                                name="name"
+                                :value="file.name"
+                            />
+                            <Button
+                                type="submit"
+                                variant="outline"
+                                size="sm"
+                                :disabled="processing || props.world.running"
+                                :aria-label="`Use ${file.name}`"
+                                >Use this</Button
+                            >
+                        </Form>
+                    </li>
+                </ul>
+                <InputError :message="$page.props.errors?.import" />
+            </div>
         </section>
     </div>
 </template>

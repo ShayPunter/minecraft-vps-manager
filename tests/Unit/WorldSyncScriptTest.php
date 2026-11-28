@@ -143,6 +143,35 @@ class WorldSyncScriptTest extends TestCase
         $this->assertStringContainsString('flock -n 9', $script);
     }
 
+    public function test_an_import_has_its_hash_worked_out_and_its_files_reported(): void
+    {
+        $archive = $this->archive('vanilla/import/big-world.zip');
+        $archive->sha256 = null;
+
+        foreach ([$this->sftp(), $this->s3()] as $storage) {
+            $script = WorldSync::prepareFiles($this->server(), $archive, $storage, $storage->driver === 's3' ? 'https://s3.test/b/k?X-Amz-Signature=e' : null)['/root/.mvm/prepare.sh'][0];
+
+            // #6092: the size is still checked; the hash is reported, not compared.
+            $this->assertStringContainsString("P='vanilla/import/big-world.zip'", $script);
+            $this->assertStringContainsString("[ \"\$size\" != '1234' ]", $script);
+            $this->assertStringNotContainsString('SHA-256 differs', $script);
+            $report = strpos($script, 'echo "world_sha256=$sum"');
+            $this->assertNotFalse($report);
+            // The zip rules still run before anything is unpacked.
+            $this->assertLessThan(strpos($script, 'unzip -q "$M/work/world.zip"'), strpos($script, 'check_zip "$M/work/world.zip" "The saved world"'));
+            // The world's own files are reported from the folder, before the app's files land.
+            $files = strpos($script, 'echo "mvmfile $name');
+            $this->assertNotFalse($files);
+            $this->assertLessThan($files, strpos($script, 'cp -a "$src/." "$DIR/"'));
+            $this->assertLessThan(strpos($script, 'Applied server.properties'), $files);
+        }
+
+        // A checked archive doesn't report its files on every start.
+        $checked = WorldSync::prepareFiles($this->server(), $this->archive(), $this->sftp())['/root/.mvm/prepare.sh'][0];
+        $this->assertStringNotContainsString('world_sha256=', $checked);
+        $this->assertStringNotContainsString('mvmfile', $checked);
+    }
+
     public function test_a_saved_world_is_checked_like_an_upload_and_links_are_gone_before_root_writes(): void
     {
         foreach ([$this->sftp(), $this->s3()] as $storage) {

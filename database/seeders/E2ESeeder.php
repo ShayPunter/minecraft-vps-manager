@@ -126,6 +126,13 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
+
+        // world-import.spec (#6092), its own admin for Fortify's login limit.
+        User::factory()->admin()->create([
+            'name' => 'Ida Import',
+            'email' => 'import-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

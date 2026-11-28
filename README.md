@@ -72,7 +72,13 @@ one before the VPS is deleted. Servers can't start until world storage is set up
    multipart uploads after a day cleans up after a VPS that died mid-save.
    For world/modpack uploads bigger than PHP's default 2 MB, raise `upload_max_filesize`
    and `post_max_size` (Forge → server → PHP) and nginx's `client_max_body_size` to match
-   `MVM_WORLD_UPLOAD_MAX_MB` (default 4096).
+   `MVM_WORLD_UPLOAD_MAX_MB` (default 4096). Behind Cloudflare (Free/Pro) a browser upload
+   over 100 MB fails whatever these say. **Bigger worlds:** copy the zip yourself into
+   `<base folder>/<server slug>/import/` on world storage (sftp, rsync, or any S3 client
+   with the bucket and prefix), then on the server's page press **Look for files** and
+   **Use this**. Nothing is copied again: the next start downloads it, checks the zip and
+   works out its SHA-256. The VPS needs room for the zip plus the unpacked world (and the
+   world twice over while a stop saves it).
 8. **DNS (optional)**: give servers a name like `atm9.example.com` instead of an IP. The domain
    must be on Cloudflare. In Cloudflare, My Profile → API Tokens → Create Token → the
    **Edit zone DNS** template, Zone Resources: Include → Specific zone → your domain. Copy

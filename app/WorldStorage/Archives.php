@@ -21,7 +21,149 @@ use Throwable;
  */
 class Archives
 {
+    /**
+     * Imports (#6092): zips too big for a browser upload go into `<slug>/import/` on the
+     * storage server by hand (sftp, rsync, any S3 client), and an admin picks one there.
+     */
+    public const IMPORT_FOLDER = 'import';
+
+    /** A file name in the import folder that the app (and prepare.sh) can use as it is. */
+    public const IMPORT_NAME_PATTERN = '/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,150}\.zip$/';
+
+    /** How many files in an import folder the admin page lists. */
+    public const IMPORT_LIST_LIMIT = 50;
+
     public function __construct(private readonly WorldStorage $storage) {}
+
+    public function importFolder(Server $server): string
+    {
+        return $server->slug.'/'.self::IMPORT_FOLDER;
+    }
+
+    public static function isUsableImportName(string $name): bool
+    {
+        return preg_match(self::IMPORT_NAME_PATTERN, $name) === 1 && ! str_contains($name, '..');
+    }
+
+    /**
+     * The zips waiting in the server's import folder: every file there that no archive row
+     * uses yet, newest first. A name the app can't use as it is (spaces, other characters)
+     * is listed with `usable` false, so the admin knows to rename it.
+     *
+     * @return list<array{name: string, size: int, modified_at: string|null, usable: bool}>
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException when the folder can't be read
+     */
+    public function waitingImports(Server $server): array
+    {
+        $disk = $this->storage->disk();
+        $folder = $this->importFolder($server);
+
+        try {
+            $paths = $disk->files($folder);
+        } catch (Throwable $e) {
+            throw new RuntimeException("Couldn't read {$folder}/ on world storage: {$e->getMessage()}", previous: $e);
+        }
+
+        $known = $server->worldArchives()->where('path', 'like', $folder.'/%')->pluck('path')->all();
+        $files = [];
+
+        foreach ($paths as $path) {
+            $name = basename($path);
+
+            if (in_array($path, $known, true) || ! str_ends_with(strtolower($name), '.zip')) {
+                continue;
+            }
+
+            try {
+                $size = $disk->size($path);
+                $modified = $disk->lastModified($path);
+            } catch (Throwable) {
+                continue;
+            }
+
+            $files[] = [
+                'name' => $name,
+                'size' => $size,
+                'modified_at' => $modified > 0 ? now()->setTimestamp($modified)->utc()->toIso8601String() : null,
+                'usable' => self::isUsableImportName($name) && $size > 0,
+            ];
+        }
+
+        usort($files, fn (array $a, array $b): int => strcmp((string) $b['modified_at'], (string) $a['modified_at']));
+
+        return array_slice($files, 0, self::IMPORT_LIST_LIMIT);
+    }
+
+    /**
+     * A zip in the import folder becomes the server's current archive, where it is: nothing
+     * is copied, so a 17 GB world is adopted at once. The app doesn't read it (the Forge
+     * server may not have the disk for it): its first start downloads it on the VPS, which
+     * checks the zip rules and works out the SHA-256 (WorldSync, `world_sha256=` line), and
+     * the app then records the hash. The size is checked on every start.
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException when the file can't be used
+     */
+    public function adoptImport(Server $server, string $name, User $by): WorldArchive
+    {
+        if (! self::isUsableImportName($name)) {
+            throw new RuntimeException('Rename the file to letters, digits, dots, dashes and underscores (ending .zip) first.');
+        }
+
+        $path = $this->importFolder($server).'/'.$name;
+
+        if ($server->worldArchives()->where('path', $path)->exists()) {
+            throw new RuntimeException("{$name} is already one of {$server->name}'s archives.");
+        }
+
+        $disk = $this->storage->disk();
+
+        try {
+            $exists = $disk->exists($path);
+            $size = $exists ? $disk->size($path) : 0;
+        } catch (Throwable $e) {
+            throw new RuntimeException("Couldn't read {$path} on world storage: {$e->getMessage()}", previous: $e);
+        }
+
+        if (! $exists) {
+            throw new RuntimeException("There's no {$name} in {$this->importFolder($server)}/ any more.");
+        }
+
+        if ($size <= 0) {
+            throw new RuntimeException("{$name} is empty.");
+        }
+
+        $archive = $this->record($server, $path, $size, null, 'import', null, $by, null);
+
+        Log::info('World archive imported', ['server' => $server->slug, 'archive' => $archive->id, 'size' => $size, 'by' => $by->id]);
+
+        return $archive;
+    }
+
+    /**
+     * What an import's first start found (#6092): the SHA-256 the VPS worked out, and the
+     * world's own server.properties etc. Only fills in an archive that has neither yet.
+     *
+     * @param  array<string, string>  $files
+     */
+    public function markChecked(WorldArchive $archive, string $sha256, array $files): void
+    {
+        if (preg_match('/^[0-9a-f]{64}$/', $sha256) !== 1) {
+            return;
+        }
+
+        $fresh = WorldArchive::query()->whereKey($archive->id)->whereNull('sha256')->first();
+
+        if ($fresh === null) {
+            return;
+        }
+
+        $fresh->sha256 = $sha256;
+        $fresh->files ??= $files;
+        $fresh->save();
+    }
 
     /**
      * An admin's world or modpack zip becomes the server's current archive.
@@ -80,9 +222,9 @@ class Archives
      * Make a stored file the server's current archive, then drop the oldest past the limit.
      */
     /**
-     * @param  array<string, string>  $files  the world's own server.properties etc. (#5377, ServerFiles)
+     * @param  array<string, string>|null  $files  the world's own server.properties etc. (#5377, ServerFiles); null = not known yet (an import, #6092)
      */
-    public function record(Server $server, string $path, int $size, string $sha256, string $source, ?ServerRun $run = null, ?User $by = null, array $files = []): WorldArchive
+    public function record(Server $server, string $path, int $size, ?string $sha256, string $source, ?ServerRun $run = null, ?User $by = null, ?array $files = []): WorldArchive
     {
         $archive = DB::transaction(function () use ($server, $path, $size, $sha256, $source, $run, $by, $files): WorldArchive {
             $archive = new WorldArchive;
