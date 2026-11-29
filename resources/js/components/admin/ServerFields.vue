@@ -155,6 +155,8 @@ const location = ref(
 );
 const serverType =
     props.server?.server_type ?? props.catalog.defaults.server_type ?? '';
+// What the Server type list shows now, so the fallbacks can say where it isn't sold.
+const chosenType = ref(serverType);
 
 // Only types that can be ordered in the chosen location, grouped by the provider's
 // category, cheapest first; groups ordered by their cheapest type (#5321).
@@ -173,6 +175,41 @@ const groupsHere = computed(() => {
 
     return [...groups].map(([name, types]) => ({ name, types }));
 });
+
+// The type the list really has selected: the chosen one if it's offered here, else the
+// first option (what the browser shows).
+const typeHere = computed((): string => {
+    const all = groupsHere.value.flatMap((group) => group.types);
+
+    return all.some((type) => type.name === chosenType.value)
+        ? chosenType.value
+        : (all[0]?.name ?? chosenType.value);
+});
+
+// Fallback locations (Shay, Nov 29): every other location, in the provider's order, and
+// whether the selected type is sold there. Ticked ones are tried in this order.
+const fallbacks = ref<string[]>(props.server?.fallback_locations ?? []);
+const fallbackOptions = computed(() => {
+    const type = props.catalog.types.find((t) => t.name === typeHere.value);
+
+    return props.catalog.locations
+        .filter((option) => option.name !== location.value)
+        .map((option) => ({
+            ...option,
+            sold: type === undefined || option.name in type.prices,
+        }));
+});
+const locationLabel = computed(
+    () =>
+        props.catalog.locations.find((option) => option.name === location.value)
+            ?.label ?? location.value,
+);
+
+function toggleFallback(name: string, on: boolean): void {
+    fallbacks.value = on
+        ? [...fallbacks.value.filter((n) => n !== name), name]
+        : fallbacks.value.filter((n) => n !== name);
+}
 
 // An existing server whose type has since been retired here keeps it until edited.
 const currentTypeRetired = computed(
@@ -319,6 +356,61 @@ const currentTypeRetired = computed(
             <InputError :message="errors.location" />
         </div>
 
+        <fieldset
+            v-if="fallbackOptions.length > 0"
+            class="grid gap-2"
+            data-test="fallback-locations"
+        >
+            <legend class="mb-2 text-sm leading-none font-medium">
+                If {{ locationLabel }} has no room, try
+            </legend>
+            <div
+                v-for="option in fallbackOptions"
+                :key="option.name"
+                class="flex items-center gap-2"
+            >
+                <input
+                    :id="`fallback-${option.name}`"
+                    type="checkbox"
+                    name="fallback_locations[]"
+                    :value="option.name"
+                    :checked="option.sold && fallbacks.includes(option.name)"
+                    :disabled="!option.sold"
+                    class="size-4"
+                    @change="
+                        toggleFallback(
+                            option.name,
+                            ($event.target as HTMLInputElement).checked,
+                        )
+                    "
+                />
+                <Label :for="`fallback-${option.name}`">
+                    {{ option.label }}
+                    <span
+                        v-if="!option.sold"
+                        class="font-normal text-muted-foreground"
+                        >({{ typeHere }} isn't sold there)</span
+                    >
+                </Label>
+            </div>
+            <p class="text-sm text-muted-foreground">
+                Hetzner sometimes runs out of a server type in one location. The
+                start then tries these, top to bottom, with the same type.
+                Prices can differ.
+            </p>
+            <InputError :message="errors.fallback_locations" />
+        </fieldset>
+        <!-- The provider's list didn't load: keep the saved fallbacks as they are. -->
+        <template v-else-if="catalog.locations.length === 0">
+            <input
+                v-for="name in fallbacks"
+                :key="name"
+                type="hidden"
+                name="fallback_locations[]"
+                :value="name"
+            />
+        </template>
+
         <div class="grid gap-2">
             <Label for="server_type">Server type</Label>
             <select
@@ -326,6 +418,9 @@ const currentTypeRetired = computed(
                 id="server_type"
                 name="server_type"
                 :class="selectClass"
+                @change="
+                    chosenType = ($event.target as HTMLSelectElement).value
+                "
             >
                 <option v-if="currentTypeRetired" :value="serverType" selected>
                     {{ serverType }} (can't be ordered here)

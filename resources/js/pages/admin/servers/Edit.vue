@@ -141,6 +141,7 @@ const fieldSections: Record<string, SectionKey> = {
     visibility: 'general',
     icon_url: 'general',
     location: 'machine',
+    fallback_locations: 'machine',
     server_type: 'machine',
     idle_minutes: 'machine',
     boot_timeout_minutes: 'machine',

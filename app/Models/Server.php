@@ -43,6 +43,7 @@ use Illuminate\Support\Str;
  * @property string|null $run_sh written over the pack's run.sh when set
  * @property string|null $user_jvm_args written over the pack's user_jvm_args.txt when set
  * @property int $idle_minutes minutes with nobody on before the watchdog stops it
+ * @property list<string>|null $fallback_locations where to try, in order, when its own location has no room for the type (Shay, Nov 29)
  * @property int|null $boot_timeout_minutes minutes a start may take before it's given up, null = the defaults (bootTimeoutMinutes())
  * @property int|null $current_world_archive_id the archive the next start downloads (#5288)
  * @property string|null $subdomain its name inside the DNS zone, e.g. "atm9" → atm9.<domain> (#5338)
@@ -56,7 +57,7 @@ use Illuminate\Support\Str;
  * @property-read ServerRun|null $latestRun
  * @property-read WorldArchive|null $currentWorldArchive
  */
-#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
+#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'fallback_locations', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
 class Server extends Model
 {
     /** @use HasFactory<ServerFactory> */
@@ -185,6 +186,17 @@ class Server extends Model
     }
 
     /**
+     * Where a start tries to make the VPS: its own location first, then each fallback in
+     * order (never twice).
+     *
+     * @return list<string>
+     */
+    public function locationsToTry(): array
+    {
+        return array_values(array_unique([$this->location, ...($this->fallback_locations ?? [])]));
+    }
+
+    /**
      * How long a start may take before the watchdog gives up: the admin's own setting, else
      * defaultBootTimeoutMinutes().
      */
@@ -279,6 +291,7 @@ class Server extends Model
             'properties' => 'array',
             'whitelist' => 'array',
             'ops' => 'array',
+            'fallback_locations' => 'array',
             'eula_accepted_at' => 'datetime',
             'java_version' => 'integer',
             'idle_minutes' => 'integer',

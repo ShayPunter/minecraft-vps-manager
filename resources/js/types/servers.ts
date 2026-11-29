@@ -26,6 +26,8 @@ export type ServerSummary = {
     ip_address: string | null;
     /** Admins only: why the DNS name isn't set. */
     dns_error: string | null;
+    /** Admins only: the VPS is in a fallback location, because its own had no room. */
+    location_note: string | null;
     players_online: number | null;
     idle_minutes: number;
     /** When the watchdog stops it if nobody is on (#5378); null unless online. */
@@ -96,6 +98,8 @@ export type ServerDefinition = {
     icon_url: string | null;
     server_type: string;
     location: string;
+    /** Tried in order when its location has no room for the type. */
+    fallback_locations?: string[] | null;
     start_command: string;
     java_version: number;
     idle_minutes: number;

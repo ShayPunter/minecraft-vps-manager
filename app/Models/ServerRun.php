@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property RunStatus $status
  * @property int|null $provider_server_id
  * @property string|null $ipv4
+ * @property string|null $location where its VPS was made: the server's location, or a fallback when that had no room
  * @property string|null $error
  * @property CarbonImmutable|null $checked_at
  * @property CarbonImmutable|null $online_at

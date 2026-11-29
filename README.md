@@ -46,6 +46,7 @@ one before the VPS is deleted. Servers can't start until world storage is set up
     | `MVM_MAX_RUN_HOURS`         | alert once when a run is older than this (default 8)                  |
     | `MVM_BOOT_TIMEOUT_MINUTES`  | give up on a start that isn't online by then (default 20)             |
     | `MVM_WORLD_MINUTES_PER_GB`  | extra start minutes per GB of saved world (default 2)                 |
+    | `MVM_VPS_TIMEOUT_MINUTES`   | a start whose VPS isn't made and running by then fails (default 10)   |
 
 4. **Queue worker** (Forge → site → Queue): connection `database`, timeout `2800`, and
    **2 processes**. A stop zips the world and uploads it from the VPS (40 minutes plus 2 per
@@ -121,6 +122,14 @@ one before the VPS is deleted. Servers can't start until world storage is set up
     3 minutes, tests world storage (writes and deletes a small file) and DNS if it's set up, checks the waker answered in the last 3 minutes when a waker address is set, and says where alerts go. It prints no secrets and exits 1 if anything fails (DNS and the waker only warn).
 
 ### How a start works
+
+Hetzner sometimes has no room for a server type in a location. Under Machine, tick the
+**fallback locations** to try then ("If Nuremberg has no room, try"): the start tries the
+server's own location, then each ticked one, top to bottom, with the same type (only
+locations that sell it can be ticked). Admins see "Running in fsn1: nbg1 had no room" on the
+server's card while it runs there. A start whose VPS isn't created and running 10 minutes
+after Start (`MVM_VPS_TIMEOUT_MINUTES`: the queue worker is down, or Hetzner never started
+it) fails then and the VPS is deleted, instead of waiting out the whole start timeout.
 
 Before the first start, tick **I accept the Minecraft EULA for this server** in the server's
 settings: Minecraft won't run without it, and the app then writes `eula.txt` for you.
