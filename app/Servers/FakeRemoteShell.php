@@ -34,6 +34,7 @@ class FakeRemoteShell implements RemoteShell
         // `commands` so the existing assertions on host + command stay as they were.
         $state['keys'][] = $privateKey;
         $state['host_keys'][] = $hostKey;
+        $state['timeouts'][] = $timeoutSeconds;
         $this->cache->forever(self::KEY, $state);
 
         if ($state['unreachable'] !== null) {
@@ -147,6 +148,16 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
+     * The timeout each command was given, in seconds, in the same order as commands().
+     *
+     * @return list<int>
+     */
+    public function timeouts(): array
+    {
+        return $this->state()['timeouts'];
+    }
+
+    /**
      * @return list<array{host: string, path: string, contents: string, mode: int}>
      */
     public function files(): array
@@ -223,14 +234,14 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
-     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool}
+     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool}
      */
     private function state(): array
     {
         $state = $this->cache->get(self::KEY);
-        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false];
+        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false];
 
-        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool} */
+        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool} */
         return is_array($state) ? [...$default, ...$state] : $default;
     }
 }

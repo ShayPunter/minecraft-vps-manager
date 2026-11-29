@@ -71,6 +71,9 @@ class Server extends Model
     public const SLUG_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/';
 
     // One or more DNS labels: "atm9", "mc.atm9" (#5338).
+    /** A GB as people read file sizes (worldMinutes()). */
+    public const GB = 1_000_000_000;
+
     public const SUBDOMAIN_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/';
 
     /**
@@ -183,20 +186,57 @@ class Server extends Model
 
     /**
      * How long a start may take before the watchdog gives up: the admin's own setting, else
-     * minecraft.boot_timeout_minutes, or minecraft.pack_boot_timeout_minutes for a modpack's
-     * first install (no saved world yet, so the pack, its mods and the loader get installed).
+     * defaultBootTimeoutMinutes().
      */
     public function bootTimeoutMinutes(): int
     {
-        if ($this->boot_timeout_minutes !== null) {
-            return $this->boot_timeout_minutes;
-        }
+        return $this->boot_timeout_minutes ?? $this->defaultBootTimeoutMinutes();
+    }
 
+    /**
+     * The limit when the server sets none: minecraft.boot_timeout_minutes, or
+     * minecraft.pack_boot_timeout_minutes for a modpack's first install (no saved world yet,
+     * so the pack, its mods and the loader get installed), plus worldMinutes() for the saved
+     * world the start downloads and unpacks. Never above minecraft.max_boot_timeout_minutes.
+     */
+    public function defaultBootTimeoutMinutes(): int
+    {
         $minutes = (int) config('minecraft.boot_timeout_minutes');
 
-        return $this->software->isPack() && $this->current_world_archive_id === null
-            ? max($minutes, (int) config('minecraft.pack_boot_timeout_minutes'))
-            : $minutes;
+        if ($this->software->isPack() && $this->current_world_archive_id === null) {
+            $minutes = max($minutes, (int) config('minecraft.pack_boot_timeout_minutes'));
+        }
+
+        return min($minutes + $this->worldMinutes(), (int) config('minecraft.max_boot_timeout_minutes'));
+    }
+
+    /**
+     * Extra minutes a start gets for the current saved world (Shay, Nov 29: a 17 GB world
+     * takes far longer than a 2 GB one): minecraft.world_minutes_per_gb for every started GB.
+     */
+    public function worldMinutes(): int
+    {
+        $size = $this->currentWorldArchive->size ?? 0;
+
+        return $size > 0 ? (int) ceil($size / self::GB) * (int) config('minecraft.world_minutes_per_gb') : 0;
+    }
+
+    /**
+     * How long prepare.sh may run: minecraft.prepare_timeout (pack_prepare_timeout for a pack
+     * install) plus worldMinutes(), and at least the server's own "Give up on a start after",
+     * so raising that gives the download longer too (the watchdog still ends the start on
+     * time). Never above minecraft.max_boot_timeout_minutes, which PrepareServerRun's job
+     * timeout is above.
+     */
+    public function prepareTimeoutSeconds(bool $packInstall): int
+    {
+        $seconds = (int) config($packInstall ? 'minecraft.pack_prepare_timeout' : 'minecraft.prepare_timeout') + $this->worldMinutes() * 60;
+
+        if ($this->boot_timeout_minutes !== null) {
+            $seconds = max($seconds, $this->boot_timeout_minutes * 60);
+        }
+
+        return min($seconds, (int) config('minecraft.max_boot_timeout_minutes') * 60);
     }
 
     public function getRouteKeyName(): string

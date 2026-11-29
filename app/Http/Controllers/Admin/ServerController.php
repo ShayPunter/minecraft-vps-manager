@@ -92,7 +92,7 @@ class ServerController extends Controller
             'software' => $this->softwareOptions(),
             'config' => ServerConfigForm::props($server),
             'guestStarts' => GuestStarts::props($server),
-            'bootTimeouts' => $this->bootTimeouts(),
+            'bootTimeouts' => $this->bootTimeouts($server),
             'world' => [
                 'archives' => $server->worldArchives()->with('uploader:id,name')->orderByDesc('id')->get()
                     ->map(fn (WorldArchive $archive): array => [
@@ -165,18 +165,21 @@ class ServerController extends Controller
     }
 
     /**
-     * The watchdog's defaults the form's "Give up on a start after" field describes.
+     * The watchdog's defaults the form's "Give up on a start after" field describes, and on
+     * the edit page what this server gets now with its saved world (server_default).
      *
-     * @return array{default: int, pack_install: int, max: int}
+     * @return array{default: int, pack_install: int, per_gb: int, max: int, server_default: int|null}
      */
-    private function bootTimeouts(): array
+    private function bootTimeouts(?Server $server = null): array
     {
         $default = (int) config('minecraft.boot_timeout_minutes');
 
         return [
             'default' => $default,
             'pack_install' => max($default, (int) config('minecraft.pack_boot_timeout_minutes')),
+            'per_gb' => (int) config('minecraft.world_minutes_per_gb'),
             'max' => (int) config('minecraft.max_boot_timeout_minutes'),
+            'server_default' => $server?->defaultBootTimeoutMinutes(),
         ];
     }
 

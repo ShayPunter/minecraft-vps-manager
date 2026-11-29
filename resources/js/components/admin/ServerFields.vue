@@ -399,14 +399,33 @@ const currentTypeRetired = computed(
                 min="10"
                 :max="bootTimeouts?.max ?? 180"
                 :default-value="server?.boot_timeout_minutes ?? ''"
-                :placeholder="String(bootTimeouts?.default ?? 20)"
+                :placeholder="
+                    String(
+                        bootTimeouts?.server_default ??
+                            bootTimeouts?.default ??
+                            20,
+                    )
+                "
                 data-test="boot-timeout"
             />
-            <p class="text-sm text-muted-foreground">
+            <p
+                class="text-sm text-muted-foreground"
+                data-test="boot-timeout-help"
+            >
                 If it isn't online by then, the VPS is deleted. Leave it empty
                 for {{ bootTimeouts?.default ?? 20 }} minutes, or
                 {{ bootTimeouts?.pack_install ?? 60 }} for a modpack's first
-                install.
+                install, plus {{ bootTimeouts?.per_gb ?? 2 }} for every GB of
+                saved world.
+                <template
+                    v-if="
+                        bootTimeouts?.server_default != null &&
+                        bootTimeouts.server_default !== bootTimeouts.default
+                    "
+                >
+                    For this server that's
+                    {{ bootTimeouts.server_default }} minutes now.
+                </template>
             </p>
             <InputError :message="errors.boot_timeout_minutes" />
         </div>
