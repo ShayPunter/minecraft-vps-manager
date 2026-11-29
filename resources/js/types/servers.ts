@@ -74,6 +74,13 @@ export type GuestStartLimits = {
     used_today: number | null;
 };
 
+// The watchdog's defaults for giving up on a start, in minutes (ServerController::bootTimeouts()).
+export type BootTimeouts = {
+    default: number;
+    pack_install: number;
+    max: number;
+};
+
 export type ServerDefinition = {
     id: number;
     name: string;
@@ -88,6 +95,7 @@ export type ServerDefinition = {
     start_command: string;
     java_version: number;
     idle_minutes: number;
+    boot_timeout_minutes?: number | null;
     subdomain: string | null;
     wake_on_join?: boolean;
     eula_accepted_at?: string | null;

@@ -196,6 +196,33 @@ class AdminServerTest extends TestCase
         $this->assertSame('Vanilla 1.21', $server->refresh()->name);
     }
 
+    public function test_the_boot_timeout_is_optional_and_kept_within_limits(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $server = Server::factory()->create(['slug' => 'atm9']);
+
+        $this->actingAs($admin)->get('/admin/servers/atm9/edit')
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('server.boot_timeout_minutes', null)
+                ->where('bootTimeouts', ['default' => 20, 'pack_install' => 60, 'max' => 180]));
+        $this->actingAs($admin)->get('/admin/servers/create')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('bootTimeouts.pack_install', 60));
+
+        $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['boot_timeout_minutes' => '75']))->assertRedirect('/admin/servers');
+        $this->assertSame(75, $server->refresh()->boot_timeout_minutes);
+
+        foreach (['9', '181', 'soon'] as $bad) {
+            $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['boot_timeout_minutes' => $bad]))
+                ->assertSessionHasErrors('boot_timeout_minutes');
+        }
+        $this->assertSame(75, $server->refresh()->boot_timeout_minutes);
+
+        // Emptying the field goes back to the defaults.
+        $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['boot_timeout_minutes' => '']))->assertRedirect('/admin/servers');
+        $this->assertNull($server->refresh()->boot_timeout_minutes);
+        $this->assertSame(20, $server->bootTimeoutMinutes());
+    }
+
     public function test_a_running_server_cant_be_deleted_until_stopped(): void
     {
         $admin = User::factory()->admin()->create();

@@ -87,4 +87,23 @@ test('the server type list is grouped, priced, skips retired types and flags a r
     await page.getByLabel('Server type').selectOption('cx33');
     await page.locator('[data-test="save-server"]').click();
     await expect(page).toHaveURL(/\/admin\/servers$/);
+
+    // The machine section also says how long a start may take, and keeps a server's own value.
+    await page.getByRole('link', { name: 'Edit Big Helsinki' }).click();
+    await openSection(page, 'machine');
+    const timeout = page.locator('[data-test="boot-timeout"]');
+    await expect(timeout).toHaveValue('');
+    await expect(timeout).toHaveAttribute('placeholder', '20');
+    await expect(
+        page.getByText(
+            "Leave it empty for 20 minutes, or 60 for a modpack's first install.",
+        ),
+    ).toBeVisible();
+    await timeout.fill('75');
+    await page.locator('[data-test="save-server"]').click();
+    await expect(page).toHaveURL(/\/admin\/servers$/);
+
+    await page.getByRole('link', { name: 'Edit Big Helsinki' }).click();
+    await openSection(page, 'machine');
+    await expect(page.locator('[data-test="boot-timeout"]')).toHaveValue('75');
 });

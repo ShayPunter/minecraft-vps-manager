@@ -297,14 +297,47 @@ class ModpackInstallTest extends TestCase
         $this->artisan('servers:watch')->assertSuccessful();
 
         $this->assertSame(RunStatus::Failed, $customRun->refresh()->status);
-        $this->assertNotSame(RunStatus::Failed, $packRun->refresh()->status, '45 minutes for a pack install.');
+        $this->assertNotSame(RunStatus::Failed, $packRun->refresh()->status, '60 minutes for a pack install.');
 
-        $this->travel(16)->minutes();
+        $this->travel(25)->minutes();
+        $this->artisan('servers:watch')->assertSuccessful();
+        $this->assertNotSame(RunStatus::Failed, $packRun->refresh()->status, 'Still inside 60 minutes at 55.');
+
+        $this->travel(6)->minutes();
         $this->artisan('servers:watch')->assertSuccessful();
 
         $packRun->refresh();
         $this->assertSame(RunStatus::Failed, $packRun->status);
-        $this->assertStringContainsString('within 45 minutes', (string) $packRun->error);
+        $this->assertStringContainsString('within 60 minutes', (string) $packRun->error);
+    }
+
+    public function test_a_servers_own_boot_timeout_replaces_the_defaults_both_ways(): void
+    {
+        // Longer than the pack default, and shorter than the plain one.
+        $pack = Server::factory()->create(['slug' => 'atm10', 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400, 'boot_timeout_minutes' => 90]);
+        $quick = Server::factory()->create(['slug' => 'quick', 'boot_timeout_minutes' => 10]);
+        $this->assertSame(90, $pack->bootTimeoutMinutes());
+        $this->assertSame(10, $quick->bootTimeoutMinutes());
+        $this->assertSame(20, Server::factory()->create(['slug' => 'plain'])->bootTimeoutMinutes());
+
+        $this->shell()->failMatching('prepare.sh', 75, 'still installing');
+        $packRun = $this->app->make(ServerLauncher::class)->start($pack, User::factory()->create(), null)->refresh();
+        $quickRun = $this->app->make(ServerLauncher::class)->start($quick, User::factory()->create(), null)->refresh();
+
+        $this->travel(11)->minutes();
+        $this->artisan('servers:watch')->assertSuccessful();
+        $this->assertSame(RunStatus::Failed, $quickRun->refresh()->status);
+        $this->assertStringContainsString('within 10 minutes', (string) $quickRun->error);
+        $this->assertStringContainsString('Give up on a start after', (string) $quickRun->error);
+
+        $this->travel(75)->minutes();
+        $this->artisan('servers:watch')->assertSuccessful();
+        $this->assertNotSame(RunStatus::Failed, $packRun->refresh()->status, '90 minutes, its own setting.');
+
+        $this->travel(5)->minutes();
+        $this->artisan('servers:watch')->assertSuccessful();
+        $this->assertSame(RunStatus::Failed, $packRun->refresh()->status);
+        $this->assertStringContainsString('within 90 minutes', (string) $packRun->error);
     }
 
     public function test_the_modrinth_picker_searches_and_lists_versions_for_admins_only(): void

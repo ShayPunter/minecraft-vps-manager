@@ -52,6 +52,7 @@ class ServerController extends Controller
             'software' => $this->softwareOptions(),
             'config' => ServerConfigForm::props(null),
             'guestStarts' => GuestStarts::props(null),
+            'bootTimeouts' => $this->bootTimeouts(),
         ]);
     }
 
@@ -77,7 +78,7 @@ class ServerController extends Controller
 
         return Inertia::render('admin/servers/Edit', [
             'server' => [
-                ...$server->only(['id', 'name', 'slug', 'description', 'icon_url', 'server_type', 'location', 'start_command', 'java_version', 'idle_minutes', 'subdomain', 'wake_on_join', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb']),
+                ...$server->only(['id', 'name', 'slug', 'description', 'icon_url', 'server_type', 'location', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb']),
                 'software' => $server->software->value,
                 'visibility' => $server->visibility->value,
                 'share_url' => $server->shareUrl(),
@@ -91,6 +92,7 @@ class ServerController extends Controller
             'software' => $this->softwareOptions(),
             'config' => ServerConfigForm::props($server),
             'guestStarts' => GuestStarts::props($server),
+            'bootTimeouts' => $this->bootTimeouts(),
             'world' => [
                 'archives' => $server->worldArchives()->with('uploader:id,name')->orderByDesc('id')->get()
                     ->map(fn (WorldArchive $archive): array => [
@@ -160,6 +162,22 @@ class ServerController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'New link made. The old one no longer works.']);
 
         return back();
+    }
+
+    /**
+     * The watchdog's defaults the form's "Give up on a start after" field describes.
+     *
+     * @return array{default: int, pack_install: int, max: int}
+     */
+    private function bootTimeouts(): array
+    {
+        $default = (int) config('minecraft.boot_timeout_minutes');
+
+        return [
+            'default' => $default,
+            'pack_install' => max($default, (int) config('minecraft.pack_boot_timeout_minutes')),
+            'max' => (int) config('minecraft.max_boot_timeout_minutes'),
+        ];
     }
 
     /**

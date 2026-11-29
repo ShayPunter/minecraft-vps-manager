@@ -102,6 +102,8 @@ class ServerRequest extends FormRequest
             'modrinth_project_id' => ['exclude_unless:software,modrinth', 'required', 'string', 'regex:'.ModrinthVersion::ID_PATTERN],
             'modrinth_version_id' => ['exclude_unless:software,modrinth', 'required', 'string', 'regex:'.ModrinthVersion::ID_PATTERN],
             'idle_minutes' => ['required', 'integer', 'min:5', 'max:240'],
+            // Blank = the defaults (Server::bootTimeoutMinutes()).
+            'boot_timeout_minutes' => ['nullable', 'integer', 'min:10', 'max:'.config('minecraft.max_boot_timeout_minutes')],
             'subdomain' => [
                 'nullable', 'string', 'max:190', 'regex:'.Server::SUBDOMAIN_PATTERN,
                 Rule::unique(Server::class, 'subdomain')->ignore($server instanceof Server ? $server->id : null),

@@ -7,6 +7,7 @@ import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { create, index } from '@/routes/admin/servers';
 import type {
+    BootTimeouts,
     GuestStartLimits,
     ServerCatalog,
     ServerConfig,
@@ -19,6 +20,7 @@ defineProps<{
     software: SoftwareOptions;
     config: ServerConfig;
     guestStarts: GuestStartLimits;
+    bootTimeouts: BootTimeouts;
     dnsDomain: string | null;
     wakerAddress: string | null;
 }>();
@@ -55,6 +57,7 @@ defineOptions({
                 :dns-domain="dnsDomain"
                 :waker-address="wakerAddress"
                 :guest-starts="guestStarts"
+                :boot-timeouts="bootTimeouts"
             />
             <ServerConfigFields :errors="errors" :config="config" />
 

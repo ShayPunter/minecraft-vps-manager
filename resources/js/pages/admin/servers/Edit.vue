@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { index, log as serverLog } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
 import type {
+    BootTimeouts,
     GuestStartLimits,
     ServerCatalog,
     ServerConfig,
@@ -28,6 +29,7 @@ const props = defineProps<{
     software: SoftwareOptions;
     config: ServerConfig;
     guestStarts: GuestStartLimits;
+    bootTimeouts: BootTimeouts;
     dnsDomain: string | null;
     wakerAddress: string | null;
     world: {
@@ -141,6 +143,7 @@ const fieldSections: Record<string, SectionKey> = {
     location: 'machine',
     server_type: 'machine',
     idle_minutes: 'machine',
+    boot_timeout_minutes: 'machine',
     software: 'software',
     minecraft_version: 'software',
     pack_url: 'software',
@@ -428,6 +431,7 @@ defineOptions({
                         :server="props.server"
                         :has-saved-world="world.archives.some((a) => a.current)"
                         :guest-starts="guestStarts"
+                        :boot-timeouts="bootTimeouts"
                     />
                     <ServerConfigFields
                         :section="section"

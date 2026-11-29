@@ -101,26 +101,22 @@ class Watchdog
 
     private function abandonSlowStarts(): void
     {
-        $minutes = (int) config('minecraft.boot_timeout_minutes');
-
+        // Each server's own timeout (Server::bootTimeoutMinutes()), so every start still
+        // coming up is read; there are only ever max_running of them.
         ServerRun::query()
             ->active()
             ->whereIn('status', [RunStatus::Provisioning, RunStatus::Booting, RunStatus::Starting])
-            ->where('created_at', '<=', now()->subMinutes($minutes))
             ->with('server')
             ->get()
-            ->each(function (ServerRun $run) use ($minutes): void {
-                // A first start that installs a modpack gets longer (#5352).
-                if ($run->server->software->isPack() && $run->server->current_world_archive_id === null) {
-                    $minutes = max($minutes, (int) config('minecraft.pack_boot_timeout_minutes'));
+            ->each(function (ServerRun $run): void {
+                $minutes = $run->server->bootTimeoutMinutes();
 
-                    if ($run->created_at !== null && $run->created_at->gt(now()->subMinutes($minutes))) {
-                        return;
-                    }
+                if ($run->created_at === null || $run->created_at->gt(now()->subMinutes($minutes))) {
+                    return;
                 }
 
                 $error = "It wasn't online within {$minutes} minutes of starting, so the VPS was deleted. "
-                    .'Check the start command and the server type.';
+                    .'Check the start command and the server type, or give it longer under "Give up on a start after" on the server page.';
 
                 try {
                     $this->launcher->abandon($run, $error);
