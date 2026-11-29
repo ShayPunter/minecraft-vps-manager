@@ -5,6 +5,7 @@ import CopyAddress from '@/components/CopyAddress.vue';
 import IdleStopNote from '@/components/IdleStopNote.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import SharedServerController from '@/actions/App/Http/Controllers/SharedServerController';
 import { start, stop } from '@/routes/servers';
 import type { ServerSummary } from '@/types/servers';
@@ -40,7 +41,13 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
                 </p>
             </div>
             <Badge
-                :variant="server.status === 'online' ? 'default' : 'secondary'"
+                :variant="
+                    server.health === 'not_responding'
+                        ? 'destructive'
+                        : server.status === 'online' && server.health === null
+                          ? 'default'
+                          : 'secondary'
+                "
                 data-test="server-status"
                 >{{ server.status_label }}</Badge
             >
@@ -62,7 +69,24 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
             class="text-sm text-muted-foreground"
             data-test="server-players"
         >
-            <IdleStopNote :server="server" />
+            <template v-if="server.health === 'restarting'"
+                >Minecraft is coming back after a crash. Join again once it's
+                up.</template
+            >
+            <template v-else-if="server.health === 'not_responding'"
+                >Minecraft isn't answering. If it doesn't come back in a few
+                minutes, it's restarted.</template
+            >
+            <IdleStopNote v-else :server="server" />
+            <template v-if="server.can_view_log">
+                ·
+                <a
+                    :href="ServerLogController.show.url(server.slug)"
+                    class="underline"
+                    data-test="server-log-link"
+                    >Live log</a
+                >
+            </template>
         </p>
         <p
             v-else-if="busy.includes(server.status)"
