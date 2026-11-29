@@ -272,7 +272,7 @@ class RunLog
                     stop_if_done "$code"
                     case "$code" in 2*) [ -n "$cursor" ] && printf '%s' "$cursor" > "$L/cursor" ;; esac
                 fi
-                sleep 5
+                sleep 2
             done
 
             SH;

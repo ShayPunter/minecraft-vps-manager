@@ -24,13 +24,19 @@ class FakeMinecraftProbe implements MinecraftProbe
 
     public function playersOnline(string $host, int $port): ?int
     {
-        if (! $this->acceptsConnections($host, $port)) {
+        if (! $this->acceptsConnections($host, $port) || $this->cache->get(self::KEY.':silent') === true) {
             return null;
         }
 
         $players = $this->cache->get(self::PLAYERS_KEY, 0);
 
         return is_int($players) ? $players : 0;
+    }
+
+    /** The port takes connections, but the server-list ping gets no answer (a frozen server). */
+    public function silent(bool $silent = true): void
+    {
+        $this->cache->forever(self::KEY.':silent', $silent);
     }
 
     public function refuse(bool $refuse = true): void

@@ -7,6 +7,7 @@ use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\ServerRunLog;
 use App\Servers\RunLog;
+use App\Servers\ServerPresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -48,7 +49,7 @@ class ServerLogController extends Controller
             ])->all(),
             'run' => $run === null ? null : [
                 'id' => $run->id,
-                'status_label' => $run->status->label(),
+                'status_label' => self::statusLabel($run),
                 'active' => $run->ended_at === null,
                 'error' => $run->error,
                 'started_at' => $run->created_at?->toIso8601String(),
@@ -75,7 +76,7 @@ class ServerLogController extends Controller
             'lines' => $log->after($run, max(0, $request->integer('after')))
                 ->map(fn (ServerRunLog $line): array => self::line($line))->all(),
             'active' => $run->ended_at === null,
-            'status_label' => $run->status->label(),
+            'status_label' => self::statusLabel($run),
             'error' => $run->error,
         ]);
     }
@@ -89,6 +90,11 @@ class ServerLogController extends Controller
         $run = $server->runs()->whereKey($request->integer('run'))->first();
 
         return $run ?? abort(404);
+    }
+
+    private static function statusLabel(ServerRun $run): string
+    {
+        return ServerPresenter::healthLabel(ServerPresenter::healthOf($run)) ?? $run->status->label();
     }
 
     /**

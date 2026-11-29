@@ -432,8 +432,31 @@ a real paste would use the machine's clipboard.
   `minecraft` lines 90 s after setup it asks `CloudInit::restartsCommand()` (`systemctl show -p
   NRestarts --value`) over SSH, at most once a minute (`mvm:restart-check:<run>` cache key).
   Then `abandon(..., 'crash_loop')` (fallback log + Likely cause), one alert. Admin → Servers → Log (`ServerLogController`): the last 10
-  runs, the newest 1,000 lines, polls `/admin/servers/{slug}/log/lines?run=&after=` every 3 s
-  while the run is active.
+  runs, the newest 1,000 lines, polls `/admin/servers/{slug}/log/lines?run=&after=` every 2 s
+  while the run is active (the shipper sends every 2 s; Shay, Nov 29: a live log), a text
+  filter, "Errors and warnings only", error/warning lines coloured, following stops when you
+  scroll up. Admins get a "Live log" link on the online card (`can_view_log`).
+- Crashes while online (`App\Servers\CrashGuard`, Shay, Nov 29: "it still reports as it being
+  online when its not"): the unit is `Restart=always`. `Watchdog::stopIdleServers()` hands
+  each ping to `afterPing()`: `server_runs.unresponsive_since` from the first missed ping
+  (cleared on an answer; `ServerPresenter::healthOf()` = `not_responding` from the second,
+  `restarting` while `restarting_since` is set; `status_label` "Not responding" / "Restarting
+  Minecraft", also on the log page). At `unresponsive_restart_minutes` (3) missed pings it
+  queues `CheckUnresponsiveRun` (unique, 480 s): `CloudInit::healthCommand()` (`date +%s`,
+  `systemctl show … --timestamp=unix`, `ss -Hltn` on the port; `UnitHealth::parse`):
+  activating → wait; not active → `startCommand`; active under `restart_grace_minutes` (10, 20
+  for packs) → wait; active longer with the port dead, or open but silent (the app's TCP connect
+  works, the ping doesn't) → `restartCommand`; listening on the VPS but unreachable from the app
+  → network, a note once, no restart. No idle stop while `restarting_since` is set;
+  `recovered_at` restarts the idle countdown. Crash loop: `crash_loop_restarts` (3) restarts
+  within `online_crash_window_minutes` (30), counted from the journal's "Scheduled restart job"
+  lines and the app's own `watchdog` log lines (`CrashGuard::STARTED_AGAIN` / `RESTARTED`),
+  → `requestStop($run, 'crash_loop')` (`stopCommand(..., acceptUnclean: true)`), error on the
+  run ("Stopped after crashes" on the card), one alert. Fakes: `FakeRemoteShell::unit()`,
+  `FakeMinecraftProbe::silent()`. Checked for real (Nov 29) in `ubuntu:24.04` + systemd 255
+  with the app's unit file and a stand-in on 25565: kill -9 → `activating/auto-restart` (the
+  old ActiveEnterTimestamp stays), back after 10 s; exit 0 restarts too; a stop right after a
+  crash reports `result=success` and isn't restarted.
   Checked for real (Nov 22) with a systemd container (`ubuntu:24.04` + systemd, `--privileged
   --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw`, real journald, cloud-init's own unit and
   start script, a stub `java` that checks eula.txt like Minecraft) posting to the app under

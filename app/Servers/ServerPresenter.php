@@ -49,8 +49,10 @@ class ServerPresenter
         [$error, $errorLabel] = match (true) {
             $run?->status === RunStatus::StopFailed => [$run->error, 'Stop failed'],
             $run === null && $latest?->status === RunStatus::Failed => [$latest->error, 'Last start failed'],
+            $run === null && $latest?->status === RunStatus::Stopped && $latest->stop_reason === 'crash_loop' => [$latest->error, 'Stopped after crashes'],
             default => [null, null],
         };
+        $health = $status === RunStatus::Online && $run !== null ? self::healthOf($run) : null;
 
         // The error text holds script output, SSH/provider messages, storage user@host and
         // VPS addresses (#5527): admins only. Everyone else gets the label and a plain line.
@@ -64,7 +66,9 @@ class ServerPresenter
             'icon_url' => $server->icon_url,
             'visibility' => $server->visibility->value,
             'status' => $status->value,
-            'status_label' => $status->label(),
+            'status_label' => self::healthLabel($health) ?? $status->label(),
+            // Online, but Minecraft isn't answering (CrashGuard): not_responding, restarting.
+            'health' => $health,
             // The server's name once its record points at this VPS (#5338), else the IP.
             'address' => $status === RunStatus::Online && $run?->ipv4 !== null
                 ? ($run->dns_record_id !== null && $run->dns_name !== null ? $run->dns_name : $run->ipv4)
@@ -89,7 +93,35 @@ class ServerPresenter
             'can_start' => $run === null,
             'can_stop' => $run !== null && self::mayStop($run, $viewer),
             'can_force_delete' => $run?->status === RunStatus::StopFailed && $viewer?->isAdmin() === true,
+            'can_view_log' => $viewer?->isAdmin() === true,
         ];
+    }
+
+    /**
+     * An online run whose Minecraft isn't answering (CrashGuard): "restarting" once systemd
+     * or the app is bringing it back, "not_responding" from the second missed ping, else null.
+     */
+    public static function healthOf(ServerRun $run): ?string
+    {
+        if ($run->status !== RunStatus::Online || $run->unresponsive_since === null) {
+            return null;
+        }
+
+        if ($run->restarting_since !== null) {
+            return 'restarting';
+        }
+
+        // The second missed ping in a row (they're a minute apart): one alone can be a blip.
+        return $run->unresponsive_since->lte(now()->subSeconds(50)) ? 'not_responding' : null;
+    }
+
+    public static function healthLabel(?string $health): ?string
+    {
+        return match ($health) {
+            'restarting' => 'Restarting Minecraft',
+            'not_responding' => 'Not responding',
+            default => null,
+        };
     }
 
     /**

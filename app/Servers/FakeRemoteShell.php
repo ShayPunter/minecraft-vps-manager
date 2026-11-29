@@ -51,6 +51,20 @@ class FakeRemoteShell implements RemoteShell
             return new ShellResult($state['exit'], $state['output']);
         }
 
+        if (str_starts_with($command, 'date +%s; systemctl show -p ActiveState')) {
+            $unit = $state['unit'];
+
+            return new ShellResult(0, implode("\n", [
+                (string) now()->getTimestamp(),
+                "ActiveState={$unit['active']}",
+                "SubState={$unit['sub']}",
+                "Result={$unit['result']}",
+                "ExecMainStatus={$unit['exit']}",
+                'ActiveEnterTimestamp='.($unit['active'] === 'active' ? '@'.(now()->getTimestamp() - $unit['uptime']) : ''),
+                $unit['listening'] ? '1' : '0',
+            ])."\n");
+        }
+
         if ($command === WorldSync::PREPARE_COMMAND) {
             return new ShellResult(0, $this->importReport($host, $state['files'])."prepared\n");
         }
@@ -109,6 +123,15 @@ class FakeRemoteShell implements RemoteShell
      * Forget what was run and written so far (e.g. the start's prepare.sh), keeping the
      * failure settings, so a test can look at the stop alone.
      */
+    /**
+     * What the health check (CrashGuard) reports about the Minecraft unit. Default: running
+     * for an hour and listening.
+     */
+    public function unit(string $active = 'active', string $sub = 'running', int $uptime = 3600, bool $listening = true, string $result = 'success', string $exit = '0'): void
+    {
+        $this->cache->forever(self::KEY, [...$this->state(), 'unit' => compact('active', 'sub', 'uptime', 'listening', 'result', 'exit')]);
+    }
+
     public function forget(): void
     {
         $this->cache->forever(self::KEY, [...$this->state(), 'commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => []]);
@@ -234,14 +257,14 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
-     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool}
+     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
      */
     private function state(): array
     {
         $state = $this->cache->get(self::KEY);
-        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false];
+        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
 
-        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool} */
+        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
         return is_array($state) ? [...$default, ...$state] : $default;
     }
 }

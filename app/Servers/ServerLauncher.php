@@ -540,7 +540,7 @@ class ServerLauncher
 
         if (! $force && $started && $run->ipv4 !== null && $run->provider_server_id !== null) {
             try {
-                $result = $this->shell->run($run->ipv4, CloudInit::stopCommand($server), 360, $run->ssh_private_key, $run->ssh_host_key);
+                $result = $this->shell->run($run->ipv4, CloudInit::stopCommand($server, acceptUnclean: $run->stop_reason === 'crash_loop'), 360, $run->ssh_private_key, $run->ssh_host_key);
             } catch (RemoteShellException $e) {
                 $this->stopFailed($run, "Couldn't reach the VPS to save the world: {$e->getMessage()}");
 

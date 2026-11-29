@@ -187,6 +187,23 @@ server packs, is unpacked from inside that folder) and starts Minecraft. A serve
 saved world starts with a new one. If the download or the check fails, the start fails and
 the VPS is deleted.
 
+### When Minecraft crashes
+
+systemd restarts Minecraft 10 seconds after any exit, a crash or a clean one (`Restart=always`).
+The watchdog pings every online server each minute. From the second missed ping in a row the
+card says **Not responding** instead of Online; after the third, the app asks systemd over SSH:
+not running → it starts it; restarting or still loading (10 minutes, 20 for modpacks) → it
+waits and the card says **Restarting Minecraft**; running a while but its port dead or silent →
+`systemctl restart` (SIGTERM first, so it saves if it can). If the VPS says Minecraft is
+listening but the app can't reach it, that's the network, and nothing is restarted. No idle
+stop happens while it's coming back, and the idle countdown starts over once it answers. Three
+restarts (systemd's or the app's) within 30 minutes stop the server, saving the world, with an
+alert. Every step the app takes is a line in the server's log (`[app]`).
+
+The log (the card's **Live log** link, or Admin → Servers → Log) follows a running server
+within a few seconds, highlights errors and warnings, and can be filtered or cut down to
+errors and warnings only.
+
 ### How a stop works
 
 After a server's idle minutes with nobody on (default 15, set per server; boot time doesn't

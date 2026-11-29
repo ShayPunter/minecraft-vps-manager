@@ -58,13 +58,29 @@ test('an admin accepts the EULA, starts a server and reads its log', async ({
         { timeout: 30_000 },
     );
 
-    await page.goto('/admin/servers/paper-logs/log');
+    // Admins get a link to the live log on the card (Shay, Nov 29).
+    await card.locator('[data-test="server-log-link"]').click();
+    await expect(page).toHaveURL(/\/admin\/servers\/paper-logs\/log$/);
     await expect(page.locator('[data-test="run-status"]')).toContainText(
         'Online',
     );
     await expect(page.locator('[data-test="log-lines"]')).toContainText(
         '[prepare] prepared',
     );
+
+    // Filtering: by text (any case), and errors and warnings only.
+    const filter = page.locator('[data-test="log-filter"]');
+    await filter.fill('nothing like this');
+    await expect(page.locator('[data-test="log-no-match"]')).toBeVisible();
+    await filter.fill('PREPARED');
+    await expect(page.locator('[data-test="log-lines"]')).toContainText(
+        '[prepare] prepared',
+    );
+    await filter.fill('');
+    await page.locator('[data-test="log-errors-only"]').check();
+    await expect(page.locator('[data-test="log-no-match"]')).toBeVisible();
+    await page.locator('[data-test="log-errors-only"]').uncheck();
+    await expect(page.locator('[data-test="log-no-match"]')).toHaveCount(0);
     await expect(page.locator('[data-test="run-picker"] option')).toHaveCount(
         1,
     );

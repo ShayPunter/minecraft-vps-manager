@@ -21,6 +21,10 @@ export type ServerSummary = {
     visibility: Visibility;
     status: ServerStatus;
     status_label: string;
+    /** Online, but Minecraft isn't answering: the app is on it (CrashGuard). */
+    health: 'not_responding' | 'restarting' | null;
+    /** Admins: a link to the live log. */
+    can_view_log: boolean;
     address: string | null;
     /** The VPS's IP while online, also when address is its DNS name (#5338). */
     ip_address: string | null;
