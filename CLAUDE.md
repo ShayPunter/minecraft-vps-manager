@@ -119,7 +119,9 @@ a real paste would use the machine's clipboard.
   `stops_in_seconds` so the pages count down to the same minute with `useCountdown`, #5378).
   Start estimates (#5379, `App\Servers\BootEstimate`): median Start → Online of the
   server's last 5 runs that came online, installs (installable software, run without a
-  world archive) and ordinary starts counted apart, else the newest 20 across all servers.
+  world archive) and ordinary starts counted apart, else no estimate. Never other servers'
+  starts (Shay, Nov 29: a fallback to the newest 20 across all servers made every server
+  without history show, and change with, the others' times).
   The presenter sends `typical_boot_seconds` (stopped or starting) and
   `boot_elapsed_seconds` (starting); `ServerCard` shows "Usually ready in about N min.",
   "About N min left." and "Any moment now.".

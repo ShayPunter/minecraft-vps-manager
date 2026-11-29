@@ -9,17 +9,16 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * How long a start usually takes, Start pressed → Online (#5379): the median of the
- * server's last 5 starts that came online, else of the newest starts across all servers,
- * else nothing. A first start that installs Vanilla/Paper/Fabric (#5351) downloads and
- * sets everything up, so installs and ordinary starts are counted apart.
+ * server's own last 5 starts that came online, else nothing. Never other servers' starts:
+ * a vanilla server's two minutes said nothing about a modpack's install, and every start
+ * elsewhere changed the number (Shay, Nov 29). A first start that installs the software or
+ * a modpack (#5351, #5352) downloads and sets everything up, so installs and ordinary
+ * starts are counted apart.
  */
 class BootEstimate
 {
     /** Own starts the median is taken over. */
     public const OWN_SAMPLE = 5;
-
-    /** Starts across all servers when this one has none of the kind yet. */
-    public const ALL_SAMPLE = 20;
 
     /**
      * Whether the next (or current) start installs the server's software: an installable
@@ -35,10 +34,7 @@ class BootEstimate
      */
     public static function typicalSeconds(Server $server): ?int
     {
-        $installs = self::installs($server);
-
-        return self::median(self::durations(self::ofKind($installs)->where('server_id', $server->id), self::OWN_SAMPLE))
-            ?? self::median(self::durations(self::ofKind($installs), self::ALL_SAMPLE));
+        return self::median(self::durations(self::ofKind(self::installs($server))->where('server_id', $server->id), self::OWN_SAMPLE));
     }
 
     /**
