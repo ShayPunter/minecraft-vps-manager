@@ -48,9 +48,10 @@ one before the VPS is deleted. Servers can't start until world storage is set up
     | `MVM_WORLD_MINUTES_PER_GB`  | extra start minutes per GB of saved world (default 2)                 |
 
 4. **Queue worker** (Forge → site → Queue): connection `database`, timeout `2800`, and
-   **2 processes**. A stop zips the world and uploads it from the VPS (up to 45 minutes for
-   a huge modpack), and a start waits for the VPS's first boot and downloads the world (up
-   to 25 minutes). With one process, another server's start waits behind them.
+   **2 processes**. A stop zips the world and uploads it from the VPS (40 minutes plus 2 per
+   GB of the last saved world, at most 3 hours), and a start waits for the VPS's first boot and
+   downloads the world (20 minutes plus 2 per GB). With one process, another server's start
+   waits behind them.
 5. **Scheduler** (Forge → site → Laravel scheduler, on). `servers:watch` runs every minute
    (idle stop, boot timeout) and `servers:sweep` every 10 minutes (orphan VPSes and SSH
    keys, retries).

@@ -164,15 +164,19 @@ class Watchdog
             });
     }
 
-    /** A stop whose job never finished (the worker died) gets retried like a failed one. */
+    /**
+     * A stop whose job never finished (the worker died) gets retried like a failed one. Each
+     * server's own limit (Server::stuckStopMinutes()): a big world's save runs longer.
+     */
     private function failStuckStops(): void
     {
         ServerRun::query()
             ->active()
             ->where('status', RunStatus::Stopping)
-            ->where('updated_at', '<=', now()->subMinutes((int) config('minecraft.stuck_stop_minutes')))
-            ->with('server')
+            ->with('server.currentWorldArchive')
             ->get()
+            ->filter(fn (ServerRun $run): bool => $run->updated_at !== null
+                && $run->updated_at->lessThanOrEqualTo(now()->subMinutes($run->server->stuckStopMinutes())))
             ->each(fn (ServerRun $run) => $this->launcher->stopFailed($run, "The stop didn't finish (is the queue worker running?)."));
     }
 

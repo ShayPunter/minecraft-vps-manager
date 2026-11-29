@@ -6,6 +6,7 @@ use App\Cloud\CloudProvider;
 use App\Cloud\FakeCloudProvider;
 use App\Enums\RunStatus;
 use App\Jobs\PrepareServerRun;
+use App\Jobs\StopServerRun;
 use App\Minecraft\Software;
 use App\Models\Server;
 use App\Models\ServerRun;
@@ -25,7 +26,8 @@ use Tests\TestCase;
 /**
  * A big saved world takes longer to download and unpack (Shay, Nov 29: "a 17GB server will
  * take longer to download compared to a 2GB server"), so both the watchdog's boot timeout
- * and prepare.sh's own limit grow by minecraft.world_minutes_per_gb per started GB.
+ * and prepare.sh's own limit grow by minecraft.world_minutes_per_gb per started GB. So does
+ * save.sh's limit on a stop, by the world the server last saved.
  */
 class WorldSizeTimeoutTest extends TestCase
 {
@@ -165,6 +167,71 @@ class WorldSizeTimeoutTest extends TestCase
         // The job outlives it, and the queue doesn't hand the job out again meanwhile.
         $job = new PrepareServerRun(1);
         $this->assertGreaterThan(180 * 60, $job->timeout);
+        $this->assertLessThan((int) config('queue.connections.database.retry_after'), $job->timeout);
+    }
+
+    private function online(Server $server): ServerRun
+    {
+        $run = $this->startAndBoot($server);
+        $this->assertSame(RunStatus::Online, $run->status);
+        $this->shell()->forget();
+
+        return $run;
+    }
+
+    private function saveTimeout(): int
+    {
+        foreach ($this->shell()->commands() as $index => $command) {
+            if (str_starts_with($command['command'], WorldSync::SAVE_COMMAND)) {
+                return $this->shell()->timeouts()[$index];
+            }
+        }
+
+        $this->fail('save.sh never ran.');
+    }
+
+    public function test_a_stop_gives_save_the_worlds_minutes_too(): void
+    {
+        $this->assertSame(2400, Server::factory()->create(['slug' => 'fresh'])->saveTimeoutSeconds());
+
+        $run = $this->online($this->serverWithWorld(17_000_000_000, ['slug' => 'big']));
+        $this->app->make(ServerLauncher::class)->requestStop($run, 'test');
+
+        $this->assertSame(RunStatus::Stopped, $run->refresh()->status);
+        // 40 minutes plus 34 for the world it started from.
+        $this->assertSame(2400 + 34 * 60, $this->saveTimeout());
+    }
+
+    public function test_a_big_worlds_stop_isnt_called_stuck_while_it_may_still_be_saving(): void
+    {
+        $run = $this->online($this->serverWithWorld(17_000_000_000, ['slug' => 'big']));
+        $run->status = RunStatus::Stopping;
+        $run->save();
+
+        // 74 minutes for save.sh, plus the 15-minute margin.
+        $this->assertSame(89, $run->server->stuckStopMinutes());
+        $this->travel(88)->minutes();
+        $this->artisan('servers:sweep')->assertSuccessful();
+        $this->assertSame(RunStatus::Stopping, $run->refresh()->status, 'Still within 89 minutes.');
+
+        $this->travel(2)->minutes();
+        $this->artisan('servers:sweep')->assertSuccessful();
+        // Marked stop_failed, then retried in the same sweep, which works.
+        $this->assertSame(RunStatus::Stopped, $run->refresh()->status);
+    }
+
+    public function test_save_never_runs_past_its_cap_and_the_job_and_sweep_wait_for_it(): void
+    {
+        $server = $this->serverWithWorld(500_000_000_000, ['slug' => 'huge']);
+        $this->assertSame(180 * 60, $server->saveTimeoutSeconds());
+        $this->assertSame(195, $server->stuckStopMinutes());
+
+        $job = new StopServerRun(1);
+        // The SSH stop (360 s) plus the longest save fit in the job...
+        $this->assertGreaterThan(360 + 180 * 60, $job->timeout);
+        // ...the sweep doesn't call it stuck before the job could end, and the queue doesn't
+        // hand it out again meanwhile.
+        $this->assertLessThan(195 * 60, $job->timeout);
         $this->assertLessThan((int) config('queue.connections.database.retry_after'), $job->timeout);
     }
 }

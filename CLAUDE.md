@@ -135,8 +135,8 @@ a real paste would use the machine's clipboard.
   (`TcpMinecraftProbe::playersOnline`, checked against a real vanilla server in Docker);
   no answer counts as idle.
 - Stopping: `ServerLauncher::requestStop()` sets `stopping` (atomic update, so two clicks
-  or the watchdog can't double up) and queues `StopServerRun` (1 try, 2700 s timeout; the
-  database queue's `retry_after` defaults to 3600 for it). `stop()`: a run that was ever
+  or the watchdog can't double up) and queues `StopServerRun` (1 try, 11400 s timeout; the
+  database queue's `retry_after` defaults to 14700 for it). `stop()`: a run that was ever
   online first gets `CloudInit::stopCommand()` over SSH as root (`systemctl stop` = SIGTERM,
   Minecraft's shutdown hook saves the worlds; the unit has `SuccessExitStatus=0 143` and
   `TimeoutStopSec=300`, and the command fails unless systemd's `Result` is `success`), then
@@ -355,8 +355,10 @@ a real paste would use the machine's clipboard.
   while `WorldStorage::settings()` throws, and `app:doctor` runs the connection test.
   Timeouts: prepare 1200 s (2400 s for a pack install) + the world's minutes, at least the
   server's own boot timeout, at most 3 h (`Server::prepareTimeoutSeconds()`, also the S3 link's
-  life; job 11100), save 2400 s (StopServerRun 2700), queue `retry_after`
-  3600, `stuck_stop_minutes` 50.
+  life; job 11100), save 2400 s + the last saved world's minutes, at most 3 h
+  (`Server::saveTimeoutSeconds()`, also the S3 part links' life; StopServerRun 11400), a stop
+  still `stopping` after that + 15 min is stuck (`Server::stuckStopMinutes()`), queue
+  `retry_after` 14700.
   `FakeRemoteShell` answers prepare.sh with "prepared" and save.sh by writing a small zip to
   the fake storage at the given path; `failMatching()`, `emptyWorld()`, `forget()`
   (clears what the start recorded). Tests that start servers `use UsesFakeWorldStorage`

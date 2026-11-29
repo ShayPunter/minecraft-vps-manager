@@ -111,7 +111,7 @@ class FakeRemoteShell implements RemoteShell
      */
     public function forget(): void
     {
-        $this->cache->forever(self::KEY, [...$this->state(), 'commands' => [], 'keys' => [], 'host_keys' => [], 'files' => []]);
+        $this->cache->forever(self::KEY, [...$this->state(), 'commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => []]);
     }
 
     public function succeed(): void
