@@ -31,6 +31,7 @@ class Watchdog
         private readonly Alerter $alerter,
         private readonly Dns $dns,
         private readonly Favicons $favicons,
+        private readonly CrashGuard $crashGuard,
     ) {}
 
     public function watch(): void
@@ -164,6 +165,12 @@ class Watchdog
                 }
 
                 $run->save();
+
+                // Crash handling (CrashGuard): no idle stop while it's coming back, and a
+                // crash loop has just stopped it.
+                if ($this->crashGuard->afterPing($run, $players)) {
+                    return;
+                }
 
                 // Idle time counts from when it came online (boot time never counts) or
                 // from the last minute someone was on, whichever is later. A server that

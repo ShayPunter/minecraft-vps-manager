@@ -83,7 +83,7 @@ class CloudInit
      * Run as root over SSH by the watchdog: stop Minecraft (saving the world), flush the disk,
      * and fail unless systemd says the stop was clean (not killed after TimeoutStopSec).
      */
-    public static function stopCommand(Server $server): string
+    public static function stopCommand(Server $server, bool $acceptUnclean = false): string
     {
         if (preg_match(Server::SLUG_PATTERN, $server->slug) !== 1) {
             throw new InvalidArgumentException("Refusing to build a stop command for slug [{$server->slug}].");
@@ -91,7 +91,44 @@ class CloudInit
 
         $unit = self::unitName($server);
 
-        return 'systemctl stop '.$unit.'; r=$(systemctl show -p Result --value '.$unit.'); sync; echo "result=$r"; [ "$r" = success ]';
+        // After a crash loop (CrashGuard) the last Result is the crash, not this stop: the
+        // world on disk is the last save either way, so it's saved instead of keeping the VPS.
+        return 'systemctl stop '.$unit.'; r=$(systemctl show -p Result --value '.$unit.'); sync; echo "result=$r"; [ "$r" = success ]'
+            .($acceptUnclean ? '; true' : '');
+    }
+
+    /**
+     * CrashGuard: the VPS's clock, systemd's view of the unit (timestamps as @unix) and how
+     * many sockets listen on Minecraft's port. Parsed by UnitHealth.
+     */
+    public static function healthCommand(Server $server): string
+    {
+        $unit = self::checkedUnit($server);
+        $port = (int) config('minecraft.port');
+
+        return 'date +%s; systemctl show -p ActiveState -p SubState -p Result -p ExecMainStatus -p ActiveEnterTimestamp --timestamp=unix '
+            .$unit."; ss -Hltn 'sport = :{$port}' | wc -l";
+    }
+
+    /** CrashGuard: Minecraft isn't running at all. */
+    public static function startCommand(Server $server): string
+    {
+        return 'systemctl start '.self::checkedUnit($server);
+    }
+
+    /** CrashGuard: running but not answering. SIGTERM first (it saves if it can), killed after TimeoutStopSec. */
+    public static function restartCommand(Server $server): string
+    {
+        return 'systemctl restart '.self::checkedUnit($server);
+    }
+
+    private static function checkedUnit(Server $server): string
+    {
+        if (preg_match(Server::SLUG_PATTERN, $server->slug) !== 1) {
+            throw new InvalidArgumentException("Refusing a systemctl command for slug [{$server->slug}].");
+        }
+
+        return self::unitName($server);
     }
 
     /**
@@ -133,7 +170,9 @@ class CloudInit
             User=minecraft
             WorkingDirectory={$dir}
             ExecStart=/usr/local/bin/mvm-start
-            Restart=on-failure
+            # Back up after any exit, a clean one too (a mod's crash handler, /stop): the app
+            # owns the server's lifetime, and a stop through systemctl is never restarted.
+            Restart=always
             RestartSec=10
             # The watchdog stops the server with systemctl stop: SIGTERM runs Minecraft's
             # shutdown hook, which saves every world. Java then exits 143, which is a clean

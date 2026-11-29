@@ -30,6 +30,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable|null $last_players_at the last ping that counted a player
  * @property string|null $stop_reason idle, admin, starter, boot_timeout, crash_loop (#5376)
  * @property CarbonImmutable|null $long_run_alerted_at
+ * @property CarbonImmutable|null $unresponsive_since the first ping in a row with no answer (CrashGuard); null while it answers
+ * @property CarbonImmutable|null $restarting_since systemd or the app is bringing Minecraft back during this outage
+ * @property CarbonImmutable|null $recovered_at it answered again after a restart: the idle countdown starts over
  * @property string|null $ssh_private_key this run's OpenSSH private key, encrypted with APP_KEY; wiped once the VPS is gone (#5324)
  * @property int|null $provider_ssh_key_id its public half at the provider
  * @property string|null $ssh_host_key the VPS's own host key (`ssh-ed25519 AAAA…`), pinned on every login (#5527); null for older runs
@@ -92,9 +95,14 @@ class ServerRun extends Model
             return null;
         }
 
-        $since = $this->last_players_at !== null && $this->last_players_at->greaterThan($this->online_at)
-            ? $this->last_players_at
-            : $this->online_at;
+        // The latest of: online, the last player seen, back after a crash (CrashGuard).
+        $since = $this->online_at;
+
+        foreach ([$this->last_players_at, $this->recovered_at] as $moment) {
+            if ($moment !== null && $moment->greaterThan($since)) {
+                $since = $moment;
+            }
+        }
 
         return $since->addMinutes($idleMinutes);
     }
@@ -122,6 +130,9 @@ class ServerRun extends Model
             'players_online' => 'integer',
             'last_players_at' => 'datetime',
             'long_run_alerted_at' => 'datetime',
+            'unresponsive_since' => 'datetime',
+            'restarting_since' => 'datetime',
+            'recovered_at' => 'datetime',
             'ssh_private_key' => 'encrypted',
             'provider_ssh_key_id' => 'integer',
             'prepare_queued_at' => 'datetime',

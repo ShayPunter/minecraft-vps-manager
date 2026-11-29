@@ -21,7 +21,8 @@ class ServerRunLog extends Model
 {
     public const UPDATED_AT = null;
 
-    public const SOURCES = ['setup', 'prepare', 'minecraft', 'fallback'];
+    // watchdog: what CrashGuard did about a crash (Shay, Nov 29).
+    public const SOURCES = ['setup', 'prepare', 'minecraft', 'fallback', 'watchdog'];
 
     /**
      * @return BelongsTo<ServerRun, $this>

@@ -47,7 +47,16 @@ return [
     // prepare.sh downloads it, hashes it, test-reads the zip and unpacks it: four passes.
     'world_minutes_per_gb' => (int) (env('MVM_WORLD_MINUTES_PER_GB') ?: 2),
     // A start is given up as soon as systemd has restarted a crashing Minecraft this often (#5376).
+    // Online (CrashGuard, Shay, Nov 29): this many restarts, systemd's or the app's, within
+    // online_crash_window_minutes stop the run (the world is saved).
     'crash_loop_restarts' => 3,
+    'online_crash_window_minutes' => 30,
+    // An online server that missed this many minute pings in a row gets checked over SSH
+    // and started or restarted (CrashGuard).
+    'unresponsive_restart_minutes' => (int) (env('MVM_UNRESPONSIVE_RESTART_MINUTES') ?: 3),
+    // How long a (re)started Minecraft may load before it counts as hung; modpacks load longer.
+    'restart_grace_minutes' => 10,
+    'pack_restart_grace_minutes' => 20,
     // Alert once when a run has been up longer than this (#5276: 8 hours).
     'max_run_hours' => (int) (env('MVM_MAX_RUN_HOURS') ?: 8),
     // A stop still "stopping" this long after its save.sh limit (Server::stuckStopMinutes(): the
