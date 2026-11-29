@@ -78,10 +78,11 @@ class BootEstimateTest extends TestCase
         $this->assertFalse(BootEstimate::installs($paper));
         $this->assertSame(150, BootEstimate::typicalSeconds($paper));
 
-        // A new Paper server installs on its first start: it gets the install time.
-        $fresh = Server::factory()->create(['software' => Software::Paper->value]);
-        $this->assertTrue(BootEstimate::installs($fresh));
-        $this->assertSame(900, BootEstimate::typicalSeconds($fresh));
+        // Its own install still counts for an install: a new world means a fresh install.
+        $paper->current_world_archive_id = null;
+        $paper->save();
+        $this->assertTrue(BootEstimate::installs($paper));
+        $this->assertSame(900, BootEstimate::typicalSeconds($paper));
 
         // A custom server's start with no saved world isn't an install.
         $custom = Server::factory()->create();
@@ -90,17 +91,27 @@ class BootEstimateTest extends TestCase
         $this->assertSame(240, BootEstimate::typicalSeconds($custom));
     }
 
-    public function test_without_its_own_history_it_uses_all_servers_else_nothing(): void
+    public function test_each_server_only_counts_its_own_starts(): void
     {
-        $new = Server::factory()->create();
-        $this->assertNull(BootEstimate::typicalSeconds($new));
+        $atm = Server::factory()->create(['software' => Software::PackUrl->value, 'pack_url' => 'https://example.com/pack.zip']);
+        $this->assertTrue(BootEstimate::installs($atm));
+        $this->assertNull(BootEstimate::typicalSeconds($atm));
 
-        $other = Server::factory()->create();
-        $this->pastRun($other, 60);
-        $this->pastRun($other, 180);
-        $this->pastRun($other, 240);
+        // Other servers' starts, installs and ordinary ones, never give it an estimate.
+        $vanilla = Server::factory()->create(['software' => Software::Vanilla->value]);
+        $this->pastRun($vanilla, 120, worldArchiveId: null, hoursAgo: 3);
+        $this->pastRun($vanilla, 60, hoursAgo: 2);
+        $survival = Server::factory()->create();
+        $this->pastRun($survival, 240);
 
-        $this->assertSame(180, BootEstimate::typicalSeconds($new));
+        $this->assertNull(BootEstimate::typicalSeconds($atm));
+
+        // Its own first install does, and more starts elsewhere don't move it.
+        $this->pastRun($atm, 1500, worldArchiveId: null, hoursAgo: 4);
+        $this->pastRun($survival, 30, hoursAgo: 0);
+        $this->assertSame(1500, BootEstimate::typicalSeconds($atm));
+        $this->assertSame(135, BootEstimate::typicalSeconds($survival));
+        $this->assertSame(120, BootEstimate::typicalSeconds($vanilla));
     }
 
     public function test_the_pages_get_the_estimate_while_stopped_and_the_time_left_while_starting(): void
