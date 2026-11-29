@@ -213,6 +213,16 @@ class TarGzWorldTest extends WorldStorageTestCase
         $this->assertLessThan($untar, $check);
         $this->assertStringNotContainsString('unzip -q "$M/work/world', $script);
 
+        // #6119: an imported world's own server-port is set to the app's after the app's
+        // changes are applied and before Minecraft starts.
+        $apply = strpos($script, 'Applied server.properties changes from the app.');
+        $port = strpos($script, '# Minecraft listens on 25565, the port the app checks (#6119).');
+        $start = strpos($script, 'systemctl start "$UNIT"');
+        $this->assertNotFalse($apply);
+        $this->assertNotFalse($port);
+        $this->assertLessThan($port, $apply);
+        $this->assertLessThan($start, $port);
+
         // A zip world is unchanged.
         $archive->path = 'vanilla/20261128-230000-abcdef-save.zip';
         $zipScript = WorldSync::prepareFiles($server, $archive, $storage)['/root/.mvm/prepare.sh'][0];

@@ -177,6 +177,12 @@ class WorldSync
             SH;
     }
 
+    /** Minecraft's port (config minecraft.port); unit tests build the scripts without the app. */
+    private static function minecraftPort(): int
+    {
+        return app()->bound('config') ? (int) config('minecraft.port') : 25565;
+    }
+
     /**
      * prepare.sh, once the world or install is in place (#5527): root writes eula.txt,
      * server.properties, user_jvm_args.txt and the rest next, so no symbolic link may be left
@@ -592,6 +598,7 @@ class WorldSync
             .self::unlinkScript()
             .($server->software->isPack() && $server->heap_mb !== null ? self::heapScript($server->heap_mb) : '')
             .ServerFiles::applyScript()
+            .ServerFiles::portScript(self::minecraftPort())
             .<<<'SH'
             # A start command like ./run.sh: zips made on Windows lose the executable bit.
             find "$DIR" -maxdepth 1 -type f -name '*.sh' -exec chmod 0755 {} +
