@@ -5,6 +5,7 @@ import InputError from '@/components/InputError.vue';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type {
+    BootTimeouts,
     GuestStartLimits,
     ServerCatalog,
     ServerDefinition,
@@ -24,6 +25,7 @@ const props = defineProps<{
     server?: ServerDefinition;
     hasSavedWorld?: boolean;
     guestStarts?: GuestStartLimits;
+    bootTimeouts?: BootTimeouts;
     // The server page's side menu (one section at a time); the create page shows them all.
     section?: string;
 }>();
@@ -384,6 +386,29 @@ const currentTypeRetired = computed(
                 Minecraft is up doesn't count.
             </p>
             <InputError :message="errors.idle_minutes" />
+        </div>
+
+        <div class="grid gap-2">
+            <Label for="boot_timeout_minutes"
+                >Give up on a start after (minutes)</Label
+            >
+            <Input
+                id="boot_timeout_minutes"
+                name="boot_timeout_minutes"
+                type="number"
+                min="10"
+                :max="bootTimeouts?.max ?? 180"
+                :default-value="server?.boot_timeout_minutes ?? ''"
+                :placeholder="String(bootTimeouts?.default ?? 20)"
+                data-test="boot-timeout"
+            />
+            <p class="text-sm text-muted-foreground">
+                If it isn't online by then, the VPS is deleted. Leave it empty
+                for {{ bootTimeouts?.default ?? 20 }} minutes, or
+                {{ bootTimeouts?.pack_install ?? 60 }} for a modpack's first
+                install.
+            </p>
+            <InputError :message="errors.boot_timeout_minutes" />
         </div>
     </div>
 

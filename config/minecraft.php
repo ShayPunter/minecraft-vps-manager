@@ -28,11 +28,15 @@ return [
     'waker_port' => (int) (env('MVM_WAKER_PORT') ?: 25565),
 
     // Watchdog (#5283). Idle minutes before a stop are set per server (default 15).
-    // A run that isn't online this long after Start is deleted and marked failed.
+    // A run that isn't online this long after Start is deleted and marked failed. A server's
+    // own "Give up on a start after" (servers.boot_timeout_minutes) replaces both of these.
     'boot_timeout_minutes' => (int) (env('MVM_BOOT_TIMEOUT_MINUTES') ?: 20),
     // A start that installs a modpack (#5352) downloads it, every mod and runs the loader's
-    // installer first (All the Mods 10: 1.26 GB), so it gets longer.
-    'pack_boot_timeout_minutes' => (int) (env('MVM_PACK_BOOT_TIMEOUT_MINUTES') ?: 45),
+    // installer first (All the Mods 10: 1.26 GB), then a first boot of hundreds of mods, so
+    // it gets longer (45 until Nov 29: ATM10 To the Sky needed more).
+    'pack_boot_timeout_minutes' => (int) (env('MVM_PACK_BOOT_TIMEOUT_MINUTES') ?: 60),
+    // The most an admin can set on a server: a start that hangs costs a VPS this long.
+    'max_boot_timeout_minutes' => 180,
     // A start is given up as soon as systemd has restarted a crashing Minecraft this often (#5376).
     'crash_loop_restarts' => 3,
     // Alert once when a run has been up longer than this (#5276: 8 hours).

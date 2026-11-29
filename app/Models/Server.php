@@ -43,6 +43,7 @@ use Illuminate\Support\Str;
  * @property string|null $run_sh written over the pack's run.sh when set
  * @property string|null $user_jvm_args written over the pack's user_jvm_args.txt when set
  * @property int $idle_minutes minutes with nobody on before the watchdog stops it
+ * @property int|null $boot_timeout_minutes minutes a start may take before it's given up, null = the defaults (bootTimeoutMinutes())
  * @property int|null $current_world_archive_id the archive the next start downloads (#5288)
  * @property string|null $subdomain its name inside the DNS zone, e.g. "atm9" → atm9.<domain> (#5338)
  * @property bool $wake_on_join while stopped, its name points at the waker and a join starts it (#5620)
@@ -55,7 +56,7 @@ use Illuminate\Support\Str;
  * @property-read ServerRun|null $latestRun
  * @property-read WorldArchive|null $currentWorldArchive
  */
-#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'start_command', 'java_version', 'idle_minutes', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
+#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
 class Server extends Model
 {
     /** @use HasFactory<ServerFactory> */
@@ -180,6 +181,24 @@ class Server extends Model
             : null;
     }
 
+    /**
+     * How long a start may take before the watchdog gives up: the admin's own setting, else
+     * minecraft.boot_timeout_minutes, or minecraft.pack_boot_timeout_minutes for a modpack's
+     * first install (no saved world yet, so the pack, its mods and the loader get installed).
+     */
+    public function bootTimeoutMinutes(): int
+    {
+        if ($this->boot_timeout_minutes !== null) {
+            return $this->boot_timeout_minutes;
+        }
+
+        $minutes = (int) config('minecraft.boot_timeout_minutes');
+
+        return $this->software->isPack() && $this->current_world_archive_id === null
+            ? max($minutes, (int) config('minecraft.pack_boot_timeout_minutes'))
+            : $minutes;
+    }
+
     public function getRouteKeyName(): string
     {
         return 'slug';
@@ -200,6 +219,7 @@ class Server extends Model
             'eula_accepted_at' => 'datetime',
             'java_version' => 'integer',
             'idle_minutes' => 'integer',
+            'boot_timeout_minutes' => 'integer',
             'wake_on_join' => 'boolean',
             'heap_mb' => 'integer',
             'current_world_archive_id' => 'integer',

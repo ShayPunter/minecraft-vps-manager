@@ -146,7 +146,9 @@ starts Java directly through `mvm-launch.sh` (never the pack's own restart scrip
 still saves the world), with `-Xms`/`-Xmx` in the pack's `user_jvm_args.txt` sized to the
 server type. The run's log warns when the pack asks for more memory than that. CurseForge
 search by name isn't offered (it needs an API key). A first start that installs a modpack gets
-45 minutes before the boot timeout (`MVM_PACK_BOOT_TIMEOUT_MINUTES`) instead of 20.
+60 minutes before the boot timeout (`MVM_PACK_BOOT_TIMEOUT_MINUTES`) instead of 20. Any server
+can have its own limit instead: "Give up on a start after" in its Machine settings (10 to 180
+minutes).
 
 The server's settings also hold **server.properties** (MOTD, difficulty, game mode, max
 players, PvP, whitelist, view and simulation distance, spawn protection, flight, hardcore,

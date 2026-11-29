@@ -112,7 +112,9 @@ a real paste would use the machine's clipboard.
   it can (the usual starter rule). Admin → Servers → Edit: copy + "New link"
   (`POST /admin/servers/{slug}/share-link`).
 - Watchdog (#5283, `App\Servers\Watchdog`): `servers:watch` every minute (advance starting
-  runs; give up on runs not online `MVM_BOOT_TIMEOUT_MINUTES` (20) after Start, VPS deleted,
+  runs; give up on runs not online `Server::bootTimeoutMinutes()` after Start (the server's own
+  `boot_timeout_minutes`, 10–180, form field "Give up on a start after", `data-test="boot-timeout"`;
+  else `MVM_BOOT_TIMEOUT_MINUTES` 20, or 60 for a pack's first install; Shay, Nov 29), VPS deleted,
   `failed`; ping online runs and stop one after the server's `idle_minutes` (default 15)
   with nobody on, counted from `online_at` or the last ping with players, so boot time never
   counts; `ServerRun::idleStopsAt()`, which `ServerPresenter` also sends as `stops_at` +
@@ -503,7 +505,7 @@ a real paste would use the machine's clipboard.
       pack server (before `applyScript`, so the admin's user_jvm_args wins): drops `-Xms/-Xmx`
       lines, appends the type's, warns when the pack's `-Xmx` is bigger. prepare.sh now
       `chmod -R u+rwX "$DIR"` before the chown: a real .mrpack's overrides unpacked as `----------`.
-      Timeouts: `pack_boot_timeout_minutes` 45 (Watchdog, pack server with no current archive),
+      Timeouts: `pack_boot_timeout_minutes` 60 (45 until Nov 29; Watchdog, pack server with no current archive, unless the server sets its own),
       `pack_prepare_timeout` 2400 (PrepareServerRun job 2700). `FakeModrinth` in testing/e2e
       (Cobble Pack `AAAAAAAA` Fabric, Forge Frontier `BBBBBBBB` NeoForge; `failWith($m, $permanent)`).
       Admin JSON for the form: `GET /admin/modrinth/search?q=`, `/admin/modrinth/projects/{id}/versions`
