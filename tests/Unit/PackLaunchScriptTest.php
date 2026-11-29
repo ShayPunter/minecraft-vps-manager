@@ -118,6 +118,100 @@ class PackLaunchScriptTest extends TestCase
         $this->assertFileDoesNotExist($this->root.'/dir/mvm-launch.sh');
     }
 
+    /**
+     * packLoaderScript() with dl/get and java stubbed: dl serves a fixed .sha256, get logs its
+     * arguments, java logs its own and writes the unix_args.txt a real installer would.
+     *
+     * @param  array<string, string>  $files
+     * @return array{0: int, 1: string}
+     */
+    private function runLoaderStep(array $files, string $sha256File = "ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789  neoforge.jar\n"): array
+    {
+        mkdir($this->root.'/bin');
+        file_put_contents($this->root.'/sha256', $sha256File);
+        file_put_contents($this->root.'/bin/java', "#!/bin/sh\necho \"java \$* in \$(basename \"\$PWD\")\"\nmkdir -p libraries/net/neoforged/neoforge/x\necho args > libraries/net/neoforged/neoforge/x/unix_args.txt\n");
+        chmod($this->root.'/bin/java', 0755);
+
+        $stubs = "PATH='{$this->root}/bin':\$PATH\n"
+            ."dl() { echo \"dl \$1\"; cp '{$this->root}/sha256' \"\$2\"; }\n"
+            ."get() { echo \"get \$1 \$2 \$3 \$4\"; echo jar > \"\$2\"; }\n";
+
+        return $this->runStep($stubs.WorldSync::packLoaderScript(), $files);
+    }
+
+    public function test_a_pack_whose_start_script_downloads_neoforge_gets_that_version_installed(): void
+    {
+        // All the Mods 10 To the Sky's run.sh, cut down; Windows line endings.
+        $runSh = "#!/bin/sh\r\nset -eu\r\nNEOFORGE_VERSION=21.1.250\r\nINSTALLER=\"neoforge-\$NEOFORGE_VERSION-installer.jar\"\r\nwhile true; do java @user_jvm_args.txt nogui; done\r\n";
+
+        [$exit, $output] = $this->runLoaderStep(['run.sh' => $runSh, 'mods/a.jar' => 'a']);
+
+        $this->assertSame(0, $exit, $output);
+        $url = 'https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.250/neoforge-21.1.250-installer.jar';
+        $this->assertStringContainsString('its start script names NeoForge 21.1.250', $output);
+        $this->assertStringContainsString("dl {$url}.sha256", $output);
+        $this->assertStringContainsString("get {$url} {$this->root}/m/work/loader-installer.jar sha256 abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", $output);
+        $this->assertStringContainsString('Running the NeoForge 21.1.250 installer', $output);
+        $this->assertStringContainsString("java -jar {$this->root}/m/work/loader-installer.jar --installServer in dir", $output);
+        $this->assertFileExists($this->root.'/dir/libraries/net/neoforged/neoforge/x/unix_args.txt');
+    }
+
+    public function test_forge_versions_get_the_minecraft_version_and_variables_txt_is_read(): void
+    {
+        [$exit, $output] = $this->runLoaderStep(['startserver.sh' => "export MINECRAFT_VERSION='1.20.1'\nexport FORGE_VERSION=\"47.3.0\"\n"]);
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('get https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-installer.jar ', $output);
+
+        $this->tearDown();
+        $this->setUp();
+
+        [$exit, $output] = $this->runLoaderStep(['variables.txt' => "MINECRAFT_VERSION=1.21.1\nMODLOADER=NeoForge\nMODLOADER_VERSION=21.1.266\n"]);
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('names NeoForge 21.1.266', $output);
+    }
+
+    public function test_the_admins_run_sh_from_the_server_page_counts_too(): void
+    {
+        mkdir($this->root.'/m/files');
+        file_put_contents($this->root.'/m/files/run.sh', "NEOFORGE_VERSION=21.1.250\n");
+
+        [$exit, $output] = $this->runLoaderStep(['mods/a.jar' => 'a']);
+
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('names NeoForge 21.1.250', $output);
+    }
+
+    public function test_a_shipped_installer_wins_and_an_installed_pack_is_left_alone(): void
+    {
+        [$exit, $output] = $this->runLoaderStep(['neoforge-21.1.266-installer.jar' => 'x', 'run.sh' => "NEOFORGE_VERSION=21.1.250\n"]);
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringNotContainsString('dl ', $output);
+        $this->assertStringContainsString("Running the pack's neoforge-21.1.266-installer.jar", $output);
+
+        $this->tearDown();
+        $this->setUp();
+
+        [$exit, $output] = $this->runLoaderStep(['libraries/x.jar' => 'x', 'run.sh' => "NEOFORGE_VERSION=21.1.250\n"]);
+        $this->assertSame(0, $exit, $output);
+        $this->assertSame('', $output);
+    }
+
+    public function test_odd_versions_are_ignored_and_a_bad_hash_file_stops_the_install(): void
+    {
+        // A version that isn't a plain word (here from a variable) and Forge without Minecraft: nothing to download.
+        [$exit, $output] = $this->runLoaderStep(['run.sh' => "NEOFORGE_VERSION=\$(curl evil)\nFORGE_VERSION=47.3.0\n"]);
+        $this->assertSame(0, $exit, $output);
+        $this->assertSame('', $output);
+
+        $this->tearDown();
+        $this->setUp();
+
+        [$exit, $output] = $this->runLoaderStep(['run.sh' => "NEOFORGE_VERSION=21.1.250\n"], "<html>Not found</html>\n");
+        $this->assertSame(23, $exit, $output);
+        $this->assertStringContainsString("isn't a SHA-256", $output);
+        $this->assertStringNotContainsString('get ', $output);
+    }
+
     public function test_the_memory_flags_replace_the_packs_own_and_warn_when_it_wants_more(): void
     {
         $atm10 = "# Xmx and Xms set the maximum and minimum RAM usage.\n-Xms4G\n-Xmx8G\n-XX:+UseG1GC\n-XX:MaxGCPauseMillis=200\n";
