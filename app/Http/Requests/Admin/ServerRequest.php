@@ -89,6 +89,9 @@ class ServerRequest extends FormRequest
             'icon_url' => ['nullable', 'string', 'max:2048', 'url:https'],
             'server_type' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9-]+$/'],
             'location' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9-]+$/'],
+            // Tried in order when the location has no room for the type (Shay, Nov 29).
+            'fallback_locations' => ['nullable', 'array', 'max:10'],
+            'fallback_locations.*' => ['string', 'max:64', 'regex:/^[a-z0-9-]+$/'],
             // A shell command line that runs on the server's own VPS (an admin's choice).
             // One line only: a newline would start a second command in the start script.
             // What it runs (#5351). For Vanilla/Paper/Fabric the app sets the start command
@@ -172,6 +175,14 @@ class ServerRequest extends FormRequest
             $attributes['heap_mb'] = null;
         }
 
+        // None ticked = none (the field isn't sent at all then). Its own location and
+        // repeats are dropped, the order kept.
+        $fallbacks = array_values(array_unique(array_diff(
+            array_map(strval(...), (array) ($attributes['fallback_locations'] ?? [])),
+            [(string) ($attributes['location'] ?? '')],
+        )));
+        $attributes['fallback_locations'] = $fallbacks === [] ? null : $fallbacks;
+
         return [...$attributes, ...($this->installSettings ?? []), ...($this->config ?? [])];
     }
 
@@ -227,6 +238,32 @@ class ServerRequest extends FormRequest
                     $validator->errors()->add('server_type', "{$type->description} is no longer offered in {$location}. Pick another type.");
                 } elseif (! $type->availableIn($location)) {
                     $validator->errors()->add('server_type', "{$type->description} isn't available in {$location}.");
+                }
+
+                // Every fallback must be a real location that sells the same type: the VPS
+                // there gets the same RAM, so the start command and memory still fit.
+                if ($type === null || $validator->errors()->has('fallback_locations')) {
+                    return;
+                }
+
+                foreach ((array) $this->input('fallback_locations', []) as $fallback) {
+                    $fallback = (string) $fallback;
+
+                    if ($fallback === $location) {
+                        continue;
+                    }
+
+                    if (! in_array($fallback, $locations, true)) {
+                        $validator->errors()->add('fallback_locations', 'Pick fallback locations from the list.');
+
+                        return;
+                    }
+
+                    if (! $type->availableIn($fallback)) {
+                        $validator->errors()->add('fallback_locations', "{$type->description} isn't sold in {$fallback}: untick it or pick another type.");
+
+                        return;
+                    }
                 }
             },
             function (Validator $validator): void {

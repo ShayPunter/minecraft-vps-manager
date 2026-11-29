@@ -115,7 +115,9 @@ a real paste would use the machine's clipboard.
   runs; give up on runs not online `Server::bootTimeoutMinutes()` after Start (the server's own
   `boot_timeout_minutes`, 10–180, form field "Give up on a start after", `data-test="boot-timeout"`;
   else `MVM_BOOT_TIMEOUT_MINUTES` 20, or 60 for a pack's first install, plus `world_minutes_per_gb`
-  (2) per started GB of the current archive, capped at 180; Shay, Nov 29), VPS deleted,
+  (2) per started GB of the current archive, capped at 180; Shay, Nov 29; but a run still
+  provisioning or booting gets only `vps_timeout_minutes`, 10, so a start whose VPS never
+  comes fails then, and `ProvisionServerRun::failed()` fails it at once on a crash), VPS deleted,
   `failed`; ping online runs and stop one after the server's `idle_minutes` (default 15)
   with nobody on, counted from `online_at` or the last ping with players, so boot time never
   counts; `ServerRun::idleStopsAt()`, which `ServerPresenter` also sends as `stops_at` +
@@ -624,6 +626,14 @@ a real paste would use the machine's clipboard.
   `artisan serve`'s separate processes in E2E; `setStatus()` moves a fake VPS on). The binding
   in `AppServiceProvider` returns the fake in the `testing` and `e2e` environments whatever
   `HETZNER_FAKE` says, and `Tests\TestCase` calls `Http::preventStrayRequests()`.
+  Fallback locations (Shay, Nov 29): `servers.fallback_locations` (json list, form checkboxes
+  under Location, only locations that sell the type; `ServerRequest` drops its own location
+  and repeats). `provision()` tries `location` then each fallback the catalog says sells the
+  type, moving on only on `CloudException::isOutOfCapacity()` (`resource_unavailable`,
+  `placement_error`, per hcloud-go); any other refusal fails the run as before.
+  `server_runs.location` = where the VPS was made; `ServerPresenter` `location_note` (admins).
+  The fake has no room where `fullIn([...])` says, or in E2E where the VPS name holds
+  `full-<location>` (slug `full-nbg1`, `fallback-locations.spec`, `fallback-admin@example.com`).
   Every VPS gets `managed-by=minecraft-vps-manager` + `mvm-server-id=<id>`; `deleteServer()`
   refuses anything without the first; `deleteSshKey()` does the same for keys. Login is
   SSH-key only, with the run's own key (see SSH keys above). Hetzner key names are unique

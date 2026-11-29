@@ -73,6 +73,10 @@ class ServerPresenter
             'ip_address' => $status === RunStatus::Online ? $run?->ipv4 : null,
             // Admins only: why the name isn't set (players just see the IP).
             'dns_error' => $viewer?->isAdmin() === true ? $run?->dns_error : null,
+            // Admins only: the VPS is in a fallback location, because its own had no room.
+            'location_note' => $viewer?->isAdmin() === true && $run?->location !== null && $run->location !== $server->location
+                ? "Running in {$run->location}: {$server->location} had no room for {$server->server_type}."
+                : null,
             'players_online' => $status === RunStatus::Online ? $run?->players_online : null,
             'idle_minutes' => $server->idle_minutes,
             // When the watchdog stops it if nobody is on (#5378), and the seconds left from

@@ -78,7 +78,7 @@ class ServerController extends Controller
 
         return Inertia::render('admin/servers/Edit', [
             'server' => [
-                ...$server->only(['id', 'name', 'slug', 'description', 'icon_url', 'server_type', 'location', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb']),
+                ...$server->only(['id', 'name', 'slug', 'description', 'icon_url', 'server_type', 'location', 'fallback_locations', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb']),
                 'software' => $server->software->value,
                 'visibility' => $server->visibility->value,
                 'share_url' => $server->shareUrl(),

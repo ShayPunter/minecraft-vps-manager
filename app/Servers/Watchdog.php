@@ -110,13 +110,26 @@ class Watchdog
             ->get()
             ->each(function (ServerRun $run): void {
                 $minutes = $run->server->bootTimeoutMinutes();
+                // No running VPS yet: that part gets minecraft.vps_timeout_minutes, not the
+                // whole start's time (which grows with the world, #54).
+                $noVpsYet = in_array($run->status, [RunStatus::Provisioning, RunStatus::Booting], true);
+
+                if ($noVpsYet) {
+                    $minutes = min($minutes, (int) config('minecraft.vps_timeout_minutes'));
+                }
 
                 if ($run->created_at === null || $run->created_at->gt(now()->subMinutes($minutes))) {
                     return;
                 }
 
-                $error = "It wasn't online within {$minutes} minutes of starting, so the VPS was deleted. "
-                    .'Check the start command and the server type, or give it longer under "Give up on a start after" on the server page.';
+                $error = match ($run->status) {
+                    RunStatus::Provisioning => "The VPS wasn't created within {$minutes} minutes of starting. "
+                        .'The queue worker may be stopped or busy (php artisan app:doctor checks it): start it again once it runs.',
+                    RunStatus::Booting => "The VPS didn't boot within {$minutes} minutes of starting, so it was deleted. "
+                        .'Hetzner took the order but never reported it running: start it again, or add a fallback location under Machine.',
+                    default => "It wasn't online within {$minutes} minutes of starting, so the VPS was deleted. "
+                        .'Check the start command and the server type, or give it longer under "Give up on a start after" on the server page.',
+                };
 
                 try {
                     $this->launcher->abandon($run, $error);

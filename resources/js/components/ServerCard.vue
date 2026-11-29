@@ -93,6 +93,14 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
         </p>
 
         <p
+            v-if="server.location_note"
+            class="text-sm text-muted-foreground"
+            data-test="server-location-note"
+        >
+            {{ server.location_note }}
+        </p>
+
+        <p
             v-if="server.error"
             class="text-sm text-destructive"
             data-test="server-error"

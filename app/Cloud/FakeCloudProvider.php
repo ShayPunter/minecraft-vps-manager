@@ -37,6 +37,14 @@ class FakeCloudProvider implements CloudProvider
             }
         }
 
+        // No room here (#fallback locations): set with fullIn(), or in E2E by a server whose
+        // slug contains "full-<location>" (the VPS name is mvm-<slug>-<run>).
+        $full = $this->cache->get(self::KEY.':full', []);
+
+        if ((is_array($full) && in_array($spec->location, $full, true)) || str_contains($spec->name, "full-{$spec->location}")) {
+            throw new CloudException('resource_unavailable', 'error during placement', 412);
+        }
+
         $servers = $this->all();
         $id = $servers === [] ? 1001 : max(array_keys($servers)) + 1;
 
@@ -247,8 +255,19 @@ class FakeCloudProvider implements CloudProvider
         return $this->all()[$id] ?? null;
     }
 
+    /**
+     * Refuse new VPSes in these locations as Hetzner does when it has no room for a type.
+     *
+     * @param  list<string>  $locations
+     */
+    public function fullIn(array $locations): void
+    {
+        $this->cache->forever(self::KEY.':full', $locations);
+    }
+
     public function reset(): void
     {
+        $this->cache->forget(self::KEY.':full');
         $this->cache->forget(self::KEY);
         $this->cache->forget(self::KEY.':ssh-keys');
         $this->cache->forget(self::KEY.':fail-key-deletes');

@@ -163,19 +163,51 @@ class ServerLauncher
         $run->provider_ssh_key_id = $sshKey->id;
         $run->save();
 
-        try {
-            $vps = $this->cloud->createServer(new ServerSpec(
-                name: $name,
-                serverType: $server->server_type,
-                location: $server->location,
-                minecraftServerId: $server->id,
-                sshKeyIds: [$sshKey->id],
-                userData: CloudInit::for($server, $hostKey),
-            ));
-        } catch (CloudException $e) {
-            $this->fail($run, "The cloud provider refused to create the VPS: {$e->getMessage()}");
+        // Its own location, then each fallback while Hetzner has no room for the type
+        // (Shay, Nov 29). Any other refusal ends the start, as before.
+        $vps = null;
+        $madeIn = $server->location;
+        $full = [];
+        $lastError = '';
+        $userData = CloudInit::for($server, $hostKey);
+
+        foreach ($this->locationsFor($server) as $location) {
+            try {
+                $vps = $this->cloud->createServer(new ServerSpec(
+                    name: $name,
+                    serverType: $server->server_type,
+                    location: $location,
+                    minecraftServerId: $server->id,
+                    sshKeyIds: [$sshKey->id],
+                    userData: $userData,
+                ));
+                $madeIn = $location;
+
+                break;
+            } catch (CloudException $e) {
+                if (! $e->isOutOfCapacity()) {
+                    $this->fail($run, "The cloud provider refused to create the VPS: {$e->getMessage()}");
+
+                    return;
+                }
+
+                Log::info("Run {$run->id}: no room for {$server->server_type} in {$location}: {$e->getMessage()}");
+                $full[] = $location;
+                $lastError = $e->getMessage();
+            }
+        }
+
+        if ($vps === null) {
+            $where = implode(', ', $full);
+            $this->fail($run, count($full) > 1
+                ? "No location had room for {$server->server_type} ({$where}). Try again later. Last answer: {$lastError}."
+                : "The cloud provider has no room for {$server->server_type} in {$where} right now ({$lastError}). Try again later, or add a fallback location under Machine.");
 
             return;
+        }
+
+        if ($madeIn !== $server->location) {
+            Log::info("Run {$run->id}: made in {$madeIn}, the fallback for {$server->location}.");
         }
 
         // A stop or a boot timeout may have ended the run while the provider was busy creating
@@ -190,12 +222,63 @@ class ServerLauncher
         }
 
         $run->provider_server_id = $vps->id;
+        $run->location = $madeIn;
         $run->ipv4 = $vps->ipv4;
         $run->status = RunStatus::Booting;
         $run->checked_at = now();
         $run->save();
 
         $this->pointDns($run);
+    }
+
+    /**
+     * ProvisionServerRun broke on something other than a provider refusal. A run that is still
+     * provisioning fails now; a VPS it may have made is deleted (or, if its id was never
+     * saved, the sweep finds it by the run id in its name).
+     */
+    public function provisionCrashed(ServerRun $run, string $message): void
+    {
+        $run->refresh();
+
+        if ($run->status !== RunStatus::Provisioning) {
+            return;
+        }
+
+        Log::error("Run {$run->id}: creating the VPS failed: {$message}");
+
+        if ($run->provider_server_id !== null) {
+            try {
+                $this->cloud->deleteServer($run->provider_server_id);
+            } catch (CloudException $e) {
+                Log::warning("Run {$run->id}: VPS not deleted, the sweep will: {$e->getMessage()}");
+            }
+        }
+
+        $this->fail($run, "Creating the VPS failed: {$message}");
+    }
+
+    /**
+     * The server's own location, then the fallbacks where its type can still be ordered.
+     * If the provider's list can't be read, every fallback is tried: Hetzner refuses a type
+     * it doesn't sell there anyway, and that refusal ends the start.
+     *
+     * @return non-empty-list<string>
+     */
+    private function locationsFor(Server $server): array
+    {
+        [$own, $fallbacks] = [$server->location, array_slice($server->locationsToTry(), 1)];
+
+        try {
+            $type = app(ServerCatalog::class)->findType($server->server_type);
+        } catch (CloudException) {
+            $type = null;
+        }
+
+        if ($type !== null) {
+            $fallbacks = array_values(array_filter($fallbacks, fn (string $location): bool => $type->availableIn($location)));
+        }
+
+        return [$own, ...$fallbacks];
     }
 
     /**

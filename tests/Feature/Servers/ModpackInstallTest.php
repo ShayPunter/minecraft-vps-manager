@@ -78,6 +78,19 @@ class ModpackInstallTest extends TestCase
         ];
     }
 
+    /** The fake VPS is up, so the run waits on prepare.sh (Starting), not on the VPS. */
+    private function bootVps(ServerRun ...$runs): void
+    {
+        $cloud = $this->app->make(CloudProvider::class);
+        $this->assertInstanceOf(FakeCloudProvider::class, $cloud);
+
+        foreach ($runs as $run) {
+            $cloud->setStatus((int) $run->provider_server_id, 'running');
+        }
+
+        $this->artisan('servers:watch')->assertSuccessful();
+    }
+
     private function startAndBoot(Server $server): ServerRun
     {
         $run = $this->app->make(ServerLauncher::class)->start($server, User::factory()->create(), null)->refresh();
@@ -292,6 +305,7 @@ class ModpackInstallTest extends TestCase
         $this->shell()->failMatching('prepare.sh', 75, 'still installing'); // busy: never set up
         $packRun = $this->app->make(ServerLauncher::class)->start($pack, User::factory()->create(), null)->refresh();
         $customRun = $this->app->make(ServerLauncher::class)->start($custom, User::factory()->create(), null)->refresh();
+        $this->bootVps($packRun, $customRun);
 
         $this->travel(30)->minutes();
         $this->artisan('servers:watch')->assertSuccessful();
@@ -323,6 +337,7 @@ class ModpackInstallTest extends TestCase
         $this->shell()->failMatching('prepare.sh', 75, 'still installing');
         $packRun = $this->app->make(ServerLauncher::class)->start($pack, User::factory()->create(), null)->refresh();
         $quickRun = $this->app->make(ServerLauncher::class)->start($quick, User::factory()->create(), null)->refresh();
+        $this->bootVps($packRun, $quickRun);
 
         $this->travel(11)->minutes();
         $this->artisan('servers:watch')->assertSuccessful();

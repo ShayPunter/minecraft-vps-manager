@@ -37,6 +37,11 @@ return [
     'pack_boot_timeout_minutes' => (int) (env('MVM_PACK_BOOT_TIMEOUT_MINUTES') ?: 60),
     // The most an admin can set on a server: a start that hangs costs a VPS this long.
     'max_boot_timeout_minutes' => 180,
+    // A start whose VPS isn't made and running this long after Start fails then, whatever the
+    // boot timeout (Shay, Nov 29: "if a vps cant be provisioned it should fail and not remain
+    // stuck"). Making one takes seconds and booting a minute or two, so this only trips when
+    // the queue worker is down or busy, or Hetzner took the order but never started the VPS.
+    'vps_timeout_minutes' => (int) (env('MVM_VPS_TIMEOUT_MINUTES') ?: 10),
     // A saved world adds this many minutes per started GB to both the boot timeout and
     // prepare.sh's own limit (Shay, Nov 29: a 17 GB world takes far longer than a 2 GB one).
     // prepare.sh downloads it, hashes it, test-reads the zip and unpacks it: four passes.

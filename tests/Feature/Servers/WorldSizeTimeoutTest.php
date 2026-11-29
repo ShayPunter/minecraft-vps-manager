@@ -65,6 +65,19 @@ class WorldSizeTimeoutTest extends TestCase
         return $server->refresh();
     }
 
+    /** The fake VPS is up, so the run waits on prepare.sh (Starting), not on the VPS. */
+    private function bootVps(ServerRun ...$runs): void
+    {
+        $cloud = $this->app->make(CloudProvider::class);
+        $this->assertInstanceOf(FakeCloudProvider::class, $cloud);
+
+        foreach ($runs as $run) {
+            $cloud->setStatus((int) $run->provider_server_id, 'running');
+        }
+
+        $this->artisan('servers:watch')->assertSuccessful();
+    }
+
     private function startAndBoot(Server $server): ServerRun
     {
         $run = $this->app->make(ServerLauncher::class)->start($server, User::factory()->create(), null)->refresh();
@@ -118,6 +131,7 @@ class WorldSizeTimeoutTest extends TestCase
         $this->shell()->failMatching('prepare.sh', 75, 'still downloading'); // busy: never set up
         $bigRun = $this->app->make(ServerLauncher::class)->start($big, User::factory()->create(), null)->refresh();
         $smallRun = $this->app->make(ServerLauncher::class)->start($small, User::factory()->create(), null)->refresh();
+        $this->bootVps($bigRun, $smallRun);
 
         $this->travel(25)->minutes();
         $this->artisan('servers:watch')->assertSuccessful();
