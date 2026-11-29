@@ -28,6 +28,12 @@ class ServerFiles
     // server.properties keys: lowercase words with dots or dashes (level-seed, query.port).
     public const KEY_PATTERN = '/^[a-z0-9][a-z0-9.-]{0,63}$/';
 
+    /**
+     * Keys the app sets on every start, whatever the world or the admin says (#6119): the
+     * Online check, DNS, the waker and the shown address all use config('minecraft.port').
+     */
+    public const APP_SET = ['server-port'];
+
     // Java edition names: 3–16 letters, digits or underscores.
     public const PLAYER_PATTERN = '/^[A-Za-z0-9_]{3,16}$/';
 
@@ -225,6 +231,10 @@ class ServerFiles
             $lines = [];
 
             foreach ($server->properties as $key => $value) {
+                if (in_array($key, self::APP_SET, true)) {
+                    continue;
+                }
+
                 if (preg_match(self::KEY_PATTERN, (string) $key) !== 1 || preg_match('/[\r\n\0]/', (string) $value) === 1) {
                     throw new InvalidArgumentException("Refusing server.properties entry [{$key}].");
                 }
@@ -232,7 +242,9 @@ class ServerFiles
                 $lines[] = $key.'='.self::escape((string) $value);
             }
 
-            $files[self::DIR.'/server.properties'] = [implode("\n", $lines)."\n", 0600];
+            if ($lines !== []) {
+                $files[self::DIR.'/server.properties'] = [implode("\n", $lines)."\n", 0600];
+            }
         }
 
         foreach (['whitelist' => 'whitelist.json', 'ops' => 'ops.json'] as $attribute => $name) {
@@ -312,6 +324,39 @@ class ServerFiles
                     else
                         echo "whitelist.json has $who, but white-list isn't true in server.properties: anyone can join."
                     fi
+                fi
+            fi
+
+            SH;
+    }
+
+    /**
+     * prepare.sh's step after applyScript(): Minecraft must listen on the port the app checks
+     * (#6119: a 17 GB world imported from another host listened on 25584 and never showed
+     * Online). Every server-port line becomes one with the app's port; a file without the
+     * key is left alone (Minecraft's default is 25565), and so is a missing file (packs whose
+     * start script writes its own).
+     */
+    public static function portScript(int $port): string
+    {
+        if ($port < 1 || $port > 65535) {
+            throw new InvalidArgumentException("Refusing Minecraft port [{$port}].");
+        }
+
+        return <<<SH
+            # Minecraft listens on {$port}, the port the app checks (#6119).
+            if [ -f "\$DIR/server.properties" ]; then
+                old=\$(grep -E '^[[:space:]]*server-port([[:space:]]*[=:]|[[:space:]]|\$)' "\$DIR/server.properties" | head -n 1 \\
+                    | sed -E 's/^[[:space:]]*server-port[[:space:]]*[=:]?[[:space:]]*//' | tr -d '\\r' || true)
+                if [ -n "\$old" ] && [ "\$old" != {$port} ]; then
+                    awk -v port={$port} '{
+                            line = \$0; sub(/^[ \\t]+/, "", line)
+                            if (line ~ /^server-port([ \\t]*[=:]|[ \\t]|\$)/) { if (!done) print "server-port=" port; done = 1; next }
+                            print \$0
+                        }' "\$DIR/server.properties" > "\$M/work/server.properties.port"
+                    rm -f "\$DIR/server.properties"
+                    cat "\$M/work/server.properties.port" > "\$DIR/server.properties"
+                    echo "server.properties had server-port=\$old: set it to {$port}, the port the app checks."
                 fi
             fi
 

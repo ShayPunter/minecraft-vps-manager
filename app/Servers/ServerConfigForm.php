@@ -77,7 +77,7 @@ class ServerConfigForm
         $extra = [];
 
         foreach ($overrides as $key => $value) {
-            if (! in_array($key, ServerFiles::COMMON, true)) {
+            if (! in_array($key, ServerFiles::COMMON, true) && ! in_array($key, ServerFiles::APP_SET, true)) {
                 $extra[] = "{$key}={$value}";
             }
         }
@@ -85,7 +85,7 @@ class ServerConfigForm
         $worldOther = [];
 
         foreach ($world as $key => $value) {
-            if (! in_array($key, ServerFiles::COMMON, true) && ! array_key_exists($key, $overrides)) {
+            if (! in_array($key, ServerFiles::COMMON, true) && ! in_array($key, ServerFiles::APP_SET, true) && ! array_key_exists($key, $overrides)) {
                 $worldOther[] = "{$key}={$value}";
             }
         }
@@ -172,6 +172,12 @@ class ServerConfigForm
 
             if (in_array($m[1], ServerFiles::COMMON, true)) {
                 $errors->add('extra_properties', "Set {$m[1]} with its own field above.");
+
+                continue;
+            }
+
+            if (in_array($m[1], ServerFiles::APP_SET, true)) {
+                $errors->add('extra_properties', 'The app sets '.$m[1].' itself ('.config('minecraft.port').', the port it checks and the one players join on).');
 
                 continue;
             }

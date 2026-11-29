@@ -269,6 +269,27 @@ class ServerConfigTest extends TestCase
         $this->assertNull($server->whitelist);
     }
 
+    public function test_server_port_is_the_apps_to_set(): void
+    {
+        $server = $this->serverWithPack();
+
+        // #6119: the app checks, points DNS at and wakes on 25565, so the admin can't move it.
+        $this->actingAs($this->admin)->put("/admin/servers/{$server->slug}", $this->unchangedForm($server, ['extra_properties' => "level-seed=1\nserver-port=25584"]))
+            ->assertSessionHasErrors(['extra_properties' => 'The app sets server-port itself (25565, the port it checks and the one players join on).']);
+
+        // One saved before this rule (Shay was told to add server-port=25565 on Nov 29) is
+        // neither shown nor written, and the next save drops it.
+        $server->forceFill(['properties' => ['server-port' => '25565', 'level-seed' => '1']])->save();
+        $form = $this->unchangedForm($server);
+        $this->assertSame('level-seed=1', $form['extra_properties']);
+        $this->assertSame(['/root/.mvm/files/server.properties' => "level-seed=1\n"], array_map(fn (array $f): string => $f[0], ServerFiles::overrideFiles($server)));
+        $server->forceFill(['properties' => ['server-port' => '25565']])->save();
+        $this->assertSame([], ServerFiles::overrideFiles($server));
+
+        $this->save($server, $this->unchangedForm($server));
+        $this->assertNull($server->refresh()->properties);
+    }
+
     public function test_an_unknown_name_is_named_in_the_error(): void
     {
         $server = $this->serverWithPack();

@@ -548,7 +548,13 @@ a real paste would use the machine's clipboard.
   install, before the chmod + EULA step) merges server.properties with awk (a changed key
   replaced in place, new keys appended, comments and the rest kept) and copies the others
   over the world's; the cleanup trap deletes `$M/files`. Values are written Java-properties
-  style (`\` doubled). The form fields are `v-model` on local state (`ServerConfigFields.vue`):
+  style (`\` doubled). `server-port` is the app's (`ServerFiles::APP_SET`, #6119: Shay's
+  imported world listened on 25584 and never showed Online, since the probe, DNS, the waker
+  and the shown address all use `minecraft.port`): `ServerFiles::portScript()` runs after the
+  apply step and rewrites any other `server-port` line to 25565 (logged), leaving a file
+  without the key or no file alone; "Other settings" refuses the key, and an old saved one
+  is neither shown nor written. `ServerFilesApplyScriptTest` runs it with real sh (also
+  checked in `ubuntu:24.04`, dash + mawk). The form fields are `v-model` on local state (`ServerConfigFields.vue`):
   with `:value` on a textarea, Vue rewrites it on every re-render and typed text was lost.
   Checked for real (Nov 23) in `ubuntu:24.04` with Vanilla 26.3: Minecraft started with the
   MOTD, whitelist (real Mojang UUIDs), ops level and seed from the app and kept them; the awk

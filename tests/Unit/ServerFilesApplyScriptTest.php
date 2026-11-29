@@ -174,6 +174,60 @@ class ServerFilesApplyScriptTest extends TestCase
         $this->assertSame("root-only\n", file_get_contents("{$this->root}/outside.txt"));
     }
 
+    /**
+     * The port step after the apply step (#6119), run with real sh.
+     */
+    private function port(?string $properties): string
+    {
+        if ($properties !== null) {
+            file_put_contents("{$this->root}/dir/server.properties", $properties);
+        }
+
+        mkdir($this->root.'/m/work');
+        $script = $this->root.'/port.sh';
+        file_put_contents($script, "set -eu\nM='{$this->root}/m'\nDIR='{$this->root}/dir'\n".ServerFiles::portScript(25565));
+        exec('sh '.escapeshellarg($script).' 2>&1', $output, $exit);
+        $out = implode("\n", $output);
+        $this->assertSame(0, $exit, $out);
+
+        return $out;
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string}>
+     */
+    public static function otherPorts(): array
+    {
+        return [
+            // Shay's fakezone-smp import from another host (Nov 29).
+            'another host\'s port' => ["motd=Fakezone\nserver-port=25584\nlevel-name=world\n", "motd=Fakezone\nserver-port=25565\nlevel-name=world\n", '25584'],
+            'spaced and CRLF' => ["#Minecraft server properties\r\nserver-port = 25600\r\nmotd=x\r\n", "#Minecraft server properties\r\nserver-port=25565\nmotd=x\r\n", '25600'],
+            'colon, indented, twice' => ["  server-port:30000\nmotd=x\nserver-port=1\n", "server-port=25565\nmotd=x\n", '30000'],
+        ];
+    }
+
+    #[DataProvider('otherPorts')]
+    public function test_another_server_port_is_set_to_the_apps_port(string $world, string $expected, string $old): void
+    {
+        $out = $this->port($world);
+
+        $this->assertStringContainsString("server.properties had server-port={$old}: set it to 25565, the port the app checks.", $out);
+        $this->assertSame($expected, file_get_contents("{$this->root}/dir/server.properties"));
+    }
+
+    public function test_the_apps_port_no_key_or_no_file_is_left_alone(): void
+    {
+        foreach (["motd=x\nserver-port=25565\n", "motd=x\nserver-portal=1\nquery.port=25584\n"] as $properties) {
+            $this->assertSame('', $this->port($properties));
+            $this->assertSame($properties, file_get_contents("{$this->root}/dir/server.properties"));
+            rmdir($this->root.'/m/work');
+        }
+
+        unlink("{$this->root}/dir/server.properties");
+        $this->assertSame('', $this->port(null));
+        $this->assertFileDoesNotExist("{$this->root}/dir/server.properties");
+    }
+
     public function test_an_empty_whitelist_says_nothing(): void
     {
         $out = $this->apply(['whitelist.json' => "[]\n"], ['server.properties' => "white-list=false\n"]);
