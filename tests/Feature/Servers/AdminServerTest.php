@@ -204,9 +204,9 @@ class AdminServerTest extends TestCase
         $this->actingAs($admin)->get('/admin/servers/atm9/edit')
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('server.boot_timeout_minutes', null)
-                ->where('bootTimeouts', ['default' => 20, 'pack_install' => 60, 'max' => 180]));
+                ->where('bootTimeouts', ['default' => 20, 'pack_install' => 60, 'per_gb' => 2, 'max' => 180, 'server_default' => 20]));
         $this->actingAs($admin)->get('/admin/servers/create')
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('bootTimeouts.pack_install', 60));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('bootTimeouts.pack_install', 60)->where('bootTimeouts.server_default', null));
 
         $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['boot_timeout_minutes' => '75']))->assertRedirect('/admin/servers');
         $this->assertSame(75, $server->refresh()->boot_timeout_minutes);

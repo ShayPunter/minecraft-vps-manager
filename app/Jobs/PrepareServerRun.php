@@ -20,8 +20,10 @@ class PrepareServerRun implements ShouldQueue
 
     public int $tries = 1;
 
-    // Above minecraft.pack_prepare_timeout (#5352), below the queue's retry_after (14700).
-    public int $timeout = 2700;
+    // Above the longest prepare.sh (Server::prepareTimeoutSeconds(): at most
+    // minecraft.max_boot_timeout_minutes, 3 hours), below the queue's retry_after (14700).
+    // A job's own timeout wins over the worker's --timeout.
+    public int $timeout = 11100;
 
     public function __construct(public readonly int $runId)
     {

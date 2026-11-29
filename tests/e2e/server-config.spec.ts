@@ -52,6 +52,16 @@ test('an admin edits a pack server.properties, whitelist and user_jvm_args.txt',
     });
     await expect(page.getByText(/Uploaded .*-upload\.zip\./)).toBeVisible();
 
+    // A saved world adds 2 minutes per started GB to the start limit: this one is tiny.
+    await openSection(page, 'machine');
+    await expect(page.locator('[data-test="boot-timeout"]')).toHaveAttribute(
+        'placeholder',
+        '22',
+    );
+    await expect(page.locator('[data-test="boot-timeout-help"]')).toContainText(
+        "For this server that's 22 minutes now.",
+    );
+
     // The form starts from the pack's own files.
     await page.goto('/admin/servers/pack-config/edit');
     await openSection(page, 'properties');

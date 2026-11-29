@@ -45,6 +45,7 @@ one before the VPS is deleted. Servers can't start until world storage is set up
     | `MVM_GUEST_FREE_SLOTS`      | slots a guest start must leave free for signed-in players (default 1) |
     | `MVM_MAX_RUN_HOURS`         | alert once when a run is older than this (default 8)                  |
     | `MVM_BOOT_TIMEOUT_MINUTES`  | give up on a start that isn't online by then (default 20)             |
+    | `MVM_WORLD_MINUTES_PER_GB`  | extra start minutes per GB of saved world (default 2)                 |
 
 4. **Queue worker** (Forge → site → Queue): connection `database`, timeout `2800`, and
    **2 processes**. A stop zips the world and uploads it from the VPS (up to 45 minutes for
@@ -146,9 +147,11 @@ starts Java directly through `mvm-launch.sh` (never the pack's own restart scrip
 still saves the world), with `-Xms`/`-Xmx` in the pack's `user_jvm_args.txt` sized to the
 server type. The run's log warns when the pack asks for more memory than that. CurseForge
 search by name isn't offered (it needs an API key). A first start that installs a modpack gets
-60 minutes before the boot timeout (`MVM_PACK_BOOT_TIMEOUT_MINUTES`) instead of 20. Any server
-can have its own limit instead: "Give up on a start after" in its Machine settings (10 to 180
-minutes).
+60 minutes before the boot timeout (`MVM_PACK_BOOT_TIMEOUT_MINUTES`) instead of 20. A saved
+world adds 2 minutes for every started GB (`MVM_WORLD_MINUTES_PER_GB`), to the boot timeout
+and to the setup step's own limit, since it's downloaded, checked and unpacked first: a 17 GB
+world gets 54 minutes. Any server can have its own limit instead: "Give up on a start after"
+in its Machine settings (10 to 180 minutes); a longer one gives the setup step that long too.
 
 The server's settings also hold **server.properties** (MOTD, difficulty, game mode, max
 players, PvP, whitelist, view and simulation distance, spawn protection, flight, hardcore,

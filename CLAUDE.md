@@ -114,7 +114,8 @@ a real paste would use the machine's clipboard.
 - Watchdog (#5283, `App\Servers\Watchdog`): `servers:watch` every minute (advance starting
   runs; give up on runs not online `Server::bootTimeoutMinutes()` after Start (the server's own
   `boot_timeout_minutes`, 10–180, form field "Give up on a start after", `data-test="boot-timeout"`;
-  else `MVM_BOOT_TIMEOUT_MINUTES` 20, or 60 for a pack's first install; Shay, Nov 29), VPS deleted,
+  else `MVM_BOOT_TIMEOUT_MINUTES` 20, or 60 for a pack's first install, plus `world_minutes_per_gb`
+  (2) per started GB of the current archive, capped at 180; Shay, Nov 29), VPS deleted,
   `failed`; ping online runs and stop one after the server's `idle_minutes` (default 15)
   with nobody on, counted from `online_at` or the last ping with players, so boot time never
   counts; `ServerRun::idleStopsAt()`, which `ServerPresenter` also sends as `stops_at` +
@@ -352,7 +353,9 @@ a real paste would use the machine's clipboard.
   `-Q "-RNFR …" -Q "-RNTO …"`. Secrets are only on the VPS while Minecraft isn't running and
   never in a command line; the trap deletes them. Starts are refused (`StartRefused::noWorldStorage`)
   while `WorldStorage::settings()` throws, and `app:doctor` runs the connection test.
-  Timeouts: prepare 1200 s (2400 s for a pack install; job 2700), save 2400 s (StopServerRun 2700), queue `retry_after`
+  Timeouts: prepare 1200 s (2400 s for a pack install) + the world's minutes, at least the
+  server's own boot timeout, at most 3 h (`Server::prepareTimeoutSeconds()`, also the S3 link's
+  life; job 11100), save 2400 s (StopServerRun 2700), queue `retry_after`
   3600, `stuck_stop_minutes` 50.
   `FakeRemoteShell` answers prepare.sh with "prepared" and save.sh by writing a small zip to
   the fake storage at the given path; `failMatching()`, `emptyWorld()`, `forget()`

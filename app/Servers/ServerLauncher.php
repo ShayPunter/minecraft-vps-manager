@@ -580,7 +580,7 @@ class ServerLauncher
         if ($archive !== null && $storage !== null && $storage->isS3()) {
             try {
                 // S3 (#5347): a link to this one archive, valid a little longer than the job.
-                $downloadUrl = $this->s3->downloadUrl($storage, $archive->path, (int) config('minecraft.prepare_timeout') + 600);
+                $downloadUrl = $this->s3->downloadUrl($storage, $archive->path, $server->prepareTimeoutSeconds(false) + 600);
             } catch (Throwable $e) {
                 Log::info("Run {$run->id}: couldn't sign the world download link, trying again: {$e->getMessage()}");
                 $this->retryPrepare($run);
@@ -631,7 +631,7 @@ class ServerLauncher
 
         try {
             $this->shell->putFiles($run->ipv4, WorldSync::prepareFiles($server, $archive, $storage, $downloadUrl, $install) + $shipper, $run->ssh_private_key, $run->ssh_host_key);
-            $timeout = (int) config($install instanceof PackPlan ? 'minecraft.pack_prepare_timeout' : 'minecraft.prepare_timeout');
+            $timeout = $server->prepareTimeoutSeconds($install instanceof PackPlan);
             $result = $this->shell->run($run->ipv4, WorldSync::PREPARE_COMMAND, $timeout, $run->ssh_private_key, $run->ssh_host_key);
         } catch (RemoteShellException $e) {
             Log::info("Run {$run->id}: VPS not ready for the world yet, trying again: {$e->getMessage()}");

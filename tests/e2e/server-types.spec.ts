@@ -94,11 +94,10 @@ test('the server type list is grouped, priced, skips retired types and flags a r
     const timeout = page.locator('[data-test="boot-timeout"]');
     await expect(timeout).toHaveValue('');
     await expect(timeout).toHaveAttribute('placeholder', '20');
-    await expect(
-        page.getByText(
-            "Leave it empty for 20 minutes, or 60 for a modpack's first install.",
-        ),
-    ).toBeVisible();
+    // No saved world yet, so no "For this server" line.
+    await expect(page.locator('[data-test="boot-timeout-help"]')).toHaveText(
+        "If it isn't online by then, the VPS is deleted. Leave it empty for 20 minutes, or 60 for a modpack's first install, plus 2 for every GB of saved world.",
+    );
     await timeout.fill('75');
     await page.locator('[data-test="save-server"]').click();
     await expect(page).toHaveURL(/\/admin\/servers$/);

@@ -78,7 +78,11 @@ export type GuestStartLimits = {
 export type BootTimeouts = {
     default: number;
     pack_install: number;
+    // Extra minutes per started GB of saved world.
+    per_gb: number;
     max: number;
+    // Edit page: what this server gets now, its saved world included.
+    server_default: number | null;
 };
 
 export type ServerDefinition = {

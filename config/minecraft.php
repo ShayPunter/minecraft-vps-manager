@@ -37,6 +37,10 @@ return [
     'pack_boot_timeout_minutes' => (int) (env('MVM_PACK_BOOT_TIMEOUT_MINUTES') ?: 60),
     // The most an admin can set on a server: a start that hangs costs a VPS this long.
     'max_boot_timeout_minutes' => 180,
+    // A saved world adds this many minutes per started GB to both the boot timeout and
+    // prepare.sh's own limit (Shay, Nov 29: a 17 GB world takes far longer than a 2 GB one).
+    // prepare.sh downloads it, hashes it, test-reads the zip and unpacks it: four passes.
+    'world_minutes_per_gb' => (int) (env('MVM_WORLD_MINUTES_PER_GB') ?: 2),
     // A start is given up as soon as systemd has restarted a crashing Minecraft this often (#5376).
     'crash_loop_restarts' => 3,
     // Alert once when a run has been up longer than this (#5276: 8 hours).
@@ -46,7 +50,8 @@ return [
     'stuck_stop_minutes' => 50,
     // World storage (#5288), in seconds: prepare.sh waits for cloud-init and downloads the world;
     // save.sh zips, uploads and reads the world back. Below PrepareServerRun's and
-    // StopServerRun's job timeouts, which are below the queue's retry_after.
+    // StopServerRun's job timeouts, which are below the queue's retry_after. prepare.sh gets
+    // world_minutes_per_gb on top for the saved world (Server::prepareTimeoutSeconds()).
     'prepare_timeout' => 1200,
     'pack_prepare_timeout' => 2400,
     'save_timeout' => 2400,

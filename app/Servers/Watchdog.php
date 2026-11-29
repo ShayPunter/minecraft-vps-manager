@@ -106,7 +106,7 @@ class Watchdog
         ServerRun::query()
             ->active()
             ->whereIn('status', [RunStatus::Provisioning, RunStatus::Booting, RunStatus::Starting])
-            ->with('server')
+            ->with('server.currentWorldArchive')
             ->get()
             ->each(function (ServerRun $run): void {
                 $minutes = $run->server->bootTimeoutMinutes();
