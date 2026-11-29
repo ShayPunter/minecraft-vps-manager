@@ -45,16 +45,19 @@ return [
     'crash_loop_restarts' => 3,
     // Alert once when a run has been up longer than this (#5276: 8 hours).
     'max_run_hours' => (int) (env('MVM_MAX_RUN_HOURS') ?: 8),
-    // A stop still "stopping" after this long (the queue worker died) becomes stop_failed.
-    // Above StopServerRun's timeout (45 min), since a big world can take that long to upload.
-    'stuck_stop_minutes' => 50,
+    // A stop still "stopping" this long after its save.sh limit (Server::stuckStopMinutes(): the
+    // worker died) becomes stop_failed. The margin covers the SSH stop (6 min) and the delete.
+    'stuck_stop_margin_minutes' => 15,
     // World storage (#5288), in seconds: prepare.sh waits for cloud-init and downloads the world;
     // save.sh zips, uploads and reads the world back. Below PrepareServerRun's and
     // StopServerRun's job timeouts, which are below the queue's retry_after. prepare.sh gets
-    // world_minutes_per_gb on top for the saved world (Server::prepareTimeoutSeconds()).
+    // world_minutes_per_gb on top for the saved world (Server::prepareTimeoutSeconds()), and
+    // save.sh too, by the last saved world's size (Server::saveTimeoutSeconds()), at most
+    // max_save_minutes.
     'prepare_timeout' => 1200,
     'pack_prepare_timeout' => 2400,
     'save_timeout' => 2400,
+    'max_save_minutes' => 180,
     // Where alerts go: this address (else every admin's email), plus a Discord webhook if set.
     'alert_mail' => env('MVM_ALERT_MAIL') ?: null,
     'alert_discord_webhook' => env('MVM_ALERT_DISCORD_WEBHOOK') ?: null,

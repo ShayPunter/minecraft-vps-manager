@@ -40,7 +40,7 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            // Above StopServerRun's (2700 s) and PrepareServerRun's (2700 s) timeouts, or a slow world
+            // Above StopServerRun's (11400 s) and PrepareServerRun's (11100 s) timeouts, or a slow world
             // save or download would be picked up twice (#5288), and above ImportWorldFromLink's
             // (world_storage.link_import_timeout, 4 h, #6094). Every job here has one try, so a
             // long value only delays clearing a job whose worker died.

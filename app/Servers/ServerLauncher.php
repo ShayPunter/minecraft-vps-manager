@@ -732,7 +732,7 @@ class ServerLauncher
                 $upload = $this->s3->startUpload(
                     $storage,
                     $path,
-                    (int) config('minecraft.save_timeout') + 600,
+                    $server->saveTimeoutSeconds() + 600,
                     (int) config('world_storage.s3_part_mb') * 1024 * 1024,
                     $this->s3MaxParts(),
                 );
@@ -745,7 +745,7 @@ class ServerLauncher
 
         try {
             $this->shell->putFiles($host, WorldSync::saveFiles($server, $storage, $upload), $run->ssh_private_key, $run->ssh_host_key);
-            $result = $this->shell->run($host, WorldSync::saveCommand($server, $path), (int) config('minecraft.save_timeout'), $run->ssh_private_key, $run->ssh_host_key);
+            $result = $this->shell->run($host, WorldSync::saveCommand($server, $path), $server->saveTimeoutSeconds(), $run->ssh_private_key, $run->ssh_host_key);
         } catch (RemoteShellException $e) {
             $this->abortUpload($run, $storage, $upload);
             $this->stopFailed($run, "Minecraft stopped, but uploading the world failed: {$e->getMessage()}");

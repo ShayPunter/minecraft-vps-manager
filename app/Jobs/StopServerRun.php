@@ -20,7 +20,10 @@ class StopServerRun implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 2700;
+    // Above the SSH stop (360 s) plus the longest save.sh (minecraft.max_save_minutes, 3 h,
+    // Server::saveTimeoutSeconds()), below the stuck-stop check at the cap (3 h 15 min) and
+    // the queue's retry_after (14700). A job's own timeout wins over the worker's --timeout.
+    public int $timeout = 11400;
 
     public function __construct(
         public readonly int $runId,

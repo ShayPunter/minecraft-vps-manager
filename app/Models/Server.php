@@ -239,6 +239,29 @@ class Server extends Model
         return min($seconds, (int) config('minecraft.max_boot_timeout_minutes') * 60);
     }
 
+    /**
+     * How long save.sh may run on a stop: minecraft.save_timeout plus worldMinutes() for the
+     * world it last saved (zip, upload, read-back and hash each go through all of it; Shay,
+     * Nov 29: a 17 GB world can't be saved in 40 minutes), at most minecraft.max_save_minutes,
+     * which StopServerRun's job timeout is above. The base leaves room for the world to grow.
+     */
+    public function saveTimeoutSeconds(): int
+    {
+        return min(
+            (int) config('minecraft.save_timeout') + $this->worldMinutes() * 60,
+            (int) config('minecraft.max_save_minutes') * 60,
+        );
+    }
+
+    /**
+     * When the sweep calls a stop that's still "stopping" stuck (its worker died): save.sh's
+     * limit plus minecraft.stuck_stop_margin_minutes.
+     */
+    public function stuckStopMinutes(): int
+    {
+        return intdiv($this->saveTimeoutSeconds(), 60) + (int) config('minecraft.stuck_stop_margin_minutes');
+    }
+
     public function getRouteKeyName(): string
     {
         return 'slug';

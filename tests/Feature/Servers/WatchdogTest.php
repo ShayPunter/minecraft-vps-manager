@@ -372,8 +372,8 @@ class WatchdogTest extends TestCase
         $run->status = RunStatus::Stopping;
         $run->save();
 
-        // stuck_stop_minutes is 50: above StopServerRun's 45-minute timeout (#5288).
-        $this->travel(49)->minutes();
+        // No saved world: save.sh's 40 minutes plus the 15-minute margin (#5288).
+        $this->travel(54)->minutes();
         $this->sweep();
         $this->assertSame(RunStatus::Stopping, $run->refresh()->status, 'A long upload is still running.');
 
