@@ -179,6 +179,9 @@ class CloudInit
             # stop. Big modpacks can take a while to save before systemd gives up and kills it.
             SuccessExitStatus=0 143
             TimeoutStopSec=300
+            # journald keeps every line: by default it drops a service's output past 10,000
+            # lines in 30 s, and a big modpack's boot prints more (Shay, Nov 29).
+            LogRateLimitIntervalSec=0
 
             [Install]
             WantedBy=multi-user.target

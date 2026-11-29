@@ -55,6 +55,14 @@ class RunLogTest extends TestCase
             ?? Server::factory()->create(['name' => 'Vanilla', 'slug' => 'vanilla', ...$attributes]);
     }
 
+    private function cloud(): FakeCloudProvider
+    {
+        $cloud = $this->app->make(CloudProvider::class);
+        $this->assertInstanceOf(FakeCloudProvider::class, $cloud);
+
+        return $cloud;
+    }
+
     private function startAndBoot(?Server $server = null): ServerRun
     {
         $run = $this->app->make(ServerLauncher::class)->start($server ?? $this->server(), null, null)->refresh();
@@ -125,6 +133,31 @@ class RunLogTest extends TestCase
         $this->assertSame([['prepare', 'prepared']], ServerRunLog::query()->get()->map(fn ($l) => [$l->source, $l->line])->all());
     }
 
+    public function test_the_shippers_batches_always_fit_the_intake(): void
+    {
+        // Shay, Nov 29: ATM10 To the Sky's boot made 659 KB batches of 2000 lines. Every one
+        // got a 413, and the shipper retried it for ever, so no Minecraft line arrived again.
+        $this->assertLessThanOrEqual(RunLog::MAX_BATCH_BYTES, RunLog::SHIP_BATCH_ENTRIES * (RunLog::MAX_LINE_LENGTH + 1));
+
+        $run = $this->startAndBoot();
+        $files = collect($this->shell()->files())->keyBy('path');
+        $script = $files['/root/.mvm-log/ship.sh']['contents'];
+
+        $this->assertStringContainsString('BATCH='.RunLog::SHIP_BATCH_ENTRIES."\n", $script);
+        $this->assertStringContainsString('MAXLEN='.RunLog::MAX_LINE_LENGTH."\n", $script);
+        // Oldest first, each line cut to what the app keeps.
+        $this->assertStringContainsString('-n "+$BATCH"', $script);
+        $this->assertStringContainsString('--after-cursor "$(cat "$L/cursor")" -n "$BATCH"', $script);
+        $this->assertStringContainsString('cut -b "1-$MAXLEN"', $script);
+        // A refused batch is skipped, never retried for ever.
+        $this->assertStringContainsString('2*|413)', $script);
+        $this->assertStringNotContainsString('-n 2000', $script);
+
+        // journald keeps every line of a big pack's boot.
+        $this->assertStringContainsString('LogRateLimitIntervalSec=0', base64_decode((string) collect(json_decode(substr((string) ($this->cloud()->rawServer((int) $run->provider_server_id)['user_data'] ?? ''), strlen("#cloud-config\n")), true)['write_files'])
+            ->firstWhere('path', '/etc/systemd/system/minecraft-vanilla.service')['content']));
+    }
+
     public function test_the_shipper_posts_lines_with_the_token(): void
     {
         $run = $this->startAndBoot();
@@ -162,10 +195,11 @@ class RunLogTest extends TestCase
         $outsider = ['REMOTE_ADDR' => '203.0.113.9'];
         $vps = ['REMOTE_ADDR' => '198.51.100.7'];
 
-        foreach (range(1, 60) as $i) {
+        // 120 a minute per run and IP: the shipper sends back to back while it catches up.
+        foreach (range(1, 120) as $i) {
             $this->ship($run, "x\n", 'guess-'.$i, $outsider)->assertNotFound();
         }
-        $this->ship($run, "x\n", 'guess-61', $outsider)->assertStatus(429);
+        $this->ship($run, "x\n", 'guess-121', $outsider)->assertStatus(429);
 
         // The shipper on the VPS has its own count (#5527).
         $this->ship($run, "still here\n", $token, $vps)->assertNoContent();

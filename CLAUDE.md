@@ -410,12 +410,20 @@ a real paste would use the machine's clipboard.
   VPS that never came online). The shipper: `RunLog::shipperFiles()` puts `ship.sh`,
   `curl.conf` (URL + bearer token, 0600) and the unit in `/root/.mvm-log` (putFiles chmods
   every parent folder to 0700, so the unit can't be written into /etc/systemd/system: prepare.sh
-  `install`s it from there, right after the cloud-init wait). ship.sh polls
-  `journalctl -u <unit> --show-cursor --after-cursor` every 5 s and POSTs new lines; the cursor
-  is saved only after a 2xx, so nothing is lost or sent twice across restarts. It exits on
+  `install`s it from there, right after the cloud-init wait). ship.sh reads
+  `journalctl -u <unit> --show-cursor --after-cursor … -n $BATCH` (with a cursor `-n` reads
+  forward: the oldest; without one `-n +$BATCH`), `RunLog::SHIP_BATCH_ENTRIES` (250) entries,
+  each `cut -b` to `MAX_LINE_LENGTH`, so a POST always fits 512 KB, every 2 s or back to back
+  while a batch comes back full. The cursor is saved after a 2xx, so nothing is lost or sent
+  twice across restarts, and after a 413 too (skipped, never retried: Shay, Nov 29, ATM10 To
+  the Sky's boot made 659 KB batches of 2000 lines, each got a 413, the old shipper retried the
+  same batch for ever and no Minecraft line arrived again). The Minecraft unit has
+  `LogRateLimitIntervalSec=0` (journald drops past 10,000 lines in 30 s by default). Checked
+  for real (Nov 29) in `ubuntu:24.04` + systemd 255 with a 30,000-line burst and a receiver
+  enforcing 512 KB / 120 a minute: old 0 lines, new all 30,000 in order in 62 s. It exits on
   410/403/404, i.e. only when it next has lines to send after the run ended (runs end once the
   VPS is deleted anyway). Intake: `POST /runs/{run}/log` (`RunLogIntakeController`, outside
-  the web middleware like /version: no session, no CSRF, no cookie; `throttle:run-log` 60/min per
+  the web middleware like /version: no session, no CSRF, no cookie; `throttle:run-log` 120/min per
   run **and IP** plus 300/min per IP (#5527: it counts before the token check, so a run-only
   key let anyone 429 the real shipper); 404 for an unknown run or a wrong token alike, 410 once ended, 413 over 512 KB). A fresh
   token per prepare attempt, only its SHA-256 on the run (`log_token_hash`, `$hidden`). Lines:

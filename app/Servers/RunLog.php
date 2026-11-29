@@ -32,6 +32,13 @@ class RunLog
 
     public const MAX_BATCH_LINES = 2000;
 
+    /**
+     * Journal entries the shipper sends per POST, each cut to MAX_LINE_LENGTH bytes on the
+     * VPS, so a batch always fits under MAX_BATCH_BYTES (Shay, Nov 29: ATM10 To the Sky's
+     * boot made 659 KB batches; every one got a 413 and the shipper retried it forever).
+     */
+    public const SHIP_BATCH_ENTRIES = 250;
+
     public const RETENTION_DAYS = 14;
 
     public const DIR = '/root/.mvm-log';
@@ -241,12 +248,13 @@ class RunLog
         $script = <<<'SH'
             #!/bin/sh
             # Minecraft VPS Manager (#5367): send the setup output once, then this server's
-            # journal every few seconds, to the app. Root only; stops when the app says the
-            # run is over (410) or the token is refused (403/404).
+            # journal to the app, oldest first, in batches that always fit the app's limit.
+            # Root only; stops when the app says the run is over (410) or the token is
+            # refused (403/404).
             set -u
             L=/root/.mvm-log
             SH
-            ."\nUNIT='{$unit}'\n"
+            ."\nUNIT='{$unit}'\nBATCH=".self::SHIP_BATCH_ENTRIES."\nMAXLEN=".self::MAX_LINE_LENGTH."\n"
             .<<<'SH'
             post() {
                 curl --config "$L/curl.conf" --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' \
@@ -260,19 +268,30 @@ class RunLog
                 case "$code" in 2*) touch "$L/setup-sent" ;; esac
             fi
             while :; do
+                # The oldest BATCH entries after the cursor (-n with --after-cursor reads
+                # forward; without a cursor, +BATCH is the unit's oldest).
                 if [ -s "$L/cursor" ]; then
-                    journalctl -q -u "$UNIT" -o short-iso --no-pager --show-cursor --after-cursor "$(cat "$L/cursor")" -n 2000 > "$L/batch" 2>/dev/null
+                    journalctl -q -u "$UNIT" -o short-iso --no-pager --show-cursor --after-cursor "$(cat "$L/cursor")" -n "$BATCH" > "$L/raw" 2>/dev/null
                 else
-                    journalctl -q -u "$UNIT" -o short-iso --no-pager --show-cursor -n 2000 > "$L/batch" 2>/dev/null
+                    journalctl -q -u "$UNIT" -o short-iso --no-pager --show-cursor -n "+$BATCH" > "$L/raw" 2>/dev/null
                 fi
-                cursor=$(sed -n 's/^-- cursor: //p' "$L/batch" | tail -n 1)
-                sed -i '/^-- cursor: /d' "$L/batch"
+                cursor=$(sed -n 's/^-- cursor: //p' "$L/raw" | tail -n 1)
+                # Each line cut to MAXLEN bytes (the app keeps no more), so BATCH lines fit.
+                sed '/^-- cursor: /d' "$L/raw" | cut -b "1-$MAXLEN" > "$L/batch"
+                more=0
                 if [ -s "$L/batch" ]; then
                     code=$(post minecraft "$L/batch")
                     stop_if_done "$code"
-                    case "$code" in 2*) [ -n "$cursor" ] && printf '%s' "$cursor" > "$L/cursor" ;; esac
+                    case "$code" in
+                        # 413 can only be a batch of multi-line entries: skip it rather than
+                        # retry it for ever, which stopped every later line reaching the app.
+                        2*|413)
+                            [ -n "$cursor" ] && printf '%s' "$cursor" > "$L/cursor"
+                            # A full batch: more are waiting, so send again straight away.
+                            [ "$(grep -c '' "$L/raw")" -gt "$BATCH" ] && more=1 ;;
+                    esac
                 fi
-                sleep 2
+                [ "$more" = 1 ] || sleep 2
             done
 
             SH;
