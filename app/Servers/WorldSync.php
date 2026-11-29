@@ -304,17 +304,9 @@ class WorldSync
                 fi
                 cp -a "$src/." "$DIR/"
                 rm -rf "$M/work/unpack"
-                # An installer-style pack (All the Mods 10 ships neoforge-…-installer.jar and a
-                # script that installs, then restarts the server forever): run the installer only.
-                if [ ! -d "$DIR/libraries" ]; then
-                    inst=$(find "$DIR" -maxdepth 1 -type f \( -name 'neoforge-*-installer.jar' -o -name 'forge-*-installer.jar' \) | sort | tail -n 1)
-                    if [ -n "$inst" ]; then
-                        echo "Running the pack's $(basename "$inst")"
-                        if ! (cd "$DIR" && java -jar "$inst" --installServer); then echo "The pack's installer failed."; exit 25; fi
-                    fi
-                fi
 
                 SH;
+            $script .= self::packLoaderScript();
         } else {
             $mrpack = $plan->mrpack;
             $loader = $plan->loader;
@@ -369,6 +361,89 @@ class WorldSync
     }
 
     /**
+     * A server pack with no libraries/ yet (#5352) gets its Forge/NeoForge installed here; the
+     * pack's own start script never runs (it restarts the server forever, and as root).
+     *
+     *   1. A top-level neoforge-*-installer.jar / forge-*-installer.jar (All the Mods 10).
+     *   2. Else the version the pack's start script would download (ATM10 To the Sky's run.sh:
+     *      NEOFORGE_VERSION=21.1.250), or ServerPackCreator's variables.txt (MODLOADER,
+     *      MODLOADER_VERSION, MINECRAFT_VERSION). Top-level *.sh, variables.txt and an
+     *      admin's run.sh from the server page are read as text, never run. The installer
+     *      comes from the loader's Maven with the .sha256 published next to it (ModLoaders).
+     *
+     * Uses dl/get from packScript. Public for the test that runs it with a real sh.
+     */
+    public static function packLoaderScript(): string
+    {
+        return <<<'SH'
+            if [ ! -d "$DIR/libraries" ]; then
+                inst=$(find "$DIR" -maxdepth 1 -type f \( -name 'neoforge-*-installer.jar' -o -name 'forge-*-installer.jar' \) | sort | tail -n 1)
+                if [ -z "$inst" ]; then
+                    # NAME=value lines (export/set, quotes and CRs allowed); values are letters, digits and . + - only.
+                    packvar() {
+                        for f in "$DIR"/*.sh "$DIR"/variables.txt "$M/files/run.sh"; do
+                            if [ -f "$f" ] && [ ! -L "$f" ]; then cat "$f"; echo; fi
+                        done | tr -d "\"'\r" | sed -nE "s/^[[:space:]]*((export|set)[[:space:]]+)?$1=([A-Za-z0-9][A-Za-z0-9.+-]*)[[:space:]]*$/\3/p" | head -n 1
+                    }
+                    loader=""
+                    ver=""
+                    mc=$(packvar MINECRAFT_VERSION)
+                    [ -n "$mc" ] || mc=$(packvar MC_VERSION)
+                    if [ -n "$(packvar NEOFORGE_VERSION)" ]; then
+                        loader=neoforge
+                        ver=$(packvar NEOFORGE_VERSION)
+                    elif [ -n "$(packvar FORGE_VERSION)" ]; then
+                        loader=forge
+                        ver=$(packvar FORGE_VERSION)
+                    else
+                        case "$(packvar MODLOADER | tr 'A-Z' 'a-z')" in
+                            neoforge) loader=neoforge; ver=$(packvar MODLOADER_VERSION) ;;
+                            forge) loader=forge; ver=$(packvar MODLOADER_VERSION) ;;
+                        esac
+                    fi
+                    # Forge's Maven names versions <minecraft>-<forge>.
+                    if [ "$loader" = forge ] && [ -n "$ver" ]; then
+                        case "$ver" in
+                            *-*) ;;
+                            *) if [ -n "$mc" ]; then ver="$mc-$ver"; else ver=""; fi ;;
+                        esac
+                    fi
+                    case "$ver" in
+                        [0-9]*) ;;
+                        *) ver="" ;;
+                    esac
+                    if [ -n "$loader" ] && [ -n "$ver" ]; then
+                        if [ "$loader" = neoforge ]; then
+                            name="NeoForge $ver"
+                            url="https://maven.neoforged.net/releases/net/neoforged/neoforge/$ver/neoforge-$ver-installer.jar"
+                        else
+                            name="Forge $ver"
+                            url="https://maven.minecraftforge.net/net/minecraftforge/forge/$ver/forge-$ver-installer.jar"
+                        fi
+                        echo "The pack ships no installer but its start script names $name: downloading it."
+                        if ! dl "$url.sha256" "$M/work/installer.sha256"; then echo "Couldn't download $url.sha256 (is $name a real version?)."; exit 23; fi
+                        want=$(head -c 64 "$M/work/installer.sha256" | tr 'A-F' 'a-f')
+                        case "$want" in
+                            *[!0-9a-f]*|"") echo "$url.sha256 isn't a SHA-256."; exit 23 ;;
+                        esac
+                        if [ "${#want}" != 64 ]; then echo "$url.sha256 isn't a SHA-256."; exit 23; fi
+                        get "$url" "$M/work/loader-installer.jar" sha256 "$want"
+                        inst="$M/work/loader-installer.jar"
+                        label="$name installer"
+                    fi
+                else
+                    label="pack's $(basename "$inst")"
+                fi
+                if [ -n "$inst" ]; then
+                    echo "Running the $label"
+                    if ! (cd "$DIR" && java -jar "$inst" --installServer); then echo "The pack's installer failed."; exit 25; fi
+                fi
+            fi
+
+            SH;
+    }
+
+    /**
      * Writes mvm-launch.sh (#5352): Java straight away, never a pack's own restart loop. A
      * Forge/NeoForge install's unix_args.txt first, then a Fabric/Quilt launcher, then a
      * plain server.jar. Public for the test that runs it with a real sh.
@@ -387,7 +462,7 @@ class WorldSync
             elif [ -f "$DIR/server.jar" ]; then
                 launch="java @user_jvm_args.txt -jar server.jar nogui"
             else
-                echo "Couldn't find how to start this pack: no unix_args.txt from a Forge or NeoForge install, and no fabric-server-launch.jar, quilt-server-launch.jar or server.jar."
+                echo "Couldn't find how to start this pack: no unix_args.txt from a Forge or NeoForge install, and no fabric-server-launch.jar, quilt-server-launch.jar or server.jar. A pack whose start script downloads its loader needs a NEOFORGE_VERSION= or FORGE_VERSION= line (MINECRAFT_VERSION= too for Forge) in a top-level .sh file or the server page's run.sh."
                 exit 26
             fi
             printf '#!/bin/sh\n# Written by Minecraft VPS Manager (#5352) when it installed this pack.\nexec %s "$@"\n' "$launch" > "$DIR/mvm-launch.sh"

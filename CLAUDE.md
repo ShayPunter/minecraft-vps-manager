@@ -487,7 +487,14 @@ a real paste would use the machine's clipboard.
       paths have apostrophes. prepare.sh (`WorldSync::packScript`): `check_zip` (unzip -t, zipinfo
       for `/`, drive letters, `\`, `..`, symlinks; exit 27), pack URL → curl, size + SHA-256 in
       the log, unzip (single-folder rule), a top-level `neoforge-*/forge-*-installer.jar` runs with
-      `--installServer` when there's no `libraries/`; Modrinth → mrpack, every file + sha512sum,
+      `--installServer` when there's no `libraries/` (`packLoaderScript()`); with no installer
+      jar either (ATM10 To the Sky's `startserver.sh` downloads it), the `NEOFORGE_VERSION=` /
+      `FORGE_VERSION=` (+ `MINECRAFT_VERSION=`) line of a top-level `.sh`, ServerPackCreator's
+      `variables.txt` or the server page's run.sh is read as text (never run) and that installer
+      comes from the loader's Maven, checked against its `.sha256`. Checked for real (Nov 29)
+      against ATM10SKY-2.4.0's script: NeoForge 21.1.250's jar matched. Such packs ship no
+      server.properties (their script writes one with `level-type`): set it on the server page
+      before the first start; Modrinth → mrpack, every file + sha512sum,
       `overrides/` then `server-overrides/`, the loader's installer. `launchScript()` writes
       `mvm-launch.sh` (`exec java @user_jvm_args.txt @<newest unix_args.txt> nogui`, else
       fabric/quilt launcher, else server.jar; exit 26). `heapScript()` on **every** start of a
