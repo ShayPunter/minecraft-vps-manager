@@ -47,6 +47,11 @@ test('the upload button picks a file, uploads it, and says why when it cannot', 
     await expect(page.locator('[data-test="upload-world"]')).toHaveText(
         'Choose a file and upload',
     );
+    // ".gz", not ".tar.gz": macOS file dialogs only match the last extension, so a
+    // ".tar.gz" entry greys every backup.tar.gz out.
+    await expect(
+        page.getByLabel('Upload a world or modpack (.zip or .tar.gz)'),
+    ).toHaveAttribute('accept', /(^|,)\.gz(,|$)/);
 
     // Over the browser limit: refused before anything is sent.
     await uploadZip(page, {

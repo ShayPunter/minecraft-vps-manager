@@ -579,7 +579,7 @@ defineOptions({
                             id="direct-archive"
                             ref="directFile"
                             type="file"
-                            accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"
+                            accept=".zip,.gz,.tgz,application/zip,application/gzip,application/x-gzip"
                             class="sr-only"
                             :disabled="
                                 props.world.running || direct.uploading.value
@@ -672,7 +672,7 @@ defineOptions({
                             ref="uploadFile"
                             type="file"
                             name="archive"
-                            accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"
+                            accept=".zip,.gz,.tgz,application/zip,application/gzip,application/x-gzip"
                             class="sr-only"
                             :disabled="props.world.running"
                             @change="uploadPicked"
