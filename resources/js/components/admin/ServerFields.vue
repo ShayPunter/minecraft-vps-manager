@@ -58,6 +58,13 @@ const isPack = computed(
 // In the script, not a template attribute: vue-tsc 3.3.13 misreads "https://" there.
 const packUrlPlaceholder = 'https://…/ServerFiles.zip';
 
+// Once a stop has saved the world, only an update or a rollback moves its version (#6115).
+const versionLocked = computed(
+    () =>
+        props.server?.version_locked === true &&
+        props.server.software === chosen.value,
+);
+
 function chooseSoftware(value: SoftwareValue): void {
     chosen.value = value;
 
@@ -70,7 +77,8 @@ function chooseSoftware(value: SoftwareValue): void {
 const savedInstallCommand = computed(() =>
     props.server &&
     props.server.software === chosen.value &&
-    props.server.minecraft_version === minecraftVersion.value
+    (versionLocked.value ||
+        props.server.minecraft_version === minecraftVersion.value)
         ? props.server.start_command
         : null,
 );
@@ -562,8 +570,14 @@ const currentTypeRetired = computed(
 
         <div v-if="versioned" class="grid gap-2">
             <Label for="minecraft_version">Minecraft version</Label>
+            <Input
+                v-if="versionLocked"
+                id="minecraft_version"
+                :model-value="server?.minecraft_version ?? ''"
+                disabled
+            />
             <select
-                v-if="versionsHere.length > 0"
+                v-else-if="versionsHere.length > 0"
                 id="minecraft_version"
                 name="minecraft_version"
                 :class="selectClass"
@@ -590,9 +604,13 @@ const currentTypeRetired = computed(
                 autocomplete="off"
             />
             <p class="text-sm text-muted-foreground" data-test="install-hint">
-                <template v-if="hasSavedWorld">
-                    This server has a saved world, so starts use that. Changing
-                    the version here doesn't reinstall it.
+                <template v-if="versionLocked">
+                    The version of its saved world. Use Update below to move it.
+                </template>
+                <template v-else-if="hasSavedWorld">
+                    This server has a saved world, so starts use that. Set the
+                    version that world was made with: changing it here doesn't
+                    reinstall anything.
                 </template>
                 <template v-else>
                     The first start installs it (the jar is checked against the

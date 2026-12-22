@@ -77,6 +77,24 @@ class OnlineVersions implements VersionSource
         }
     }
 
+    public function latestBuild(Software $software, string $version): ?int
+    {
+        if ($software !== Software::Paper || ! array_key_exists($version, $this->paper())) {
+            return null;
+        }
+
+        // An array, since the cache can't tell a stored null from nothing stored.
+        return Cache::remember('mvm:versions:paper-build:'.$version, 3600, function () use ($version): array {
+            foreach ($this->get(self::PAPER_API.'/versions/'.rawurlencode($version).'/builds', 'PaperMC') as $build) {
+                if (is_array($build) && ($build['channel'] ?? null) === 'STABLE' && is_int($build['id'] ?? null)) {
+                    return [$build['id']];
+                }
+            }
+
+            return [];
+        })[0] ?? null;
+    }
+
     private function requireListed(Software $software, string $version): void
     {
         if (! in_array($version, $this->versions($software), true)) {
@@ -179,7 +197,7 @@ class OnlineVersions implements VersionSource
 
                 return new InstallPlan(Software::Paper, $version, "Paper {$version} (build {$id})", [
                     new Download($jar['url'], 'server.jar', 'sha256', $jar['checksums']['sha256']),
-                ]);
+                ], build: $id > 0 ? $id : null);
             }
         }
 

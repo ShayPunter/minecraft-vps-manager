@@ -7,10 +7,12 @@ use App\Cloud\CloudProvider;
 use App\Cloud\ServerSpec;
 use App\Dns\Dns;
 use App\Enums\RunStatus;
+use App\Enums\UpdateState;
 use App\Jobs\AdvanceActiveRuns;
 use App\Jobs\PrepareServerRun;
 use App\Jobs\ProvisionServerRun;
 use App\Jobs\StopServerRun;
+use App\Minecraft\InstallPlan;
 use App\Minecraft\Modrinth\ModrinthException;
 use App\Minecraft\Modrinth\ModrinthSource;
 use App\Minecraft\Packs\PackPlan;
@@ -21,6 +23,7 @@ use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\ServerRunLog;
 use App\Models\User;
+use App\Models\WorldArchive;
 use App\WorldStorage\Archives;
 use App\WorldStorage\S3Transfers;
 use App\WorldStorage\S3Upload;
@@ -46,6 +49,11 @@ use Throwable;
  *   stop()      → saves the world over SSH, deletes the VPS → stopped;
  *                 stop_failed (VPS kept, alert sent) when either step fails
  *   abandon()   → failed, VPS deleted (never came online: nothing to save)
+ *
+ * A server with an update queued (#6115, VersionUpdates) gets it on its next run: prepare()
+ * keeps the current archive as the rollback point and puts the new version on top of the
+ * world, finishUpdateBoot() waits for "Done", and the save moves the server to the version.
+ * A run that ends before that saves nothing (closeUpdate()).
  */
 class ServerLauncher
 {
@@ -66,10 +74,11 @@ class ServerLauncher
     /**
      * $byJoin: a player joined the name of a server with Wake on join (the waker, #5818). The
      * admin turned that on for this server, so the guest rules don't apply; the cap does.
+     * $maintenance: "Update now" (#6115). Nobody can join, and it stops once it's updated.
      *
      * @throws StartRefused
      */
-    public function start(Server $server, ?User $user, ?string $ip, bool $byJoin = false): ServerRun
+    public function start(Server $server, ?User $user, ?string $ip, bool $byJoin = false, bool $maintenance = false): ServerRun
     {
         // Without world storage a stop couldn't save the world (#5288): don't start at all.
         try {
@@ -81,7 +90,7 @@ class ServerLauncher
         }
 
         try {
-            $run = Cache::lock('mvm:start', 15)->block(5, fn (): ServerRun => DB::transaction(function () use ($server, $user, $ip, $byJoin): ServerRun {
+            $run = Cache::lock('mvm:start', 15)->block(5, fn (): ServerRun => DB::transaction(function () use ($server, $user, $ip, $byJoin, $maintenance): ServerRun {
                 if ($server->activeRun()->exists()) {
                     throw StartRefused::alreadyRunning($server->name);
                 }
@@ -106,7 +115,18 @@ class ServerLauncher
                 $run->started_by = $user?->id;
                 $run->started_from_ip = $ip;
                 $run->started_by_join = $byJoin;
+                $run->maintenance = $maintenance;
                 $run->status = RunStatus::Provisioning;
+
+                // The queued update (#6115) as it is now: queueing another one doesn't change this run.
+                $queued = Server::query()->find($server->id);
+
+                if ($queued?->updating_to !== null) {
+                    $run->update_to = $queued->updating_to;
+                    $run->update_java_version = $queued->update_java_version;
+                    $run->update_state = UpdateState::Waiting;
+                }
+
                 $run->save();
 
                 return $run;
@@ -169,7 +189,7 @@ class ServerLauncher
         $madeIn = $server->location;
         $full = [];
         $lastError = '';
-        $userData = CloudInit::for($server, $hostKey);
+        $userData = CloudInit::for($server, $hostKey, $run->update_java_version);
 
         foreach ($this->locationsFor($server) as $location) {
             try {
@@ -419,7 +439,13 @@ class ServerLauncher
             $run->checked_at = now();
         }
 
-        if ($run->status === RunStatus::Starting && $run->ipv4 !== null
+        if ($run->update_state === UpdateState::Installing) {
+            $run->save();
+
+            if ($this->finishUpdateBoot($run)) {
+                return;
+            }
+        } elseif ($run->status === RunStatus::Starting && $run->ipv4 !== null
             && $this->probe->acceptsConnections($run->ipv4, (int) config('minecraft.port'))) {
             $run->status = RunStatus::Online;
             $run->online_at = now();
@@ -438,6 +464,70 @@ class ServerLauncher
                 $this->giveUpOnCrashLoop($run, $restarts);
             }
         }
+    }
+
+    /**
+     * An update's first start (#6115): an open port isn't enough, since Minecraft opens it
+     * before it loads the world. The journal has to say "Done", with none of the known failure
+     * causes in it. Then the run goes on as usual, or stops by itself when it was "Update now".
+     * False while it's still starting.
+     */
+    private function finishUpdateBoot(ServerRun $run): bool
+    {
+        if ($run->ipv4 === null
+            || (! $run->maintenance && ! $this->probe->acceptsConnections($run->ipv4, (int) config('minecraft.port')))) {
+            return false;
+        }
+
+        try {
+            $journal = $this->shell->run($run->ipv4, CloudInit::journalCommand($run->server), 20, $run->ssh_private_key, $run->ssh_host_key);
+        } catch (RemoteShellException $e) {
+            Log::info("Run {$run->id}: couldn't read Minecraft's log during the update: {$e->getMessage()}");
+
+            return false;
+        }
+
+        // A stop may have begun meanwhile.
+        $run->refresh();
+
+        if ($run->status !== RunStatus::Starting) {
+            return true;
+        }
+
+        $log = implode("\n", RunLog::sinceLastStart(explode("\n", $journal->output)));
+
+        if (! RunLog::reachedDone($log)) {
+            return false;
+        }
+
+        $cause = RunLog::explain($log);
+
+        if ($cause !== null) {
+            try {
+                $this->abandon($run, "Minecraft {$run->update_to} started, but its log shows a problem: {$cause}", 'update_failed');
+            } catch (CloudException $e) {
+                // The next check finds the same and tries again.
+                Log::warning("Run {$run->id}: couldn't delete the VPS of a failed update: {$e->getMessage()}");
+            }
+
+            return true;
+        }
+
+        $run->update_state = UpdateState::Started;
+
+        if (! $run->maintenance) {
+            $run->status = RunStatus::Online;
+            $run->online_at = now();
+        }
+
+        $run->save();
+        $this->log->append($run, 'prepare', "Minecraft {$run->update_to} loaded the world. The next stop saves it.");
+
+        if ($run->maintenance) {
+            $this->requestStop($run, 'update');
+        }
+
+        return true;
     }
 
     /**
@@ -490,7 +580,10 @@ class ServerLauncher
             return;
         }
 
-        $this->alerter->send("{$run->server->name} didn't start", (string) $run->error);
+        // A failed update sent its own alert (closeUpdate()).
+        if ($run->update_state !== UpdateState::Failed) {
+            $this->alerter->send("{$run->server->name} didn't start", (string) $run->error);
+        }
     }
 
     /**
@@ -498,7 +591,7 @@ class ServerLauncher
      * world and deletes the VPS. False when there's nothing to stop (ended, still being
      * created, or already stopping).
      *
-     * @param  string  $reason  idle, admin, starter
+     * @param  string  $reason  idle, admin, starter, crash_loop, update (#6115: "Update now" is done)
      * @param  bool  $force  skip the world save (an admin's "delete without saving" after a failed stop)
      */
     public function requestStop(ServerRun $run, string $reason, bool $force = false): bool
@@ -527,6 +620,8 @@ class ServerLauncher
      * Runs in StopServerRun. A run that was online gets a clean Minecraft stop over SSH first
      * (`systemctl stop`, which saves the world). If that or the delete fails, the VPS is kept
      * and the run is marked stop_failed with an alert: a world is never lost to save money.
+     * The exception is an update (#6115) stopped before it proved itself: a half-upgraded world
+     * must not replace the good one, which is still the server's current archive.
      */
     public function stop(ServerRun $run, bool $force = false): void
     {
@@ -538,7 +633,7 @@ class ServerLauncher
         // Minecraft ran on it (prepare.sh started it, or a run from before #5288 came online).
         $started = $run->prepared_at !== null || $run->online_at !== null;
 
-        if (! $force && $started && $run->ipv4 !== null && $run->provider_server_id !== null) {
+        if (! $force && $started && ! $run->isUnprovenUpdate() && $run->ipv4 !== null && $run->provider_server_id !== null) {
             try {
                 $result = $this->shell->run($run->ipv4, CloudInit::stopCommand($server, acceptUnclean: $run->stop_reason === 'crash_loop'), 360, $run->ssh_private_key, $run->ssh_host_key);
             } catch (RemoteShellException $e) {
@@ -589,7 +684,7 @@ class ServerLauncher
         $cause = $this->log->diagnose($run);
 
         $run->stop_reason = $reason;
-        $this->fail($run, $cause !== null ? "{$error} Likely cause: {$cause}" : $error);
+        $this->fail($run, $cause !== null && ! str_contains($error, $cause) ? "{$error} Likely cause: {$cause}" : $error);
     }
 
     /**
@@ -650,6 +745,22 @@ class ServerLauncher
         $server = $run->server;
         $archive = $server->currentWorldArchive;
 
+        // From here on the update has begun (#6115): whatever goes wrong now ends it.
+        if ($run->update_to !== null) {
+            $run->update_state = UpdateState::Installing;
+            $run->save();
+
+            if ($archive === null) {
+                $this->giveUp($run, 'There\'s no saved world to update.');
+
+                return;
+            }
+
+            if ($archive->pinned_at === null) {
+                $archive->pin($server, $run->update_to);
+            }
+        }
+
         try {
             $storage = $archive !== null ? $this->storage->settings() : null;
         } catch (StorageUnavailable $e) {
@@ -697,12 +808,14 @@ class ServerLauncher
 
                 return;
             }
-        } elseif ($archive === null && in_array($server->software, Software::versioned(), true) && $server->minecraft_version !== null) {
+        } elseif (($archive === null || $run->update_to !== null) && in_array($server->software, Software::versioned(), true) && $server->minecraft_version !== null) {
+            $version = $run->update_to ?? $server->minecraft_version;
+
             try {
-                $install = $this->versions->plan($server->software, $server->minecraft_version);
+                $install = $this->versions->plan($server->software, $version);
             } catch (VersionSourceException $e) {
                 Log::info("Run {$run->id}: couldn't look up the install, trying again: {$e->getMessage()}");
-                $this->log->append($run, 'prepare', "Couldn't look up the {$server->software->label()} {$server->minecraft_version} download yet, trying again: {$e->getMessage()}");
+                $this->log->append($run, 'prepare', "Couldn't look up the {$server->software->label()} {$version} download yet, trying again: {$e->getMessage()}");
                 $this->retryPrepare($run);
 
                 return;
@@ -713,7 +826,7 @@ class ServerLauncher
         $shipper = RunLog::shipperFiles($server, $run, $this->log->issueToken($run));
 
         try {
-            $this->shell->putFiles($run->ipv4, WorldSync::prepareFiles($server, $archive, $storage, $downloadUrl, $install) + $shipper, $run->ssh_private_key, $run->ssh_host_key);
+            $this->shell->putFiles($run->ipv4, WorldSync::prepareFiles($server, $archive, $storage, $downloadUrl, $install, upgrade: $run->update_to !== null, closed: $run->maintenance) + $shipper, $run->ssh_private_key, $run->ssh_host_key);
             $timeout = $server->prepareTimeoutSeconds($install instanceof PackPlan);
             $result = $this->shell->run($run->ipv4, WorldSync::PREPARE_COMMAND, $timeout, $run->ssh_private_key, $run->ssh_host_key);
         } catch (RemoteShellException $e) {
@@ -751,7 +864,13 @@ class ServerLauncher
 
         $run->prepared_at = now();
         $run->world_archive_id = $archive?->id;
+        $run->install_build = $install instanceof InstallPlan ? $install->build : null;
         $run->save();
+
+        // A fresh install's build is the server's now; an update's only once it's saved (#6115).
+        if ($run->install_build !== null && $run->update_to === null) {
+            Server::query()->whereKey($server->id)->update(['minecraft_build' => $run->install_build]);
+        }
     }
 
     private function queuePrepare(ServerRun $run): void
@@ -876,7 +995,23 @@ class ServerLauncher
             return false;
         }
 
-        $archive = $this->archives->record($server, $path, $saved['size'], $saved['sha256'], 'save', $run, files: $saved['files']);
+        // The update is safe now (#6115): the server moves to the new version together with its
+        // new world (record() saves both at once). The world from before it stays pinned, and
+        // an older update's rollback point goes.
+        if ($run->update_state === UpdateState::Started) {
+            $server->refresh();
+            $server->minecraft_version = $run->update_to;
+            $server->minecraft_build = $run->install_build;
+            $server->java_version = $run->update_java_version ?? $server->java_version;
+            $server->updating_to = null;
+            $server->update_java_version = null;
+
+            $server->worldArchives()->whereNotNull('pinned_at')->whereKeyNot($run->world_archive_id)->get()
+                ->each(fn (WorldArchive $older) => $older->unpin());
+            $run->update_state = UpdateState::Saved;
+        }
+
+        $archive = $this->archives->record($server, $path, $saved['size'], $saved['sha256'], 'save', $run, files: $saved['files'], mods: ServerFiles::modsFromSaveOutput($result->output));
         $run->saved_world_archive_id = $archive->id;
         $run->save();
 
@@ -923,10 +1058,16 @@ class ServerLauncher
      */
     private function end(ServerRun $run, RunStatus $status): void
     {
+        $failedUpdate = $this->closeUpdate($run);
+
         $run->status = $status;
         $run->active_server_id = null;
         $run->ended_at = now();
         $run->save();
+
+        if ($failedUpdate !== null) {
+            $this->alerter->send("{$run->server->name} wasn't updated", $failedUpdate);
+        }
 
         $this->releaseKey($run, $run->provider_ssh_key_id);
 
@@ -938,11 +1079,56 @@ class ServerLauncher
     }
 
     /**
+     * A run with an update ends without having saved it (#6115). The server never left its old
+     * version and its current archive is still the one from before, so there's nothing to put
+     * back: the update is dropped, or stays queued when the run never got as far as trying it
+     * (no room for a VPS). Returns the alert to send, null when there's none.
+     */
+    private function closeUpdate(ServerRun $run): ?string
+    {
+        if ($run->update_to === null || $run->update_state === UpdateState::Saved) {
+            return null;
+        }
+
+        if ($run->update_state === UpdateState::Waiting && ! $run->maintenance) {
+            $run->update_to = null;
+            $run->update_state = null;
+
+            return null;
+        }
+
+        $run->error ??= $run->update_state === UpdateState::Started
+            ? "The world wasn't saved after the update to {$run->update_to}."
+            : "Stopped before the update to {$run->update_to} finished.";
+        $run->update_state = UpdateState::Failed;
+
+        $server = $run->server->refresh();
+        $server->updating_to = null;
+        $server->update_java_version = null;
+        $server->save();
+
+        // It's still the current world, so there's nothing to roll back to.
+        if ($server->currentWorldArchive?->pinned_at !== null) {
+            $server->currentWorldArchive->unpin();
+        }
+
+        // Whoever stopped it by hand knows.
+        return in_array($run->stop_reason, ['admin', 'starter'], true)
+            ? null
+            : "The update to {$run->update_to} didn't work: {$run->error} The server is still on {$server->minecraft_version} with the world from before the update, and nothing from the update was saved. Start it as usual, or try the update again on its page.";
+    }
+
+    /**
      * The server's name follows the VPS (#5338). Never in the way of a start: errors are kept
      * on the run and alerted by Dns itself, anything unexpected is only logged.
      */
     private function pointDns(ServerRun $run): void
     {
+        // Nobody joins an "Update now" run (#6115), so its name stays where it is.
+        if ($run->maintenance) {
+            return;
+        }
+
         try {
             $this->dns->point($run);
         } catch (Throwable $e) {

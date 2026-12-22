@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\ModrinthController;
 use App\Http\Controllers\Admin\ServerController;
 use App\Http\Controllers\Admin\ServerLogController;
 use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\Admin\VersionUpdateController;
 use App\Http\Controllers\Admin\WorldArchiveController;
 use App\Http\Controllers\Admin\WorldStorageController;
 use App\Http\Controllers\DashboardController;
@@ -72,6 +73,13 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::resource('servers', ServerController::class)->except(['show']);
         Route::post('servers/{server}/stop', [ServerController::class, 'stop'])->name('servers.stop');
         Route::post('servers/{server}/share-link', [ServerController::class, 'regenerateShareLink'])->name('servers.share-link');
+        // Safe version updates (#6115). "Update now" makes a VPS, so it's throttled like Start.
+        Route::post('servers/{server}/version', [VersionUpdateController::class, 'store'])
+            ->middleware('throttle:server-start')->name('servers.version.store');
+        Route::delete('servers/{server}/version', [VersionUpdateController::class, 'destroy'])->name('servers.version.destroy');
+        Route::post('servers/{server}/version/rollback', [VersionUpdateController::class, 'rollback'])->name('servers.version.rollback');
+        Route::get('servers/{server}/version/mods', [VersionUpdateController::class, 'mods'])
+            ->middleware('throttle:30,1')->name('servers.version.mods');
         // The server form's Modrinth picker (#5352).
         Route::get('modrinth/search', [ModrinthController::class, 'search'])->name('modrinth.search');
         Route::get('modrinth/projects/{project}/versions', [ModrinthController::class, 'versions'])

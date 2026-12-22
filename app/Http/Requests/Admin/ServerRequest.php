@@ -34,6 +34,14 @@ class ServerRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $server = $this->route('server');
+
+        // Once a stop has saved its world, the version is what that world runs, and only an
+        // update or a rollback moves it (#6115). An uploaded world's version is the admin's word.
+        if ($server instanceof Server && $server->versionIsLocked() && $this->input('software') === $server->software->value) {
+            $this->merge(['minecraft_version' => $server->minecraft_version]);
+        }
+
         $this->merge([
             'slug' => is_string($this->input('slug')) ? strtolower(trim($this->input('slug'))) : $this->input('slug'),
             'visibility' => filled($this->input('visibility')) ? $this->input('visibility') : Visibility::Private->value,
@@ -264,6 +272,13 @@ class ServerRequest extends FormRequest
 
                         return;
                     }
+                }
+            },
+            function (Validator $validator): void {
+                $server = $this->route('server');
+
+                if ($server instanceof Server && $server->updating_to !== null && $this->input('software') !== $server->software->value) {
+                    $validator->errors()->add('software', "An update to {$server->updating_to} is waiting. Cancel it before changing the software.");
                 }
             },
             function (Validator $validator): void {

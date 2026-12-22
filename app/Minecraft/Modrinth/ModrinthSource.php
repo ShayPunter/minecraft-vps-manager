@@ -46,4 +46,16 @@ interface ModrinthSource
      * @throws ModrinthException
      */
     public function plan(string $versionId, string $title): PackPlan;
+
+    /**
+     * Fabric mods by the SHA-512 of their jar, against a Minecraft version (#6115): 'ok' when
+     * that very file is for it, 'replace' when the mod has another file for it, 'none' when
+     * it has none. A file Modrinth doesn't know is left out.
+     *
+     * @param  list<string>  $sha512s
+     * @return array<string, 'ok'|'replace'|'none'>
+     *
+     * @throws ModrinthException
+     */
+    public function fabricMods(array $sha512s, string $minecraftVersion): array;
 }

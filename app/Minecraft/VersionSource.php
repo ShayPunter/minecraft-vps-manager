@@ -31,4 +31,12 @@ interface VersionSource
      * @throws VersionSourceException
      */
     public function plan(Software $software, string $version): InstallPlan;
+
+    /**
+     * The newest stable build of a version (#6115). Only Paper has builds: null for the
+     * others, and when Paper has no stable one.
+     *
+     * @throws VersionSourceException
+     */
+    public function latestBuild(Software $software, string $version): ?int;
 }

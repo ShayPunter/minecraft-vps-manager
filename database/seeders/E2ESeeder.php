@@ -161,6 +161,13 @@ class E2ESeeder extends Seeder
             'email' => 'fallback-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // version-update.spec (#6115), its own admin for Fortify's login limit.
+        User::factory()->admin()->create([
+            'name' => 'Una Update',
+            'email' => 'update-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

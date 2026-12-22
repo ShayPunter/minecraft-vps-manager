@@ -8,6 +8,7 @@ import CopyAddress from '@/components/CopyAddress.vue';
 import InputError from '@/components/InputError.vue';
 import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
 import ServerFields from '@/components/admin/ServerFields.vue';
+import VersionUpdate from '@/components/admin/VersionUpdate.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -19,6 +20,7 @@ import type {
     ServerCatalog,
     ServerConfig,
     ServerDefinition,
+    ServerUpdate,
     SoftwareOptions,
 } from '@/types/servers';
 
@@ -32,6 +34,8 @@ const props = defineProps<{
     bootTimeouts: BootTimeouts;
     dnsDomain: string | null;
     wakerAddress: string | null;
+    // Version updates (#6115); null for a custom server or a modpack.
+    update: ServerUpdate | null;
     world: {
         archives: {
             id: number;
@@ -43,6 +47,8 @@ const props = defineProps<{
             uploaded_by: string | null;
             created_at: string | null;
             current: boolean;
+            // The world from before the update to this version (#6115).
+            pinned_for: string | null;
         }[];
         storageProblem: string | null;
         running: boolean;
@@ -186,7 +192,15 @@ const isFormSection = computed(() => section.value !== 'world');
 const sectionsWithErrors = computed(() => {
     const errors = (page.props.errors ?? {}) as Record<string, string>;
     const keys = Object.keys(errors).filter(
-        (key) => !['archive', 'import', 'url', 'direct'].includes(key),
+        (key) =>
+            ![
+                'archive',
+                'import',
+                'url',
+                'direct',
+                'version',
+                'rollback',
+            ].includes(key),
     );
 
     return new Set(keys.map(sectionOf));
@@ -451,6 +465,16 @@ defineOptions({
                     </div>
                 </Form>
 
+                <VersionUpdate
+                    v-if="props.update"
+                    v-show="section === 'software'"
+                    :slug="props.server.slug"
+                    :name="props.server.name"
+                    :software="props.server.software"
+                    :update="props.update"
+                    :server-running="world.running"
+                />
+
                 <section
                     v-if="props.server.share_url"
                     v-show="section === 'general'"
@@ -535,6 +559,12 @@ defineOptions({
                                         v-if="archive.current"
                                         class="ml-1 rounded bg-primary px-1.5 py-0.5 font-sans text-primary-foreground"
                                         >current</span
+                                    >
+                                    <span
+                                        v-if="archive.pinned_for"
+                                        class="ml-1 rounded bg-muted px-1.5 py-0.5 font-sans"
+                                        >before update to
+                                        {{ archive.pinned_for }}</span
                                     >
                                 </p>
                                 <p class="text-xs text-muted-foreground">
