@@ -68,15 +68,12 @@ async function openUpdate(page: Page, slug: string): Promise<Locator> {
     return page.locator('[data-test="version-update"]');
 }
 
-test.beforeEach(async ({ page }) => {
-    await logIn(page, 'update-admin@example.com');
-    await ensureWorldStorage(page);
-});
-
 test('a server is updated on its next start, then now, and rolled back', async ({
     page,
 }) => {
     test.slow();
+    await logIn(page, 'update-admin@example.com');
+    await ensureWorldStorage(page);
     const update = await serverWithWorld(page, 'Old Realm', 'old-realm');
     const current = update.locator('[data-test="update-current"]');
 
@@ -133,6 +130,8 @@ test('an update that fails leaves the server on its old version', async ({
     page,
 }) => {
     test.slow();
+    await logIn(page, 'update-fails-admin@example.com');
+    await ensureWorldStorage(page);
     const update = await serverWithWorld(
         page,
         'Broken Update',
@@ -141,8 +140,10 @@ test('an update that fails leaves the server on its old version', async ({
     await update.locator('[data-test="update-next"]').click();
     await expect(update.locator('[data-test="update-queued"]')).toBeVisible();
 
-    const status = await start(page, 'Broken Update', 'broken-update');
-    await expect(status).toHaveText('Stopped', { timeout: 20_000 });
+    await start(page, 'Broken Update', 'broken-update');
+    await expect(
+        page.locator('[data-test="server-broken-update"]'),
+    ).toContainText('Last start failed', { timeout: 20_000 });
 
     await openUpdate(page, 'broken-update');
     await expect(update.locator('[data-test="update-last"]')).toContainText(

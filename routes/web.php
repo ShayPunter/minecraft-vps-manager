@@ -73,9 +73,11 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::resource('servers', ServerController::class)->except(['show']);
         Route::post('servers/{server}/stop', [ServerController::class, 'stop'])->name('servers.stop');
         Route::post('servers/{server}/share-link', [ServerController::class, 'regenerateShareLink'])->name('servers.share-link');
-        // Safe version updates (#6115). "Update now" makes a VPS, so it's throttled like Start.
+        // Safe version updates (#6115). Each asks the version source, and "Update now" makes a
+        // VPS (max_running still applies), so it's throttled. Not with Start's own limiter:
+        // queueing an update must not use up an admin's starts.
         Route::post('servers/{server}/version', [VersionUpdateController::class, 'store'])
-            ->middleware('throttle:server-start')->name('servers.version.store');
+            ->middleware('throttle:10,1')->name('servers.version.store');
         Route::delete('servers/{server}/version', [VersionUpdateController::class, 'destroy'])->name('servers.version.destroy');
         Route::post('servers/{server}/version/rollback', [VersionUpdateController::class, 'rollback'])->name('servers.version.rollback');
         Route::get('servers/{server}/version/mods', [VersionUpdateController::class, 'mods'])
