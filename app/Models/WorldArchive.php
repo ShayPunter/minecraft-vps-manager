@@ -19,6 +19,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $server_run_id the run whose stop saved it
  * @property int|null $uploaded_by
  * @property array<string, string>|null $files its server.properties, run.sh etc. as saved (#5377, ServerFiles); null before #5377
+ * @property CarbonImmutable|null $pinned_at kept as the world from before a version update (#6115), never pruned while set
+ * @property string|null $pinned_for the version that update went to
+ * @property string|null $software what it ran when it was pinned, with the next three: what a rollback restores
+ * @property string|null $minecraft_version
+ * @property int|null $minecraft_build
+ * @property int|null $java_version
+ * @property list<array{name: string, sha512: string}>|null $mods a Fabric server's mods/*.jar as saved (#6115); null = not listed
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  * @property-read Server $server
@@ -57,6 +64,27 @@ class WorldArchive extends Model
     }
 
     /**
+     * Keep it as the world from before an update (#6115), with what a rollback puts back.
+     */
+    public function pin(Server $server, string $version): void
+    {
+        $this->pinned_at = now();
+        $this->pinned_for = $version;
+        $this->software = $server->software->value;
+        $this->minecraft_version = $server->minecraft_version;
+        $this->minecraft_build = $server->minecraft_build;
+        $this->java_version = $server->java_version;
+        $this->save();
+    }
+
+    public function unpin(): void
+    {
+        $this->pinned_at = null;
+        $this->pinned_for = null;
+        $this->save();
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
@@ -65,6 +93,10 @@ class WorldArchive extends Model
             'size' => 'integer',
             'server_run_id' => 'integer',
             'files' => 'array',
+            'mods' => 'array',
+            'pinned_at' => 'datetime',
+            'minecraft_build' => 'integer',
+            'java_version' => 'integer',
         ];
     }
 }

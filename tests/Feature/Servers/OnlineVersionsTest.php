@@ -102,6 +102,11 @@ class OnlineVersionsTest extends TestCase
 
         $plan = $source->plan(Software::Paper, '26.3');
         $this->assertSame('Paper 26.3 (build 258)', $plan->description);
+        $this->assertSame(258, $plan->build);
+        // #6115: a BETA build isn't offered as an update, and only Paper has builds.
+        $this->assertSame(258, $source->latestBuild(Software::Paper, '26.3'));
+        $this->assertNull($source->latestBuild(Software::Paper, '1.21.11'));
+        $this->assertNull($source->latestBuild(Software::Vanilla, '26.3'));
         $this->assertSame(['sha256', self::PAPER_SHA256], [$plan->downloads[0]->algorithm, $plan->downloads[0]->hash]);
     }
 

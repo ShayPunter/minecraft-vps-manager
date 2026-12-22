@@ -24,6 +24,10 @@ class FakeRemoteShell implements RemoteShell
     /** The server.properties a fake save holds and reports. */
     public const SAVED_PROPERTIES = "motd=fake\ndifficulty=easy\nmax-players=20\nlevel-seed=42\n";
 
+    /** The journal of a Minecraft that finished starting. */
+    public const DONE = "2026-12-22T18:00:00+00:00 vps systemd[1]: Started minecraft-fake.service - Minecraft server fake.\n"
+        ."2026-12-22T18:00:31+00:00 vps mvm-start[812]: [18:00:31] [Server thread/INFO]: Done (12.345s)! For help, type \"help\"\n";
+
     public function __construct(private readonly Repository $cache) {}
 
     public function run(string $host, string $command, int $timeoutSeconds, ?string $privateKey = null, ?string $hostKey = null): ShellResult
@@ -65,12 +69,24 @@ class FakeRemoteShell implements RemoteShell
             ])."\n");
         }
 
+        if (str_starts_with($command, 'journalctl -u minecraft-') && str_contains($command, '-n 2000')) {
+            return new ShellResult(0, $state['journal']);
+        }
+
         if ($command === WorldSync::PREPARE_COMMAND) {
+            // E2E (#6115): an update of a server with this slug fails, like a bad download would.
+            $script = (string) $this->lastPrepareScript($host, $state['files']);
+
+            if (str_contains($script, "DIR='/opt/minecraft/broken-update'\n")
+                && str_contains($script, "echo 'Updating to ")) {
+                return new ShellResult(24, "server.jar doesn't match the sha1 its source published: not installing it.\n");
+            }
+
             return new ShellResult(0, $this->importReport($host, $state['files'])."prepared\n");
         }
 
         if (preg_match('#^'.preg_quote(WorldSync::SAVE_COMMAND, '#')." '([^']+)'$#", $command, $m) === 1) {
-            return $this->save($m[1], $state['empty_world']);
+            return $this->save($m[1], $state['empty_world'], $state['mods']);
         }
 
         return new ShellResult(0, "result=success\n");
@@ -130,6 +146,24 @@ class FakeRemoteShell implements RemoteShell
     public function unit(string $active = 'active', string $sub = 'running', int $uptime = 3600, bool $listening = true, string $result = 'success', string $exit = '0'): void
     {
         $this->cache->forever(self::KEY, [...$this->state(), 'unit' => compact('active', 'sub', 'uptime', 'listening', 'result', 'exit')]);
+    }
+
+    /**
+     * What Minecraft has printed (#6115, an update waits for "Done"). Default: it finished starting.
+     */
+    public function journal(string $output): void
+    {
+        $this->cache->forever(self::KEY, [...$this->state(), 'journal' => $output]);
+    }
+
+    /**
+     * The mods a Fabric server's save lists (#6115).
+     *
+     * @param  array<string, string>  $mods  file name => SHA-512
+     */
+    public function mods(array $mods): void
+    {
+        $this->cache->forever(self::KEY, [...$this->state(), 'mods' => $mods]);
     }
 
     public function forget(): void
@@ -196,13 +230,7 @@ class FakeRemoteShell implements RemoteShell
      */
     private function importReport(string $host, array $files): string
     {
-        $script = null;
-
-        foreach ($files as $file) {
-            if ($file['host'] === $host && $file['path'] === WorldSync::DIR.'/prepare.sh') {
-                $script = $file['contents'];
-            }
-        }
+        $script = $this->lastPrepareScript($host, $files);
 
         if ($script === null || ! str_contains($script, 'echo "world_sha256=$sum"') || preg_match("/^P='([^']+)'$/m", $script, $m) !== 1) {
             return '';
@@ -228,7 +256,26 @@ class FakeRemoteShell implements RemoteShell
         return $report;
     }
 
-    private function save(string $path, bool $empty): ShellResult
+    /**
+     * @param  list<array{host: string, path: string, contents: string, mode: int}>  $files
+     */
+    private function lastPrepareScript(string $host, array $files): ?string
+    {
+        $script = null;
+
+        foreach ($files as $file) {
+            if ($file['host'] === $host && $file['path'] === WorldSync::DIR.'/prepare.sh') {
+                $script = $file['contents'];
+            }
+        }
+
+        return $script;
+    }
+
+    /**
+     * @param  array<string, string>|null  $mods
+     */
+    private function save(string $path, bool $empty, ?array $mods): ShellResult
     {
         if ($empty) {
             return new ShellResult(0, "empty=1\n");
@@ -239,6 +286,7 @@ class FakeRemoteShell implements RemoteShell
 
         // Like save.sh, it reports the world's server.properties as saved (#5377).
         return new ShellResult(0, 'mvmfile server.properties '.base64_encode(self::SAVED_PROPERTIES)."\n"
+            .($mods === null ? '' : "mvmmods\n".implode('', array_map(fn (string $name, string $sha512): string => "mvmmod {$sha512} ".base64_encode($name)."\n", array_keys($mods), $mods)))
             .'size='.strlen($bytes).' sha256='.hash('sha256', $bytes)."\n");
     }
 
@@ -257,14 +305,14 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
-     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
+     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
      */
     private function state(): array
     {
         $state = $this->cache->get(self::KEY);
-        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
+        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'journal' => self::DONE, 'mods' => null, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
 
-        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
+        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
         return is_array($state) ? [...$default, ...$state] : $default;
     }
 }

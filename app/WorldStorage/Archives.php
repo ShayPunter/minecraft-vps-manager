@@ -225,10 +225,11 @@ class Archives
      */
     /**
      * @param  array<string, string>|null  $files  the world's own server.properties etc. (#5377, ServerFiles); null = not known yet (an import, #6092)
+     * @param  list<array{name: string, sha512: string}>|null  $mods  a Fabric server's mods (#6115); null = not listed
      */
-    public function record(Server $server, string $path, int $size, ?string $sha256, string $source, ?ServerRun $run = null, ?User $by = null, ?array $files = []): WorldArchive
+    public function record(Server $server, string $path, int $size, ?string $sha256, string $source, ?ServerRun $run = null, ?User $by = null, ?array $files = [], ?array $mods = null): WorldArchive
     {
-        $archive = DB::transaction(function () use ($server, $path, $size, $sha256, $source, $run, $by, $files): WorldArchive {
+        $archive = DB::transaction(function () use ($server, $path, $size, $sha256, $source, $run, $by, $files, $mods): WorldArchive {
             $archive = new WorldArchive;
             $archive->server_id = $server->id;
             $archive->path = $path;
@@ -236,6 +237,7 @@ class Archives
             $archive->sha256 = $sha256;
             $archive->source = $source;
             $archive->files = $files;
+            $archive->mods = $mods;
             $archive->server_run_id = $run?->id;
             $archive->uploaded_by = $by?->id;
             $archive->save();
@@ -252,7 +254,8 @@ class Archives
     }
 
     /**
-     * Keep the newest few (and always the current one). A file that won't delete is logged
+     * Keep the newest few, and always the current one and the pinned one (the world from before
+     * the last version update, #6115). A file that won't delete is logged
      * and its row kept, so the next prune tries again.
      */
     public function prune(Server $server): void
@@ -264,7 +267,7 @@ class Archives
             ->skip($keep)
             ->take(PHP_INT_MAX)
             ->get()
-            ->reject(fn (WorldArchive $archive): bool => $archive->id === $server->current_world_archive_id)
+            ->reject(fn (WorldArchive $archive): bool => $archive->id === $server->current_world_archive_id || $archive->pinned_at !== null)
             ->each(function (WorldArchive $archive): void {
                 if ($this->deleteFile($archive->path)) {
                     $archive->delete();

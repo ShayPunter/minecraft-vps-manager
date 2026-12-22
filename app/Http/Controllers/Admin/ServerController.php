@@ -17,6 +17,7 @@ use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
 use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
+use App\Servers\VersionUpdates;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DirectUploads;
 use App\WorldStorage\LinkImports;
@@ -67,8 +68,15 @@ class ServerController extends Controller
         return to_route('admin.servers.index');
     }
 
-    public function edit(Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct, LinkImports $links): Response
+    public function edit(Request $request, Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct, LinkImports $links, VersionUpdates $updates, ServerLauncher $launcher): Response
     {
+        // While an update runs the page polls (#6115): move the run on, like the dashboard does.
+        // (Only a partial reload: opening the page never waits on it.)
+        if ($request->hasHeader('X-Inertia-Partial-Data')) {
+            $launcher->advanceSoon();
+            $server->refresh();
+        }
+
         try {
             $storage->settings();
             $storageProblem = null;
@@ -84,6 +92,7 @@ class ServerController extends Controller
                 'share_url' => $server->shareUrl(),
                 'eula_accepted_at' => $server->eula_accepted_at?->toIso8601String(),
                 'eula_accepted_by' => $server->eulaAcceptor?->name,
+                'version_locked' => $server->versionIsLocked(),
             ],
             'dnsDomain' => app(Dns::class)->saved()?->domain,
             'wakerAddress' => app(Dns::class)->wakerAddress(),
@@ -93,6 +102,7 @@ class ServerController extends Controller
             'config' => ServerConfigForm::props($server),
             'guestStarts' => GuestStarts::props($server),
             'bootTimeouts' => $this->bootTimeouts($server),
+            'update' => $updates->props($server),
             'world' => [
                 'archives' => $server->worldArchives()->with('uploader:id,name')->orderByDesc('id')->get()
                     ->map(fn (WorldArchive $archive): array => [
@@ -105,6 +115,8 @@ class ServerController extends Controller
                         'uploaded_by' => $archive->uploader?->name,
                         'created_at' => $archive->created_at?->toIso8601String(),
                         'current' => $archive->id === $server->current_world_archive_id,
+                        // Kept as the world from before this version update (#6115).
+                        'pinned_for' => $archive->pinned_for,
                     ])->all(),
                 'storageProblem' => $storageProblem,
                 'running' => $server->activeRun()->exists(),
@@ -124,7 +136,13 @@ class ServerController extends Controller
 
     public function update(ServerRequest $request, Server $server): RedirectResponse
     {
-        $server->update($request->serverAttributes());
+        $server->fill($request->serverAttributes());
+
+        if ($server->isDirty(['software', 'minecraft_version'])) {
+            $server->minecraft_build = null;
+        }
+
+        $server->save();
         $this->recordEula($request, $server);
         $this->syncWakerRecord($server);
 

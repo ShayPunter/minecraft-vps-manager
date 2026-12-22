@@ -128,6 +128,32 @@ class ServerFiles
         return $files;
     }
 
+    /**
+     * save.sh's "mvmmod <sha512> <base64 name>" lines: a Fabric server's mods (#6115). Null when
+     * the script wasn't asked to list them ("mvmmods" says it was).
+     *
+     * @return list<array{name: string, sha512: string}>|null
+     */
+    public static function modsFromSaveOutput(string $output): ?array
+    {
+        if (preg_match('/^mvmmods$/m', $output) !== 1) {
+            return null;
+        }
+
+        preg_match_all('/^mvmmod ([0-9a-f]{128}) ([A-Za-z0-9+\/=]+)$/m', $output, $matches, PREG_SET_ORDER);
+        $mods = [];
+
+        foreach ($matches as [, $sha512, $base64]) {
+            $name = base64_decode($base64, true);
+
+            if (is_string($name) && $name !== '' && mb_check_encoding($name, 'UTF-8')) {
+                $mods[] = ['name' => mb_substr($name, 0, 200), 'sha512' => $sha512];
+            }
+        }
+
+        return $mods;
+    }
+
     /** The output without the mvmfile lines, for the run's log. */
     public static function withoutFileLines(string $output): string
     {

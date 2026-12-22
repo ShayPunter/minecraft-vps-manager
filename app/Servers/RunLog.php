@@ -167,6 +167,12 @@ class RunLog
         return $lines;
     }
 
+    /** Minecraft finished starting: "Done (12.345s)! For help, type "help"". */
+    public static function reachedDone(string $log): bool
+    {
+        return preg_match('/\bDone \([0-9.,]+s\)!/', $log) === 1;
+    }
+
     public static function explain(string $log): ?string
     {
         if (preg_match('/You need to agree to the EULA|eula\.txt.*(eula=false|agree)/i', $log) === 1) {

@@ -120,6 +120,39 @@ export type ServerDefinition = {
     modrinth_version_id?: string | null;
     modrinth_title?: string | null;
     heap_mb?: number | null;
+    /** A stop saved its world, so only an update or rollback moves the version (#6115). */
+    version_locked?: boolean;
+};
+
+/** App\Servers\VersionUpdates::props() (#6115). */
+export type ServerUpdate = {
+    current: string;
+    /** Paper's build; null when unknown or for other software. */
+    current_build: number | null;
+    has_world: boolean;
+    /** Newer than the current one, newest first. */
+    versions: string[];
+    latest: string | null;
+    newest_build: number | null;
+    build_available: boolean;
+    error: string | null;
+    queued: string | null;
+    running: {
+        to: string;
+        state: 'waiting' | 'installing' | 'started' | 'saved' | 'failed';
+        maintenance: boolean;
+    } | null;
+    last: {
+        to: string;
+        state: 'saved' | 'failed';
+        error: string | null;
+        at: string | null;
+    } | null;
+    rollback: {
+        version: string;
+        update_to: string | null;
+        saved_at: string | null;
+    } | null;
 };
 
 /** App\Servers\ServerConfigForm::props() (#5377). */

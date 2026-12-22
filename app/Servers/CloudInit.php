@@ -22,15 +22,18 @@ class CloudInit
      * @param  SshKeyPair|null  $hostKey  the VPS's SSH host key, made by the app for this run
      *                                    (#5527) so the first login can check it; sshd gets
      *                                    only this one (no other types generated)
+     * @param  int|null  $javaVersion  another Java than the server's own, for a run that updates it (#6115)
      */
-    public static function for(Server $server, ?SshKeyPair $hostKey = null): string
+    public static function for(Server $server, ?SshKeyPair $hostKey = null, ?int $javaVersion = null): string
     {
+        $java = $javaVersion ?? $server->java_version;
+
         if (preg_match(Server::SLUG_PATTERN, $server->slug) !== 1) {
             throw new InvalidArgumentException("Refusing to build cloud-init for slug [{$server->slug}].");
         }
 
-        if (! in_array($server->java_version, config('minecraft.java_versions'), true)) {
-            throw new InvalidArgumentException("Unsupported Java version [{$server->java_version}].");
+        if (! in_array($java, config('minecraft.java_versions'), true)) {
+            throw new InvalidArgumentException("Unsupported Java version [{$java}].");
         }
 
         $dir = self::BASE_DIR.'/'.$server->slug;
@@ -40,7 +43,7 @@ class CloudInit
             'package_update' => true,
             // zip/unzip pack and unpack worlds (#5288, WorldSync); curl (FTP storage) and
             // the OpenSSH sftp client are in Hetzner's Ubuntu image already.
-            'packages' => ["openjdk-{$server->java_version}-jre-headless", 'zip', 'unzip'],
+            'packages' => ["openjdk-{$java}-jre-headless", 'zip', 'unzip'],
             'write_files' => [
                 [
                     'path' => '/usr/local/bin/mvm-start',
@@ -141,6 +144,15 @@ class CloudInit
         }
 
         return 'systemctl show -p NRestarts --value '.self::unitName($server);
+    }
+
+    /**
+     * What Minecraft printed so far (#6115), with systemd's own lines about the unit: an update
+     * counts only once it says "Done". Long lines are cut; the port opens well before that line.
+     */
+    public static function journalCommand(Server $server): string
+    {
+        return 'journalctl -u '.self::checkedUnit($server).' -n 2000 -o short-iso --no-pager 2>/dev/null | cut -b 1-500';
     }
 
     public static function unitName(Server $server): string
