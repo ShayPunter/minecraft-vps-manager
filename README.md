@@ -143,7 +143,9 @@ a server with no saved world installs it on the VPS: the server jar (Paper's new
 build; for Fabric the vanilla jar plus Fabric's installer, which sets up the newest stable
 loader), each checked against the SHA-1 or SHA-256 its source publishes. The first stop then
 saves the whole folder like any world, so later starts download that and never reinstall.
-Changing the version afterwards doesn't touch a saved world.
+Once a server has a saved world, **Update** (under Software) moves it to a newer version: on the
+next start, or now with nobody able to join. The world from before is kept to roll back to, and
+nothing is saved unless the new version starts properly.
 
 Modpacks have two more choices. **Modpack from a server-pack URL** takes the https link to a
 pack's server files zip (CurseForge: the pack's Files tab → Server Pack) and the Java version

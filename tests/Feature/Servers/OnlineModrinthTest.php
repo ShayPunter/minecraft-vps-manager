@@ -268,6 +268,22 @@ class OnlineModrinthTest extends TestCase
         $this->client()->plan('Vv1Vv1Vv', 'Old');
     }
 
+    public function test_fabric_mods_are_looked_up_by_their_files_hash(): void
+    {
+        // #6115, shaped like the live answers of Dec 22: objects keyed by hash, unknown ones left out.
+        [$fits, $other, $none, $unknown] = array_map(fn (string $c): string => str_repeat($c, 128), ['a', 'b', 'c', 'd']);
+        $this->route([
+            'api.modrinth.com/v2/version_files/update' => Http::response([$fits => ['game_versions' => ['26.3']], $other => ['game_versions' => ['26.3']]]),
+            'api.modrinth.com/v2/version_files' => Http::response([
+                $fits => ['game_versions' => ['26.2', '26.3']], $other => ['game_versions' => ['1.21.11']], $none => ['game_versions' => ['1.21.11']],
+            ]),
+        ]);
+
+        $this->assertSame([$fits => 'ok', $other => 'replace', $none => 'none'], $this->client()->fabricMods([$fits, $other, $none, $unknown], '26.3'));
+        Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/update')
+            && $request['loaders'] === ['fabric'] && $request['game_versions'] === ['26.3'] && $request['algorithm'] === 'sha512');
+    }
+
     public function test_modrinth_being_down_can_be_tried_again(): void
     {
         $this->route(['api.modrinth.com/*' => Http::response('', 503)]);

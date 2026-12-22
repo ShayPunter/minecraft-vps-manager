@@ -129,6 +129,39 @@ class OnlineModrinth implements ModrinthSource
         }
     }
 
+    public function fabricMods(array $sha512s, string $minecraftVersion): array
+    {
+        $hashes = array_values(array_unique($sha512s));
+
+        if ($hashes === []) {
+            return [];
+        }
+
+        // Both answer an object keyed by hash, without the hashes they have nothing for.
+        $known = $this->post('/version_files', ['hashes' => $hashes, 'algorithm' => 'sha512']);
+        $available = $this->post('/version_files/update', [
+            'hashes' => $hashes,
+            'algorithm' => 'sha512',
+            'loaders' => ['fabric'],
+            'game_versions' => [$minecraftVersion],
+        ]);
+        $result = [];
+
+        foreach ($hashes as $hash) {
+            $file = $known[$hash] ?? null;
+
+            if (is_array($file)) {
+                $result[$hash] = match (true) {
+                    in_array($minecraftVersion, (array) ($file['game_versions'] ?? []), true) => 'ok',
+                    isset($available[$hash]) => 'replace',
+                    default => 'none',
+                };
+            }
+        }
+
+        return $result;
+    }
+
     /**
      * @return array<mixed>
      *
@@ -175,6 +208,25 @@ class OnlineModrinth implements ModrinthSource
         // Modrinth asks API users to name their app in the User-Agent.
         return Http::timeout(10)->connectTimeout(5)
             ->withUserAgent('minecraft-vps-manager (+https://github.com/ShayPunter/minecraft-vps-manager)');
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     * @return array<mixed>
+     */
+    private function post(string $path, array $body): array
+    {
+        try {
+            $json = $this->client()->acceptJson()->post(self::API.$path, $body)->throw()->json();
+        } catch (ConnectionException|RequestException $e) {
+            throw new ModrinthException("Couldn't reach Modrinth: {$e->getMessage()}");
+        }
+
+        if (! is_array($json)) {
+            throw new ModrinthException('Modrinth answered something that isn\'t JSON.');
+        }
+
+        return $json;
     }
 
     /**

@@ -49,18 +49,24 @@ class WorldSync
      * The files PrepareServerRun puts on the VPS: the script, and the storage login when a
      * world has to be downloaded.
      *
+     * @param  bool  $upgrade  put $install on top of the saved world: a version update (#6115)
+     * @param  bool  $closed  nobody can join: "Update now" starts Minecraft with its port shut
      * @return array<string, array{0: string, 1: int}> remote path => [contents, mode]
      */
-    public static function prepareFiles(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, ?string $downloadUrl = null, InstallPlan|PackPlan|null $install = null): array
+    public static function prepareFiles(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, ?string $downloadUrl = null, InstallPlan|PackPlan|null $install = null, bool $upgrade = false, bool $closed = false): array
     {
         self::checkSlug($server);
 
-        if ($archive !== null && $install !== null) {
+        if ($upgrade && ($archive === null || ! $install instanceof InstallPlan)) {
+            throw new InvalidArgumentException('An update needs a saved world and the version to put on it (#6115).');
+        }
+
+        if ($archive !== null && $install !== null && ! $upgrade) {
             throw new InvalidArgumentException('A server with a saved world is never installed over (#5351).');
         }
 
         // The admin's server.properties / whitelist / ops / run.sh changes (#5377).
-        $files = [self::DIR.'/prepare.sh' => [self::prepareScript($server, $archive, $storage, $install), 0700]]
+        $files = [self::DIR.'/prepare.sh' => [self::prepareScript($server, $archive, $storage, $install, $closed), 0700]]
             + ServerFiles::overrideFiles($server);
 
         if ($install instanceof PackPlan && $install->files !== []) {
@@ -226,11 +232,16 @@ class WorldSync
      * published, and for Fabric run the installer in the server folder (it fetches the
      * loader's libraries from Fabric's Maven and writes fabric-server-launch.jar). The URLs,
      * names, hashes and versions were all checked by Download / InstallPlan.
+     *
+     * $upgrade (#6115): the same on top of the saved world. Only those files change: server.jar,
+     * or Fabric's launcher and libraries. The world, configs, plugins and mods stay.
      */
-    private static function installScript(InstallPlan $install): string
+    private static function installScript(InstallPlan $install, bool $upgrade = false): string
     {
-        $script = "# No saved world yet: install {$install->description} (#5351).\n"
-            .'echo '.self::quote("Installing {$install->description}")."\n"
+        $script = ($upgrade
+                ? "# Update the saved world's server to {$install->description} (#6115).\n"
+                : "# No saved world yet: install {$install->description} (#5351).\n")
+            .'echo '.self::quote(($upgrade ? 'Updating to' : 'Installing')." {$install->description}")."\n"
             .<<<'SH'
             for tool in curl sha1sum sha256sum; do
                 if ! command -v "$tool" >/dev/null 2>&1; then echo "$tool isn't installed on the VPS."; exit 20; fi
@@ -507,10 +518,10 @@ class WorldSync
             SH;
     }
 
-    private static function prepareScript(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, InstallPlan|PackPlan|null $install = null): string
+    private static function prepareScript(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, InstallPlan|PackPlan|null $install = null, bool $closed = false): string
     {
         $fetch = match (true) {
-            $install instanceof InstallPlan => self::installScript($install),
+            $install instanceof InstallPlan => self::installScript($install, upgrade: $archive !== null),
             $install instanceof PackPlan => self::packScript($install),
             default => '',
         };
@@ -546,6 +557,7 @@ class WorldSync
             $unpack = $tar
                 ? "check_tar {$world} \"The saved world\"\nmkdir \"\$M/work/unpack\"\ntar -xzf {$world} -C \"\$M/work/unpack\" --no-same-owner --no-same-permissions\n"
                 : "check_zip {$world} \"The saved world\"\nmkdir \"\$M/work/unpack\"\nunzip -q {$world} -d \"\$M/work/unpack\"\n";
+            // An update's jar (#6115) goes in after the world, over the old one.
             $fetch = self::transferFunctions($storage)
                 .'P='.self::quote($archive->path)."\n"
                 ."fetch \"\$P\" {$world}\n"
@@ -568,7 +580,8 @@ class WorldSync
                 rm -rf "$M/work/unpack"
 
                 SH
-                .$report;
+                .$report
+                .$fetch;
         }
 
         return self::header($server, 'put the world in place and start Minecraft')
@@ -613,8 +626,50 @@ class WorldSync
             # as ---------- on Nov 23, #5352): the owner must be able to read and write everything.
             chmod -R u+rwX "$DIR"
             chown -R minecraft:minecraft /opt/minecraft
+
+            SH
+            .($closed ? self::closedPortScript(self::minecraftPort()) : '')
+            .<<<'SH'
             systemctl start "$UNIT"
             echo prepared
+
+            SH;
+    }
+
+    /**
+     * "Update now" (#6115): the server starts to load the world in the new version, and nobody
+     * may join meanwhile, by name or by IP. The app reads "Done" from the journal over SSH, so
+     * it doesn't need the port. The rule goes with the VPS. No firewall tool = no start.
+     */
+    private static function closedPortScript(int $port): string
+    {
+        return "PORT={$port}\n".<<<'SH'
+            shut() {
+                if ! command -v "$1" >/dev/null 2>&1 || ! "$1" -I INPUT -p tcp --dport "$PORT" ! -i lo -j DROP; then
+                    echo "Couldn't close Minecraft's port with $1, so players could join during the update: not starting it."
+                    exit 28
+                fi
+            }
+            shut iptables
+            if [ -s /proc/net/if_inet6 ]; then shut ip6tables; fi
+            echo "Players can't join while it updates (port $PORT is closed)."
+
+            SH;
+    }
+
+    /**
+     * save.sh for a Fabric server (#6115): each mod's SHA-512, so the app can ask Modrinth which
+     * ones have a build for a newer version before an update.
+     */
+    private static function modsStep(Server $server): string
+    {
+        return $server->software !== Software::Fabric ? '' : <<<'SH'
+            echo mvmmods
+            if [ -d "$DIR/mods" ] && [ ! -L "$DIR/mods" ]; then
+                find "$DIR/mods" -maxdepth 1 -type f -name '*.jar' | sort | head -n 500 | while IFS= read -r mod; do
+                    echo "mvmmod $(sha512sum < "$mod" | cut -d " " -f 1) $(basename "$mod" | tr -d '\n' | base64 -w 0)"
+                done
+            fi
 
             SH;
     }
@@ -655,6 +710,10 @@ class WorldSync
                     echo "mvmfile $name $(base64 -w 0 "$DIR/$name")"
                 fi
             done
+
+            SH
+            .self::modsStep($server)
+            .<<<'SH'
             echo "size=$size sha256=$sum"
 
             SH;
@@ -873,6 +932,10 @@ class WorldSync
                     echo "mvmfile $name $(base64 -w 0 "$DIR/$name")"
                 fi
             done
+
+            SH
+            .self::modsStep($server)
+            .<<<'SH'
             echo "size=$size sha256=$sum"
 
             SH;

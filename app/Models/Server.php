@@ -32,6 +32,9 @@ use Illuminate\Support\Str;
  * @property int $java_version
  * @property Software $software custom, or what the first start without a saved world installs (#5351)
  * @property string|null $minecraft_version the version it installs (null for custom and pack URLs)
+ * @property int|null $minecraft_build the Paper build it runs, null when unknown (#6115)
+ * @property string|null $updating_to the version the next start updates it to (#6115, VersionUpdates)
+ * @property int|null $update_java_version the Java that version needs
  * @property string|null $pack_url a server-pack zip (#5352)
  * @property string|null $modrinth_project_id a Modrinth modpack (#5352)
  * @property string|null $modrinth_version_id its version
@@ -274,6 +277,17 @@ class Server extends Model
         return intdiv($this->saveTimeoutSeconds(), 60) + (int) config('minecraft.stuck_stop_margin_minutes');
     }
 
+    /**
+     * The version of a Vanilla, Paper or Fabric server whose world a stop has saved: only an
+     * update or a rollback changes it (#6115), not the form.
+     */
+    public function versionIsLocked(): bool
+    {
+        return $this->minecraft_version !== null
+            && in_array($this->software, Software::versioned(), true)
+            && $this->currentWorldArchive?->source === 'save';
+    }
+
     public function getRouteKeyName(): string
     {
         return 'slug';
@@ -298,6 +312,8 @@ class Server extends Model
             'boot_timeout_minutes' => 'integer',
             'wake_on_join' => 'boolean',
             'heap_mb' => 'integer',
+            'minecraft_build' => 'integer',
+            'update_java_version' => 'integer',
             'current_world_archive_id' => 'integer',
         ];
     }

@@ -6,6 +6,7 @@ use App\Cloud\CloudException;
 use App\Cloud\CloudProvider;
 use App\Dns\Dns;
 use App\Enums\RunStatus;
+use App\Enums\UpdateState;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Waker\Favicons;
@@ -140,7 +141,10 @@ class Watchdog
                     return;
                 }
 
-                $this->alerter->send("{$run->server->name} didn't start", $error);
+                // A failed update sent its own alert (#6115).
+                if ($run->update_state !== UpdateState::Failed) {
+                    $this->alerter->send("{$run->server->name} didn't start", $error);
+                }
             });
     }
 

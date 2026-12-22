@@ -16,6 +16,7 @@ final readonly class InstallPlan
      * @param  list<Download>  $downloads
      * @param  string  $description  e.g. "Paper 26.3 (build 258)", printed in the run's log
      * @param  string|null  $fabricLoader  the Fabric loader version, when the installer runs
+     * @param  int|null  $build  the Paper build (#6115)
      */
     public function __construct(
         public Software $software,
@@ -23,6 +24,7 @@ final readonly class InstallPlan
         public string $description,
         public array $downloads,
         public ?string $fabricLoader = null,
+        public ?int $build = null,
     ) {
         if (! $software->installs()) {
             throw new InvalidArgumentException('Custom servers have nothing to install.');

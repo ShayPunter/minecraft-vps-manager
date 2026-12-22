@@ -114,6 +114,31 @@ class FakeModrinth implements ModrinthSource
         );
     }
 
+    /**
+     * By the hash's first character: a = that file is for the version, b = the mod has another
+     * file for it, c = it has none, anything else = not on Modrinth.
+     */
+    public function fabricMods(array $sha512s, string $minecraftVersion): array
+    {
+        $this->guard();
+        $result = [];
+
+        foreach ($sha512s as $hash) {
+            $status = match ($hash[0] ?? '') {
+                'a' => 'ok',
+                'b' => 'replace',
+                'c' => 'none',
+                default => null,
+            };
+
+            if ($status !== null) {
+                $result[$hash] = $status;
+            }
+        }
+
+        return $result;
+    }
+
     private function guard(): void
     {
         $fail = $this->cache->get(self::FAIL_KEY);

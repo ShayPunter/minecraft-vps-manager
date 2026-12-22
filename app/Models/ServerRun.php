@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\RunStatus;
+use App\Enums\UpdateState;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -45,6 +46,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $dns_name the name it pointed at the VPS
  * @property string|null $dns_error why the name couldn't be set (the IP still works)
  * @property string|null $log_token_hash SHA-256 of the token this run's log shipper posts with (#5367)
+ * @property string|null $update_to the version this run updates the server to (#6115), copied from the server at Start
+ * @property int|null $update_java_version the Java its VPS gets for that
+ * @property int|null $install_build the Paper build this run installed
+ * @property UpdateState|null $update_state how far that update is
+ * @property bool $maintenance "Update now": players can't join, and it stops by itself once updated
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  * @property-read Server $server
@@ -81,6 +87,15 @@ class ServerRun extends Model
     public function starter(): BelongsTo
     {
         return $this->belongsTo(User::class, 'started_by');
+    }
+
+    /**
+     * An update (#6115) that hasn't reached "Done" yet: until then nothing on the VPS may be
+     * saved, whatever ends the run.
+     */
+    public function isUnprovenUpdate(): bool
+    {
+        return in_array($this->update_state, [UpdateState::Waiting, UpdateState::Installing], true);
     }
 
     /**
@@ -139,6 +154,10 @@ class ServerRun extends Model
             'prepared_at' => 'datetime',
             'world_archive_id' => 'integer',
             'saved_world_archive_id' => 'integer',
+            'update_java_version' => 'integer',
+            'install_build' => 'integer',
+            'update_state' => UpdateState::class,
+            'maintenance' => 'boolean',
         ];
     }
 }

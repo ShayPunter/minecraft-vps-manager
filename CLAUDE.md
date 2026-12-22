@@ -501,7 +501,7 @@ a real paste would use the machine's clipboard.
   compares `sha1sum`/`sha256sum` (exit 24, file removed), Fabric then runs
   `java -jar fabric-installer.jar server -mcversion V -loader L -dir $DIR` (it downloads the
   loader libraries from Fabric's Maven itself; exit 25 without `fabric-server-launch.jar`).
-  The first stop saves the folder, so nothing reinstalls. Modpacks (#5352): see below. Checked for real (Nov 22) against
+  The first stop saves the folder, so nothing reinstalls (updates: #6115 below). Modpacks (#5352): see below. Checked for real (Nov 22) against
   the live APIs in an `ubuntu:24.04` container (openjdk-25-jre-headless from noble, stubbed
   systemctl/cloud-init, start script run as the minecraft user): Vanilla 26.3, Paper 26.3
   build 258 and Fabric 26.3 (loader 0.20.1) each reached "Done" and answered
@@ -596,6 +596,36 @@ a real paste would use the machine's clipboard.
   didn't apply"). The form warns while typing, and prepare.sh logs "Whitelist on: N players"
   or "… white-list isn't true …: anyone can join". `ServerFilesApplyScriptTest` runs the
   apply step with real `sh` in a temp folder (Git Bash's sh locally).
+- Safe version updates (#6115, `App\Servers\VersionUpdates`; page part `VersionUpdate.vue`,
+  under Software): Vanilla/Paper/Fabric servers with a saved world. `servers.updating_to` +
+  `update_java_version` = queued; `start()` copies them to the run (`update_to`,
+  `update_java_version`, `update_state` = `App\Enums\UpdateState`), so its VPS gets the new
+  Java and later clicks don't change a run. `prepare()` pins the current archive
+  (`Archives::prune()` skips `pinned_at`) with what a rollback restores, and prepare.sh puts
+  the new jar (Fabric: launcher + libraries) on top of the unpacked world
+  (`prepareFiles(upgrade: true)`). An open port isn't success (Minecraft opens it before it
+  loads the world): `finishUpdateBoot()` reads the journal over SSH and wants "Done" since the
+  last start and no cause `RunLog::explain()` knows. **The server only moves to the new version
+  in `saveWorld()`, in the same save as its new current archive**, so any earlier end leaves
+  version, Java and world as they were (`closeUpdate()`: drops the update, one alert unless
+  someone stopped it by hand; a run that never got a VPS keeps it queued). `stop()` never
+  saves an update that hasn't said "Done" (`ServerRun::isUnprovenUpdate()`). One rollback
+  point per server: the next saved update unpins the older one.
+  "Update now" = `start(maintenance: true)`: prepare.sh drops Minecraft's port with
+  iptables/ip6tables (exit 28 = no firewall, no start), no DNS, and it stops itself (reason
+  `update`) once "Done". Paper builds: `minecraft_build` (null = installed before #6115),
+  `VersionSource::latestBuild()`. Once a stop saved the world (`Server::versionIsLocked()`)
+  the form's version is read-only; an uploaded world's stays editable. Fabric: save.sh lists
+  `mods/*.jar` as `mvmmod <sha512> <base64 name>` (`world_archives.mods`, null until the first
+  stop after #6115) and `ModrinthSource::fabricMods()` asks Modrinth's `/version_files` and
+  `/version_files/update`; a warning only. The old version's `versions/`, `libraries/` and
+  `cache/` files stay in the folder (~110 MB per Paper update).
+  Checked for real (Dec 22) with the app's own scripts in `ubuntu:24.04` (real Paper jars,
+  real sshd as storage, `systemctl`/`cloud-init` stubbed, `--cap-add NET_ADMIN`): Paper 1.21.11
+  build 133 → 26.3 build 277 on a small world reached "Done", another container couldn't open
+  the port while loopback could, the plugin's config stayed, and the pinned archive started
+  1.21.11 again. Fabric and Vanilla updates and systemd itself weren't tried for real.
+  E2E: `version-update.spec` (slug `broken-update` fails every update in the fake shell).
 - DNS names (#5338, `App\Dns`): Admin → DNS (`DnsController`, `DnsSetting`, one row: domain,
   Cloudflare zone id, `api_token` encrypted + `$hidden`). Only `/zones/{id}/dns_records` is
   called, so an "Edit zone DNS" token for one zone is enough (no Zone Read for `/zones`).
