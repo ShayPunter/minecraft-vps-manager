@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { Form, Head, Link, router, usePage } from '@inertiajs/vue3';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import {
+    computed,
+    defineAsyncComponent,
+    onMounted,
+    onUnmounted,
+    ref,
+    watch,
+} from 'vue';
 import { useDirectUpload } from '@/composables/useDirectUpload';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
@@ -23,6 +30,11 @@ import type {
     ServerUpdate,
     SoftwareOptions,
 } from '@/types/servers';
+
+// Its own chunk (#6116): it's only fetched when its section is opened.
+const FileManager = defineAsyncComponent(
+    () => import('@/components/admin/FileManager.vue'),
+);
 
 const props = defineProps<{
     server: ServerDefinition;
@@ -52,6 +64,8 @@ const props = defineProps<{
         }[];
         storageProblem: string | null;
         running: boolean;
+        // How many file manager changes wait for the next start (#6116).
+        fileChanges: number;
         uploadMaxMb: number;
         // What a browser upload can carry through Cloudflare (#6092 follow-up).
         browserUploadMaxMb: number;
@@ -94,6 +108,7 @@ type SectionKey =
     | 'properties'
     | 'players'
     | 'files'
+    | 'manager'
     | 'world';
 
 const sections: { key: SectionKey; title: string; description: string }[] = [
@@ -129,8 +144,14 @@ const sections: { key: SectionKey; title: string; description: string }[] = [
     },
     {
         key: 'files',
-        title: 'Files',
+        title: 'Start files',
         description: 'run.sh and user_jvm_args.txt.',
+    },
+    {
+        key: 'manager',
+        title: 'File manager',
+        description:
+            "The saved world's files, while the server is stopped. Changes wait here and go in on the next start.",
     },
     {
         key: 'world',
@@ -186,7 +207,13 @@ const section = ref<SectionKey>('general');
 const current = computed(
     () => sections.find((item) => item.key === section.value) ?? sections[0],
 );
-const isFormSection = computed(() => section.value !== 'world');
+const isFormSection = computed(
+    () => section.value !== 'world' && section.value !== 'manager',
+);
+
+// Kept once opened, so switching sections doesn't lose what's being typed in it.
+const managerOpened = ref(false);
+watch(section, (key) => (managerOpened.value ||= key === 'manager'));
 
 // Sections with a field error from the last save.
 const sectionsWithErrors = computed(() => {
@@ -407,6 +434,16 @@ defineOptions({
                     >
                         {{ item.title }}
                         <span
+                            v-if="
+                                item.key === 'manager' &&
+                                props.world.fileChanges > 0 &&
+                                !managerOpened
+                            "
+                            class="ml-auto rounded bg-muted px-1.5 text-xs"
+                            >{{ props.world.fileChanges }}
+                            <span class="sr-only">changes waiting</span></span
+                        >
+                        <span
                             v-if="sectionsWithErrors.has(item.key)"
                             class="ml-auto size-2 rounded-full bg-destructive"
                             aria-label="has an error"
@@ -517,6 +554,13 @@ defineOptions({
                         >
                     </Form>
                 </section>
+
+                <FileManager
+                    v-if="managerOpened"
+                    v-show="section === 'manager'"
+                    :slug="props.server.slug"
+                    :max-upload-mb="props.world.browserUploadMaxMb"
+                />
 
                 <section
                     v-show="section === 'world'"

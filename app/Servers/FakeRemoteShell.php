@@ -86,7 +86,7 @@ class FakeRemoteShell implements RemoteShell
         }
 
         if (preg_match('#^'.preg_quote(WorldSync::SAVE_COMMAND, '#')." '([^']+)'$#", $command, $m) === 1) {
-            return $this->save($m[1], $state['empty_world'], $state['mods']);
+            return $this->save($m[1], $state['empty_world'], $state['mods'], $this->changedFiles($host, $state['files']));
         }
 
         return new ShellResult(0, "result=success\n");
@@ -273,15 +273,43 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
-     * @param  array<string, string>|null  $mods
+     * What the file manager's changes (#6116) in the last prepare.sh leave behind, like the real
+     * script would: path => contents, false for something deleted. A folder ends in "/".
+     *
+     * @param  list<array{host: string, path: string, contents: string, mode: int}>  $files
+     * @return array<string, string|false>
      */
-    private function save(string $path, bool $empty, ?array $mods): ShellResult
+    private function changedFiles(string $host, array $files): array
+    {
+        preg_match_all("/^change_(write|upload|folder|delete) (?:(\\d+) )?(?:'([^']+)' \\d+ [0-9a-f]{64} )?'((?:[^'\\n]|'\\\\'')+)'$/m", (string) $this->lastPrepareScript($host, $files), $calls, PREG_SET_ORDER);
+        $contents = array_column($files, 'contents', 'path');
+        $changed = [];
+
+        foreach ($calls as [, $what, $id, $stored, $path]) {
+            $path = str_replace("'\\''", "'", $path);
+
+            $changed[$what === 'folder' ? $path.'/' : $path] = match ($what) {
+                'write' => $contents[FileChanges::DIR.'/'.$id] ?? '',
+                'upload' => (string) app(WorldStorage::class)->disk()->get($stored),
+                'folder' => '',
+                'delete' => false,
+            };
+        }
+
+        return $changed;
+    }
+
+    /**
+     * @param  array<string, string>|null  $mods
+     * @param  array<string, string|false>  $changed
+     */
+    private function save(string $path, bool $empty, ?array $mods, array $changed): ShellResult
     {
         if ($empty) {
             return new ShellResult(0, "empty=1\n");
         }
 
-        $bytes = $this->fakeWorldZip();
+        $bytes = $this->fakeWorldZip($changed);
         app(WorldStorage::class)->disk()->put($path, $bytes);
 
         // Like save.sh, it reports the world's server.properties as saved (#5377).
@@ -290,13 +318,27 @@ class FakeRemoteShell implements RemoteShell
             .'size='.strlen($bytes).' sha256='.hash('sha256', $bytes)."\n");
     }
 
-    private function fakeWorldZip(): string
+    /**
+     * @param  array<string, string|false>  $changed
+     */
+    private function fakeWorldZip(array $changed): string
     {
         $file = tempnam(sys_get_temp_dir(), 'mvm-fake-save');
         $zip = new ZipArchive;
         $zip->open($file, ZipArchive::CREATE | ZipArchive::OVERWRITE);
         $zip->addFromString('world/level.dat', 'saved by the fake VPS at '.now()->toIso8601String());
         $zip->addFromString('server.properties', self::SAVED_PROPERTIES);
+
+        foreach ($changed as $name => $contents) {
+            if ($contents === false) {
+                $zip->deleteName($name);
+            } elseif (str_ends_with($name, '/')) {
+                $zip->addEmptyDir($name);
+            } else {
+                $zip->addFromString($name, $contents);
+            }
+        }
+
         $zip->close();
         $bytes = (string) file_get_contents($file);
         @unlink($file);

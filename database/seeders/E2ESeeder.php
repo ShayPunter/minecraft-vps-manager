@@ -170,6 +170,13 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
+
+        // file-manager.spec (#6116), its own admin for Fortify's login limit.
+        User::factory()->admin()->create([
+            'name' => 'Fia Files',
+            'email' => 'files-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

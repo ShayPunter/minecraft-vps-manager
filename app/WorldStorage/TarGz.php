@@ -95,6 +95,43 @@ final class TarGz
     }
 
     /**
+     * Every entry, in ZipDirectory's shape (#6116); `at` is its number, for fileAt().
+     *
+     * @return list<array{name: string, dir: bool, size: int, at: int, packed: int, method: int, crc: int}>
+     *
+     * @throws UnsafeArchive
+     */
+    public static function entries(string $path): array
+    {
+        $entries = [];
+
+        self::walk($path, function (string $name, string $type, int $size) use (&$entries): void {
+            $entries[] = ['name' => $name, 'dir' => $type === 'dir', 'size' => $size, 'at' => count($entries), 'packed' => 0, 'method' => 0, 'crc' => 0];
+        });
+
+        return $entries;
+    }
+
+    /**
+     * The contents of the entry with this number in entries(). Only for small files.
+     *
+     * @throws UnsafeArchive
+     */
+    public static function fileAt(string $path, int $number): string
+    {
+        $contents = null;
+        $i = 0;
+
+        self::walk($path, function (string $name, string $type, int $size, \Closure $read) use (&$contents, &$i, $number): void {
+            if ($i++ === $number) {
+                $contents = $read();
+            }
+        });
+
+        return $contents ?? throw new UnsafeArchive('That file is gone from the saved world.');
+    }
+
+    /**
      * Calls $entry(name, type, size, read) for each entry; type is file, dir, link or other,
      * and read() returns the entry's data (only call it for small files).
      *
