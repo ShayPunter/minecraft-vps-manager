@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\WorldStorage;
 
+use App\WorldStorage\RangeReader;
 use App\WorldStorage\StorageSettings;
 use App\WorldStorage\WorldStorage;
 use Tests\TestCase;
@@ -64,6 +65,30 @@ class SftpIntegrationTest extends TestCase
 
         $disk->delete('it-test/world.tar.gz');
         $this->assertFalse($disk->exists('it-test/world.tar.gz'));
+    }
+
+    public function test_a_part_of_a_file_is_read_on_its_own(): void
+    {
+        // The file manager (#6116) looks into a saved world this way.
+        $storage = $this->storage();
+        $settings = $this->settings()->withHostKey($storage->test($this->settings(), null, false)->hostKey);
+        $path = 'it-test/ranges-'.bin2hex(random_bytes(4)).'.zip';
+        $bytes = random_bytes(400_000);
+        $storage->disk($settings)->put($path, $bytes);
+
+        try {
+            $read = (new RangeReader($storage))->open($settings, $path);
+
+            $this->assertSame(substr($bytes, 0, 30), $read(0, 30));
+            $this->assertSame(substr($bytes, 123_456, 100_000), $read(123_456, 100_000));
+            $this->assertSame(substr($bytes, -22), $read(400_000 - 22, 22));
+            $this->assertSame('', $read(0, 0));
+
+            $this->expectException(\RuntimeException::class);
+            $read(400_000 - 10, 20);
+        } finally {
+            $storage->disk($settings)->delete($path);
+        }
     }
 
     public function test_another_host_key_is_refused(): void

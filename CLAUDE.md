@@ -212,8 +212,8 @@ a real paste would use the machine's clipboard.
   E2E's `server-types.spec` signs in as `catalog-admin@example.com` (Fortify's login limit).
 - The welcome page has no app layout, so it mounts its own `<Toaster />`.
 - Server edit page sections (Shay, Nov 28: "hard to navigate"): a side menu like Settings
-  (General, Machine, Software, Address, server.properties, Players, Files, World, plus a
-  Log link), one section shown at a time. The form sections are all the one server form
+  (General, Machine, Software, Address, server.properties, Players, Start files (key
+  `files`), File manager (key `manager`), World, plus a Log link), one section shown at a time. The form sections are all the one server form
   (`ServerFields` / `ServerConfigFields` take a `section` prop and `v-show` their groups;
   the create page passes none and shows everything), so Save keeps every field. The open
   section is in the URL hash and `sessionStorage` (`mvm:server-section:<slug>`), so a save
@@ -626,6 +626,30 @@ a real paste would use the machine's clipboard.
   the port while loopback could, the plugin's config stayed, and the pinned archive started
   1.21.11 again. Fabric and Vanilla updates and systemd itself weren't tried for real.
   E2E: `version-update.spec` (slug `broken-update` fails every update in the fake shell).
+- File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
+  server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
+  `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged
+  reads through `RangeReader` (SFTP and S3; FTP can't, so the page says so). A tar.gz up to
+  200 MB is copied to a temp file for a moment, a bigger one refused. Paths are the server
+  folder's (the single-folder rule applied); the list is cached an hour per archive when it's
+  under 1 MB packed. **The archive never changes**: every edit is a `server_file_changes` row
+  (`App\Enums\FileAction`: write, upload, delete, folder), applied in id order. Uploads go to
+  `<slug>/pending/*.bin` on world storage. prepare.sh runs `FileChanges::script()` after the
+  unpack and before an update's jar, the heap lines and `applyScript()`, so those win
+  (`FileManager::note()` says it per file); texts and S3 links go over SFTP into
+  `/root/.mvm/changes`, exit 29 = a change can't be applied, nothing starts.
+  Rows aren't dropped when the start has prepared but when that run's stop has **saved**
+  (`markApplied()` in `prepare()`, `settle()` in `saveWorld()`), so a start that crashes later or
+  "Delete without saving" loses no edits. A file can't take the place of a folder in the
+  archive even while its delete is pending, so discarding any one change never makes the rest
+  impossible. The JSON routes answer 200 with `error`; the body is read raw (TrimStrings would
+  eat a file's last newline). At most 200 changes, texts to 256 KB, uploads to the browser limit.
+  `FakeRemoteShell`'s save holds what the changes in the last prepare.sh leave.
+  Checked for real (Dec 22) with the app's own code and scripts: `atmoz/sftp` and `s3mock` as
+  storage, an Info-ZIP world of 40 MB (names with spaces and umlauts), prepare.sh in
+  `ubuntu:24.04` (`systemctl`/`cloud-init`/`java` stubbed). A real provider, a real VPS and a
+  zip over 4 GB weren't tried (ZIP64 has a hand-built test).
+  E2E: `file-manager.spec` (`files-admin@example.com`).
 - DNS names (#5338, `App\Dns`): Admin → DNS (`DnsController`, `DnsSetting`, one row: domain,
   Cloudflare zone id, `api_token` encrypted + `$hidden`). Only `/zones/{id}/dns_records` is
   called, so an "Edit zone DNS" token for one zone is enough (no Zone Read for `/zones`).

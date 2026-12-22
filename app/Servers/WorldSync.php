@@ -6,6 +6,7 @@ use App\Minecraft\InstallPlan;
 use App\Minecraft\Packs\PackPlan;
 use App\Minecraft\Software;
 use App\Models\Server;
+use App\Models\ServerFileChange;
 use App\Models\WorldArchive;
 use App\WorldStorage\ArchiveFormat;
 use App\WorldStorage\S3Upload;
@@ -51,11 +52,17 @@ class WorldSync
      *
      * @param  bool  $upgrade  put $install on top of the saved world: a version update (#6115)
      * @param  bool  $closed  nobody can join: "Update now" starts Minecraft with its port shut
+     * @param  list<ServerFileChange>  $changes  the file manager's pending changes (#6116), for a saved world
+     * @param  array<int, string>  $changeUrls  S3: a pre-signed link per uploaded change
      * @return array<string, array{0: string, 1: int}> remote path => [contents, mode]
      */
-    public static function prepareFiles(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, ?string $downloadUrl = null, InstallPlan|PackPlan|null $install = null, bool $upgrade = false, bool $closed = false): array
+    public static function prepareFiles(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, ?string $downloadUrl = null, InstallPlan|PackPlan|null $install = null, bool $upgrade = false, bool $closed = false, array $changes = [], array $changeUrls = []): array
     {
         self::checkSlug($server);
+
+        if ($changes !== [] && $archive === null) {
+            throw new InvalidArgumentException('File changes need a saved world to go on (#6116).');
+        }
 
         if ($upgrade && ($archive === null || ! $install instanceof InstallPlan)) {
             throw new InvalidArgumentException('An update needs a saved world and the version to put on it (#6115).');
@@ -66,8 +73,9 @@ class WorldSync
         }
 
         // The admin's server.properties / whitelist / ops / run.sh changes (#5377).
-        $files = [self::DIR.'/prepare.sh' => [self::prepareScript($server, $archive, $storage, $install, $closed), 0700]]
-            + ServerFiles::overrideFiles($server);
+        $files = [self::DIR.'/prepare.sh' => [self::prepareScript($server, $archive, $storage, $install, $closed, $changes), 0700]]
+            + ServerFiles::overrideFiles($server)
+            + FileChanges::files($changes, $changeUrls);
 
         if ($install instanceof PackPlan && $install->files !== []) {
             // A Modrinth pack's index (#5352): one `<sha512> <url> <path>` line per file.
@@ -518,7 +526,10 @@ class WorldSync
             SH;
     }
 
-    private static function prepareScript(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, InstallPlan|PackPlan|null $install = null, bool $closed = false): string
+    /**
+     * @param  list<ServerFileChange>  $changes
+     */
+    private static function prepareScript(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, InstallPlan|PackPlan|null $install = null, bool $closed = false, array $changes = []): string
     {
         $fetch = match (true) {
             $install instanceof InstallPlan => self::installScript($install, upgrade: $archive !== null),
@@ -581,6 +592,8 @@ class WorldSync
 
                 SH
                 .$report
+                // Before an update's jar and the page's own settings, so those win (#6116).
+                .FileChanges::script($changes, $storage)
                 .$fetch;
         }
 
@@ -732,7 +745,7 @@ class WorldSync
             exec 9>"$M/lock"
             if ! flock -n 9; then echo "Another world setup or save is still running on this VPS."; exit 75; fi
             # The storage login is only here while this script runs.
-            cleanup() { rm -rf "$M/work" "$M/key" "$M/password" "$M/askpass" "$M/curl.conf" "$M/known_hosts" "$M/get.conf" "$M/parts" "$M/complete.conf" "$M/files" "$M/mrfiles"; }
+            cleanup() { rm -rf "$M/work" "$M/key" "$M/password" "$M/askpass" "$M/curl.conf" "$M/known_hosts" "$M/get.conf" "$M/parts" "$M/complete.conf" "$M/files" "$M/changes" "$M/mrfiles"; }
             trap cleanup EXIT
 
             SH;
@@ -955,7 +968,7 @@ class WorldSync
     /**
      * One curl config line: `url = "…"`, with the escapes a double-quoted value takes.
      */
-    private static function curlUrl(string $url): string
+    public static function curlUrl(string $url): string
     {
         if (preg_match('/^https?:\/\/[^\s"\\\\]+$/', $url) !== 1) {
             throw new InvalidArgumentException('Refusing a pre-signed link with spaces, quotes or backslashes.');
@@ -987,7 +1000,7 @@ class WorldSync
     /**
      * Single quotes for sh by hand: escapeshellarg() quotes for the OS PHP runs on.
      */
-    private static function quote(string $value): string
+    public static function quote(string $value): string
     {
         return "'".str_replace("'", "'\\''", $value)."'";
     }

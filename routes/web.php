@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\DnsController;
 use App\Http\Controllers\Admin\ModrinthController;
 use App\Http\Controllers\Admin\ServerController;
+use App\Http\Controllers\Admin\ServerFileController;
 use App\Http\Controllers\Admin\ServerLogController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\VersionUpdateController;
@@ -89,6 +90,18 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         // Each run's log (#5367).
         Route::get('servers/{server}/log', [ServerLogController::class, 'show'])->name('servers.log');
         Route::get('servers/{server}/log/lines', [ServerLogController::class, 'lines'])->name('servers.log.lines');
+
+        // A stopped server's files (#6116). Reading them asks world storage, so it's throttled.
+        Route::prefix('servers/{server}/files')->name('servers.files.')->middleware('throttle:240,1')->group(function () {
+            Route::get('/', [ServerFileController::class, 'index'])->name('index');
+            Route::get('content', [ServerFileController::class, 'show'])->name('show');
+            Route::put('content', [ServerFileController::class, 'update'])->name('update');
+            Route::post('upload', [ServerFileController::class, 'upload'])->name('upload');
+            Route::post('folder', [ServerFileController::class, 'makeFolder'])->name('folder');
+            Route::delete('/', [ServerFileController::class, 'destroy'])->name('destroy');
+            Route::delete('changes/{change?}', [ServerFileController::class, 'discard'])
+                ->where('change', '[0-9]+')->name('discard');
+        });
 
         // World storage (#5288).
         Route::get('world-storage', [WorldStorageController::class, 'edit'])->name('world-storage.edit');

@@ -11,7 +11,9 @@ use App\Minecraft\Software;
 use App\Minecraft\VersionSource;
 use App\Minecraft\VersionSourceException;
 use App\Models\Server;
+use App\Models\ServerFileChange;
 use App\Models\WorldArchive;
+use App\Servers\FileManager;
 use App\Servers\GuestStarts;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
@@ -120,6 +122,7 @@ class ServerController extends Controller
                     ])->all(),
                 'storageProblem' => $storageProblem,
                 'running' => $server->activeRun()->exists(),
+                'fileChanges' => ServerFileChange::query()->where('server_id', $server->id)->count(),
                 'uploadMaxMb' => (int) config('world_storage.upload_max_mb'),
                 'browserUploadMaxMb' => min((int) config('world_storage.upload_max_mb'), (int) config('world_storage.browser_upload_max_mb')),
                 // S3 storage (#6093): the browser uploads straight to the bucket instead.
@@ -250,7 +253,7 @@ class ServerController extends Controller
     /**
      * The saved worlds stay on the storage server unless `delete_archives` is ticked (#5288).
      */
-    public function destroy(Request $request, Server $server, Archives $archives): RedirectResponse
+    public function destroy(Request $request, Server $server, Archives $archives, FileManager $files): RedirectResponse
     {
         if ($server->activeRun()->exists()) {
             Inertia::flash('toast', ['type' => 'error', 'message' => "Stop {$server->name} before deleting it."]);
@@ -282,6 +285,7 @@ class ServerController extends Controller
         }
 
         Log::info('Server deleted', ['server' => $server->slug, 'archives_deleted' => $request->boolean('delete_archives'), 'by' => $request->user()?->id]);
+        $files->forget($server);
         $server->delete();
 
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);

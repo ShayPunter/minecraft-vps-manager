@@ -69,6 +69,7 @@ class ServerLauncher
         private readonly RunLog $log,
         private readonly VersionSource $versions,
         private readonly ModrinthSource $modrinth,
+        private readonly FileManager $files,
     ) {}
 
     /**
@@ -770,11 +771,21 @@ class ServerLauncher
         }
 
         $downloadUrl = null;
+        // The file manager's edits (#6116) go on the unpacked world.
+        $changes = $archive !== null ? $this->files->changes($server) : [];
+        $changeUrls = [];
 
         if ($archive !== null && $storage !== null && $storage->isS3()) {
             try {
                 // S3 (#5347): a link to this one archive, valid a little longer than the job.
-                $downloadUrl = $this->s3->downloadUrl($storage, $archive->path, $server->prepareTimeoutSeconds(false) + 600);
+                $linkSeconds = $server->prepareTimeoutSeconds(false) + 600;
+                $downloadUrl = $this->s3->downloadUrl($storage, $archive->path, $linkSeconds);
+
+                foreach ($changes as $change) {
+                    if ($change->storage_path !== null) {
+                        $changeUrls[$change->id] = $this->s3->downloadUrl($storage, $change->storage_path, $linkSeconds);
+                    }
+                }
             } catch (Throwable $e) {
                 Log::info("Run {$run->id}: couldn't sign the world download link, trying again: {$e->getMessage()}");
                 $this->retryPrepare($run);
@@ -826,7 +837,7 @@ class ServerLauncher
         $shipper = RunLog::shipperFiles($server, $run, $this->log->issueToken($run));
 
         try {
-            $this->shell->putFiles($run->ipv4, WorldSync::prepareFiles($server, $archive, $storage, $downloadUrl, $install, upgrade: $run->update_to !== null, closed: $run->maintenance) + $shipper, $run->ssh_private_key, $run->ssh_host_key);
+            $this->shell->putFiles($run->ipv4, WorldSync::prepareFiles($server, $archive, $storage, $downloadUrl, $install, upgrade: $run->update_to !== null, closed: $run->maintenance, changes: $changes, changeUrls: $changeUrls) + $shipper, $run->ssh_private_key, $run->ssh_host_key);
             $timeout = $server->prepareTimeoutSeconds($install instanceof PackPlan);
             $result = $this->shell->run($run->ipv4, WorldSync::PREPARE_COMMAND, $timeout, $run->ssh_private_key, $run->ssh_host_key);
         } catch (RemoteShellException $e) {
@@ -850,6 +861,9 @@ class ServerLauncher
 
             return;
         }
+
+        // They're dropped once this run has saved the world with them in (#6116).
+        $this->files->markApplied($run, $changes);
 
         // An import's first start (#6092): the VPS checked the zip and worked out its hash.
         if ($archive !== null && ! $archive->isChecked() && preg_match('/^world_sha256=([0-9a-f]{64})$/m', $result->output, $m) === 1) {
@@ -1014,6 +1028,7 @@ class ServerLauncher
         $archive = $this->archives->record($server, $path, $saved['size'], $saved['sha256'], 'save', $run, files: $saved['files'], mods: ServerFiles::modsFromSaveOutput($result->output));
         $run->saved_world_archive_id = $archive->id;
         $run->save();
+        $this->files->settle($run);
 
         Log::info('World saved', ['server' => $server->slug, 'run' => $run->id, 'archive' => $archive->id, 'size' => $saved['size']]);
 

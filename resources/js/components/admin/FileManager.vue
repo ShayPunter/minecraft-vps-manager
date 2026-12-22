@@ -1,0 +1,562 @@
+<script setup lang="ts">
+import { File as FileIcon, Folder, Trash2 } from '@lucide/vue';
+import { computed, onMounted, ref } from 'vue';
+import ServerFileController from '@/actions/App/Http/Controllers/Admin/ServerFileController';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+
+// A stopped server's files (#6116). Nothing here changes the saved world: every edit is a
+// pending change that the next start puts on it. All calls are fetch() and answer 200 with
+// `error` when something can't be done.
+
+const props = defineProps<{ slug: string; maxUploadMb: number }>();
+
+type Entry = {
+    name: string;
+    path: string;
+    folder: boolean;
+    size: number | null;
+    change: 'new' | 'changed' | null;
+    usable: boolean;
+};
+type Pending = {
+    list: {
+        id: number;
+        action: 'write' | 'upload' | 'delete' | 'folder';
+        path: string;
+        size: number | null;
+        by: string | null;
+        at: string | null;
+    }[];
+    applied: boolean;
+    other_world: boolean;
+};
+type Answer = {
+    error?: string;
+    pending?: Pending;
+    folder?: string;
+    entries?: Entry[];
+    path?: string;
+    contents?: string;
+    note?: string | null;
+};
+
+const folder = ref('');
+const entries = ref<Entry[] | null>(null);
+const pending = ref<Pending | null>(null);
+const error = ref<string | null>(null);
+const status = ref<string | null>(null);
+const busy = ref(false);
+
+const editor = ref<{
+    path: string;
+    text: string;
+    original: string;
+    // A textarea turns CRLF into LF: put them back on save.
+    crlf: boolean;
+    note: string | null;
+} | null>(null);
+const changed = computed(
+    () => editor.value !== null && editor.value.text !== editor.value.original,
+);
+
+const crumbs = computed(() => {
+    const parts = folder.value === '' ? [] : folder.value.split('/');
+
+    return parts.map((name, i) => ({
+        name,
+        path: parts.slice(0, i + 1).join('/'),
+    }));
+});
+
+const verbs = {
+    write: 'Edit',
+    upload: 'Upload',
+    delete: 'Delete',
+    folder: 'New folder',
+};
+
+function xsrfToken(): string {
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+/** Null when it was refused or failed; `error` then says why. */
+async function call(
+    route: { url: string; method: string },
+    body?: FormData | Record<string, string>,
+): Promise<Answer | null> {
+    busy.value = true;
+    error.value = null;
+
+    try {
+        const isForm = body instanceof FormData;
+        const response = await fetch(route.url, {
+            method: route.method.toUpperCase(),
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-XSRF-TOKEN': xsrfToken(),
+                ...(body && !isForm
+                    ? { 'Content-Type': 'application/json' }
+                    : {}),
+            },
+            body: isForm ? body : body ? JSON.stringify(body) : undefined,
+        });
+
+        if (!response.ok) {
+            error.value =
+                response.status === 401 || response.status === 419
+                    ? 'You were signed out. Reload the page and sign in again.'
+                    : `The app answered ${response.status}. Try again.`;
+
+            return null;
+        }
+
+        const answer = (await response.json()) as Answer;
+        pending.value = answer.pending ?? pending.value;
+
+        if (answer.error !== undefined) {
+            error.value = answer.error;
+
+            return null;
+        }
+
+        return answer;
+    } catch {
+        error.value =
+            "The app couldn't be reached (the connection dropped, or an upload was too big).";
+
+        return null;
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function open(path: string): Promise<void> {
+    const answer = await call(
+        ServerFileController.index(props.slug, { query: { folder: path } }),
+    );
+
+    if (answer?.entries) {
+        folder.value = answer.folder ?? '';
+        entries.value = answer.entries;
+    }
+}
+
+/** After a change: show the folder again, keeping an error the change left. */
+async function refresh(): Promise<void> {
+    const kept = error.value;
+    await open(folder.value);
+
+    // The open folder can be gone, e.g. when the change that made it was discarded.
+    if (error.value !== null && folder.value !== '') {
+        await open('');
+    }
+
+    error.value = kept ?? error.value;
+}
+
+async function edit(path: string): Promise<void> {
+    status.value = null;
+    const answer = await call(
+        ServerFileController.show(props.slug, { query: { path } }),
+    );
+
+    if (answer?.contents !== undefined) {
+        const text = answer.contents.replaceAll('\r\n', '\n');
+        editor.value = {
+            path,
+            text,
+            original: text,
+            crlf: text !== answer.contents,
+            note: answer.note ?? null,
+        };
+    }
+}
+
+async function save(): Promise<void> {
+    const file = editor.value;
+
+    if (!file) {
+        return;
+    }
+
+    const saved = await call(ServerFileController.update(props.slug), {
+        path: file.path,
+        contents: file.crlf ? file.text.replaceAll('\n', '\r\n') : file.text,
+    });
+
+    if (saved) {
+        editor.value = null;
+        status.value = `Saved ${file.path}. It goes in on the next start.`;
+        await refresh();
+    }
+}
+
+const picker = ref<HTMLInputElement | null>(null);
+const uploading = ref<string | null>(null);
+
+async function upload(): Promise<void> {
+    const files = [...(picker.value?.files ?? [])];
+    let done = 0;
+    status.value = null;
+
+    for (const file of files) {
+        if (file.size > props.maxUploadMb * 1024 * 1024) {
+            error.value = `${file.name} is over the ${props.maxUploadMb} MB limit.`;
+            break;
+        }
+
+        const form = new FormData();
+        form.append('folder', folder.value);
+        form.append('file', file);
+        uploading.value = file.name;
+
+        if (!(await call(ServerFileController.upload(props.slug), form))) {
+            break;
+        }
+
+        done++;
+    }
+
+    uploading.value = null;
+
+    if (picker.value) {
+        picker.value.value = '';
+    }
+
+    if (done > 0) {
+        status.value = `Uploaded ${done === 1 ? files[0].name : `${done} files`}. Goes in on the next start.`;
+        await refresh();
+    }
+}
+
+const newFolder = ref('');
+
+async function makeFolder(): Promise<void> {
+    const name = newFolder.value.trim();
+    status.value = null;
+
+    if (name === '') {
+        return;
+    }
+
+    const path = folder.value === '' ? name : `${folder.value}/${name}`;
+
+    if (await call(ServerFileController.makeFolder(props.slug), { path })) {
+        newFolder.value = '';
+        await refresh();
+    }
+}
+
+async function remove(path: string): Promise<void> {
+    status.value = null;
+
+    if (await call(ServerFileController.destroy(props.slug), { path })) {
+        await refresh();
+    }
+}
+
+async function discard(id?: number): Promise<void> {
+    status.value = null;
+    await call(
+        ServerFileController.discard(
+            id === undefined
+                ? { server: props.slug }
+                : { server: props.slug, change: id },
+        ),
+    );
+    await refresh();
+}
+
+function formatSize(bytes: number): string {
+    if (bytes >= 1024 ** 3) {
+        return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+    }
+
+    if (bytes >= 1024 ** 2) {
+        return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+    }
+
+    return bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`;
+}
+
+onMounted(() => open(''));
+</script>
+
+<template>
+    <section class="space-y-4" data-test="file-manager">
+        <p
+            v-if="error"
+            class="text-sm text-destructive"
+            role="alert"
+            data-test="files-error"
+        >
+            {{ error }}
+        </p>
+        <p v-if="status" class="text-sm" role="status" data-test="files-status">
+            {{ status }}
+        </p>
+
+        <form
+            v-if="editor"
+            class="space-y-3"
+            data-test="file-editor"
+            @submit.prevent="save"
+        >
+            <Label for="file-contents" class="font-mono break-all">{{
+                editor.path
+            }}</Label>
+            <p
+                v-if="editor.note"
+                class="text-sm text-muted-foreground"
+                data-test="file-note"
+            >
+                {{ editor.note }}
+            </p>
+            <textarea
+                id="file-contents"
+                v-model="editor.text"
+                rows="22"
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30"
+            />
+            <div class="flex gap-2">
+                <Button type="submit" :disabled="busy || !changed"
+                    >Save file</Button
+                >
+                <Button
+                    type="button"
+                    variant="ghost"
+                    :disabled="busy"
+                    @click="editor = null"
+                    >{{ changed ? 'Close without saving' : 'Close' }}</Button
+                >
+            </div>
+        </form>
+
+        <template v-else-if="entries">
+            <nav
+                class="flex flex-wrap items-center gap-1 text-sm"
+                aria-label="Folder"
+                data-test="file-crumbs"
+            >
+                <button
+                    type="button"
+                    class="rounded underline-offset-4 hover:underline"
+                    :aria-current="folder === '' ? 'page' : undefined"
+                    @click="open('')"
+                >
+                    Server folder
+                </button>
+                <template v-for="crumb in crumbs" :key="crumb.path">
+                    <span aria-hidden="true" class="text-muted-foreground"
+                        >/</span
+                    >
+                    <button
+                        type="button"
+                        class="rounded break-all underline-offset-4 hover:underline"
+                        :aria-current="
+                            folder === crumb.path ? 'page' : undefined
+                        "
+                        @click="open(crumb.path)"
+                    >
+                        {{ crumb.name }}
+                    </button>
+                </template>
+            </nav>
+
+            <p
+                v-if="entries.length === 0"
+                class="text-sm text-muted-foreground"
+            >
+                This folder is empty.
+            </p>
+            <ul
+                v-else
+                class="divide-y rounded-xl border"
+                :aria-busy="busy"
+                data-test="files"
+            >
+                <li
+                    v-for="entry in entries"
+                    :key="entry.path"
+                    class="flex items-center gap-2 px-3 py-1.5 text-sm"
+                    :data-path="entry.path"
+                >
+                    <Folder
+                        v-if="entry.folder"
+                        class="size-4 shrink-0"
+                        aria-hidden="true"
+                    />
+                    <FileIcon
+                        v-else
+                        class="size-4 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                    />
+                    <button
+                        type="button"
+                        class="min-w-0 rounded text-left font-mono text-xs break-all underline-offset-4 hover:underline disabled:no-underline disabled:opacity-60"
+                        :disabled="busy || !entry.usable"
+                        :title="
+                            entry.usable
+                                ? undefined
+                                : 'This name has characters the file manager can\'t handle.'
+                        "
+                        @click="
+                            entry.folder ? open(entry.path) : edit(entry.path)
+                        "
+                    >
+                        {{ entry.name }}
+                    </button>
+                    <span
+                        v-if="entry.change"
+                        class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs"
+                        >{{ entry.change }}</span
+                    >
+                    <span
+                        class="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
+                        >{{
+                            entry.size === null ? '' : formatSize(entry.size)
+                        }}</span
+                    >
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="size-7 shrink-0"
+                        :disabled="busy || !entry.usable"
+                        :aria-label="`Delete ${entry.name}`"
+                        @click="remove(entry.path)"
+                    >
+                        <Trash2 class="size-4" />
+                    </Button>
+                </li>
+            </ul>
+
+            <div class="flex flex-wrap items-end gap-4">
+                <div>
+                    <input
+                        ref="picker"
+                        type="file"
+                        multiple
+                        class="sr-only"
+                        tabindex="-1"
+                        aria-label="Files to upload into this folder"
+                        @change="upload"
+                    />
+                    <Button
+                        type="button"
+                        variant="outline"
+                        :disabled="busy"
+                        data-test="upload-files"
+                        @click="picker?.click()"
+                        >{{
+                            uploading
+                                ? `Uploading ${uploading}…`
+                                : 'Upload here'
+                        }}</Button
+                    >
+                </div>
+                <form class="flex items-end gap-2" @submit.prevent="makeFolder">
+                    <div class="grid gap-1">
+                        <Label for="new-folder">New folder</Label>
+                        <Input
+                            id="new-folder"
+                            v-model="newFolder"
+                            autocomplete="off"
+                            class="w-44"
+                        />
+                    </div>
+                    <Button
+                        type="submit"
+                        variant="outline"
+                        :disabled="busy || newFolder.trim() === ''"
+                        >Make folder</Button
+                    >
+                </form>
+            </div>
+            <p class="text-sm text-muted-foreground">
+                Text files up to 256 KB open here. Uploads go up to
+                {{ props.maxUploadMb }} MB each and replace a file with the same
+                name.
+            </p>
+        </template>
+        <p v-else-if="busy" class="text-sm text-muted-foreground">
+            Reading the saved world…
+        </p>
+
+        <div
+            v-if="pending && pending.list.length > 0"
+            class="space-y-3 border-t pt-4"
+            data-test="pending-changes"
+        >
+            <h3 class="text-sm font-medium">
+                {{
+                    pending.applied
+                        ? 'In this run'
+                        : `Waiting for the next start (${pending.list.length})`
+                }}
+            </h3>
+            <p class="text-sm text-muted-foreground">
+                <template v-if="pending.applied"
+                    >This run started with these changes. They leave this list
+                    once the stop has saved the world.</template
+                >
+                <template v-else
+                    >The saved world stays as it is until then. If a start
+                    fails, the changes stay here.</template
+                >
+            </p>
+            <p
+                v-if="pending.other_world && !pending.applied"
+                class="text-sm"
+                data-test="other-world"
+            >
+                The current world was replaced after some of these were made.
+                The next start puts them on the new one: discard the ones that
+                don't belong there.
+            </p>
+            <ul class="divide-y rounded-xl border">
+                <li
+                    v-for="change in pending.list"
+                    :key="change.id"
+                    class="flex items-center gap-2 px-3 py-1.5 text-sm"
+                >
+                    <span class="shrink-0 text-muted-foreground">{{
+                        verbs[change.action]
+                    }}</span>
+                    <span class="min-w-0 font-mono text-xs break-all">{{
+                        change.path
+                    }}</span>
+                    <Button
+                        v-if="!pending.applied"
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        class="ml-auto shrink-0"
+                        :disabled="busy"
+                        :aria-label="`Discard: ${verbs[change.action]} ${change.path}`"
+                        @click="discard(change.id)"
+                        >Discard</Button
+                    >
+                </li>
+            </ul>
+            <Button
+                v-if="!pending.applied"
+                type="button"
+                variant="outline"
+                size="sm"
+                :disabled="busy"
+                @click="discard()"
+                >Discard all</Button
+            >
+        </div>
+    </section>
+</template>
