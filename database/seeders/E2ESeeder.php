@@ -198,6 +198,18 @@ class E2ESeeder extends Seeder
             'email' => 'alerts-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // file-conflicts.spec (#6753): two admins with the same file open.
+        User::factory()->admin()->create([
+            'name' => 'Dee Desk',
+            'email' => 'desk-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+        User::factory()->admin()->create([
+            'name' => 'Bea Bureau',
+            'email' => 'bureau-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

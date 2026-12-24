@@ -714,7 +714,12 @@ a real paste would use the machine's clipboard.
   (`IN_USE`, and the same names in the script's `delete`) are refused. Every answer has `run`, and every change sends
   the `run` its page showed: a mismatch (started or stopped since) changes nothing. "Restart Minecraft" is
   `systemctl restart --no-block` and sets `restarting_since`; its log line must not start like CrashGuard's own, or it
-  counts as a crash. `LiveFilesScriptTest` runs the script with real sh (Linux only: GNU find/stat/base64).
+  counts as a crash.
+  Conflicts (#6753): reading a file gives its `version` (SHA-256) and a save sends it back. Under the lock (stopped) or
+  in `SCRIPT`'s `put` right before the `mv` (online, exit 41) anything else there is a `FileConflict`, which names the
+  version there now; "Overwrite" sends that one. An upload to a running server only replaces a file with `replace=1`
+  (#6754). "Discard all" sends the ids the page showed. E2E: `file-conflicts.spec` (two admins).
+  `LiveFilesScriptTest` runs the script with real sh (Linux only: GNU find/stat/base64).
   Checked for real (Dec 24): `SshRemoteShell` from `php:8.4-cli` (128 MB limit, 45 MB peak) to sshd in `ubuntu:24.04`,
   a 95 MB upload with the same SHA-256, links to `/etc` refused. `systemctl` was a stand-in, and no real VPS was tried.
 - Alert webhook (#6545, Admin → Alerts, `AlertController`, `AlertSetting` one row, `App\Servers\AlertWebhook`):
