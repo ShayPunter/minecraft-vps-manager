@@ -33,6 +33,9 @@ was replaced wholesale; it's in git history before #5280 if anyone needs to look
   command then needs `--email` (and `--name` for a new account), and generates and prints a
   password when `--password` is left out (#5299). Every failure ends "Nothing was changed."
   with exit 1. `php artisan app:users` lists id, email and role to check the result.
+- "Where did my world go?": `php artisan app:world-history [slug]` (reads only, safe to paste: no addresses, logins
+  or error text) lists every run and save per server, and the zips in storage no server knows (a deleted
+  server's). `tinker --execute` prints nothing in Forge's Commands panel, so checks on production need a command.
 - Checks, same as CI (`.github/workflows/ci.yml`, one job named **Tests**, the required
   check on `main`): `vendor/bin/pint --test`, `vendor/bin/phpstan analyse --memory-limit=1G`
   (the default 128M crashes a worker), `npm run build` (generates Wayfinder routes in
