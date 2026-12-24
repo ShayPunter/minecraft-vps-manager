@@ -104,6 +104,19 @@ class FakeRemoteShell implements RemoteShell
         return new ShellResult(0, "result=success\n");
     }
 
+    public function stream(string $host, string $command, int $timeoutSeconds, $to, int $maxBytes, ?string $privateKey = null, ?string $hostKey = null): int
+    {
+        $result = $this->run($host, $command, $timeoutSeconds, $privateKey, $hostKey);
+
+        if (strlen($result->output) > $maxBytes) {
+            throw new RemoteShellException("{$host} sent more than it said it would.");
+        }
+
+        fwrite($to, $result->output);
+
+        return $result->exitCode;
+    }
+
     public function putFiles(string $host, array $files, ?string $privateKey = null, ?string $hostKey = null): void
     {
         $state = $this->state();
@@ -367,6 +380,12 @@ class FakeRemoteShell implements RemoteShell
         if ($what === 'read') {
             return isset($files[$path])
                 ? new ShellResult(0, 'ok:'.base64_encode((string) $files[$path])."\n")
+                : new ShellResult(LiveFiles::EXIT_REFUSED, "There is no file {$path}.\n");
+        }
+
+        if ($what === 'get') {
+            return isset($files[$path])
+                ? new ShellResult(0, 'ok:'.strlen((string) $files[$path])."\n".$files[$path])
                 : new ShellResult(LiveFiles::EXIT_REFUSED, "There is no file {$path}.\n");
         }
 

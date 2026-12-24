@@ -73,6 +73,78 @@ class FileManager
         return min((int) config('world_storage.upload_max_mb'), (int) config('world_storage.browser_upload_max_mb'));
     }
 
+    /** The biggest file it sends to the browser (#6765). */
+    public static function maxDownloadMb(): int
+    {
+        return (int) config('world_storage.file_download_max_mb');
+    }
+
+    /**
+     * A file on the app's disk for the browser, made by $fill. It's gone again when that fails.
+     *
+     * @param  Closure(resource): void  $fill
+     */
+    public static function localCopy(Closure $fill): string
+    {
+        $local = tempnam(sys_get_temp_dir(), 'mvm-file');
+        $stream = $local === false ? false : fopen($local, 'wb');
+
+        if ($local === false || $stream === false) {
+            throw new FileRefused('The app couldn\'t make a temporary file for this download.');
+        }
+
+        try {
+            $fill($stream);
+        } catch (Throwable $e) {
+            @unlink($local);
+
+            throw $e;
+        } finally {
+            fclose($stream);
+        }
+
+        return $local;
+    }
+
+    /**
+     * Any file as the next start will leave it, copied to the app's disk: delete it after sending.
+     *
+     * @return string where the copy is
+     *
+     * @throws FileRefused
+     */
+    public function download(Server $server, string $path): string
+    {
+        $path = self::cleanPath($path);
+        $index = $this->index($server);
+        $change = $this->latest($this->changes($server), $path);
+        $size = $change === null ? $index->size($path) : ($change->action->putsFile() ? $change->size : null);
+
+        if ($size === null) {
+            throw new FileRefused("There's no file {$path}.");
+        }
+
+        if ($size > self::maxDownloadMb() * 1024 * 1024) {
+            throw new FileRefused(basename($path).' is too big to download here (the limit is '.self::maxDownloadMb().' MB). It\'s in the whole world\'s download, in the World section.');
+        }
+
+        return self::localCopy(fn ($to) => $this->fromStorage(function () use ($server, $path, $index, $change, $size, $to): void {
+            if ($change?->action === FileAction::Write) {
+                fwrite($to, (string) $change->contents);
+            } elseif ($change !== null) {
+                $from = $this->storage->disk()->readStream((string) $change->storage_path);
+
+                if (! is_resource($from) || stream_copy_to_stream($from, $to) !== $size) {
+                    throw new FileRefused('World storage didn\'t return the whole file. Try again.');
+                }
+
+                fclose($from);
+            } else {
+                $index->copy($path, $this->archive($server), $this->storage, $this->ranges, $to);
+            }
+        }));
+    }
+
     /**
      * A folder as the next start will leave it.
      *

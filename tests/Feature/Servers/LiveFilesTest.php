@@ -239,6 +239,28 @@ class LiveFilesTest extends TestCase
         $this->assertSame("price: 2\n", $this->send('GET', '/content?path=shop.yml')['contents']);
     }
 
+    public function test_a_live_file_can_be_downloaded(): void
+    {
+        $this->upload('shop.jar', "PK\0jar", 'plugins');
+        $this->shell()->forget();
+        $url = '/admin/servers/survival/files/download?path=';
+        $left = glob(sys_get_temp_dir().'/mvm-file*');
+
+        $response = $this->get($url.'plugins/shop.jar')->assertOk()->assertDownload('shop.jar');
+        $this->assertSame("PK\0jar", $response->streamedContent());
+        $this->assertSame('application/octet-stream', $response->headers->get('Content-Type'));
+        $this->assertStringStartsWith("runuser -u minecraft -- sh -c '", $this->shell()->commands()[0]['command']);
+        $this->assertSame([[$this->run->ssh_private_key], [$this->run->ssh_host_key]], [$this->shell()->keys(), $this->shell()->hostKeys()]);
+        // World files Minecraft has open can be read, only not changed.
+        $this->assertSame('level', $this->get($url.'world/level.dat')->streamedContent());
+
+        $this->assertSame('There is no file nope.', $this->get($url.'nope')->assertOk()->json('error'));
+        $this->assertStringContainsString("can't be used", $this->get($url.'../../etc/passwd')->json('error'));
+        $this->shell()->failMatching('mvm-files get', 0, "ok:10\nshort");
+        $this->assertStringContainsString("didn't arrive whole", $this->get($url.'plugins/shop.jar')->json('error'));
+        $this->assertSame($left, glob(sys_get_temp_dir().'/mvm-file*'));
+    }
+
     public function test_text_typed_on_the_running_server_can_go_to_the_saved_world(): void
     {
         $this->send('PUT', '/content', ['path' => 'shop.yml', 'contents' => "price: 1\n"]);

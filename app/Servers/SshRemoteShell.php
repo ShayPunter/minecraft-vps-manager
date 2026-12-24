@@ -31,13 +31,7 @@ class SshRemoteShell implements RemoteShell
         $key = $this->loadKey($privateKey);
 
         try {
-            $ssh = new SSH2($host, $this->port, 10);
-            self::checkHostKey($ssh, $host, $hostKey);
-
-            if (! $ssh->login($this->user, $key)) {
-                throw new RemoteShellException("SSH login to {$host} was refused.");
-            }
-
+            $ssh = $this->logIn($host, $key, $hostKey);
             $ssh->setTimeout($timeoutSeconds);
             $output = $ssh->exec($command);
             $timedOut = $ssh->isTimeout();
@@ -54,6 +48,64 @@ class SshRemoteShell implements RemoteShell
         }
 
         return new ShellResult(is_int($exitCode) ? $exitCode : 255, is_string($output) ? $output : '');
+    }
+
+    public function stream(string $host, string $command, int $timeoutSeconds, $to, int $maxBytes, ?string $privateKey = null, ?string $hostKey = null): int
+    {
+        $key = $this->loadKey($privateKey);
+        $bytes = 0;
+        $problem = null;
+
+        try {
+            $ssh = $this->logIn($host, $key, $hostKey);
+            $ssh->setTimeout($timeoutSeconds);
+            // Without this, stderr is mixed into the file.
+            $ssh->enableQuietMode();
+            $ssh->exec($command, function (string $piece) use ($to, $maxBytes, &$bytes, &$problem): bool {
+                $bytes += strlen($piece);
+
+                if ($bytes > $maxBytes) {
+                    $problem = 'sent more than it said it would';
+                } elseif (fwrite($to, $piece) !== strlen($piece)) {
+                    $problem = 'sent more than fits on the app\'s disk';
+                }
+
+                // True ends the command.
+                return $problem !== null;
+            });
+            $timedOut = $ssh->isTimeout();
+            $exitCode = $ssh->getExitStatus();
+            $ssh->disconnect();
+        } catch (RemoteShellException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            throw new RemoteShellException("SSH to {$host} failed: {$e->getMessage()}");
+        }
+
+        if ($problem !== null) {
+            throw new RemoteShellException("{$host} {$problem}.");
+        }
+
+        if ($timedOut) {
+            throw new RemoteShellException("The command on {$host} didn't finish within {$timeoutSeconds} seconds.");
+        }
+
+        return is_int($exitCode) ? $exitCode : 255;
+    }
+
+    /**
+     * @throws RemoteShellException
+     */
+    private function logIn(string $host, PrivateKey $key, ?string $hostKey): SSH2
+    {
+        $ssh = new SSH2($host, $this->port, 10);
+        self::checkHostKey($ssh, $host, $hostKey);
+
+        if (! $ssh->login($this->user, $key)) {
+            throw new RemoteShellException("SSH login to {$host} was refused.");
+        }
+
+        return $ssh;
     }
 
     public function putFiles(string $host, array $files, ?string $privateKey = null, ?string $hostKey = null): void

@@ -14,6 +14,8 @@ use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * The file manager on a server's page (#6116): the saved world of a stopped server, or the folder
@@ -45,6 +47,29 @@ class ServerFileController extends Controller
 
             return $run === null ? $this->files->read($server, $path) : $this->live->read($run, $path);
         });
+    }
+
+    /**
+     * One file as it is, whatever is in it (#6765). Always sent as a download of unknown type, so
+     * a browser never shows an HTML or SVG file from a server as a page of this app. A refusal
+     * is the usual JSON answer.
+     */
+    public function download(Request $request, Server $server): Response
+    {
+        $file = null;
+        $answer = $this->answer($server, function () use ($request, $server, &$file): array {
+            $path = $request->string('path')->toString();
+            $run = LiveFiles::runOf($server);
+            $local = $run === null ? $this->files->download($server, $path) : $this->live->download($run, $path);
+            $file = response()->download($local, Str::afterLast($path, '/'), [
+                'Content-Type' => 'application/octet-stream',
+                'Cache-Control' => 'no-store, private',
+            ])->deleteFileAfterSend();
+
+            return [];
+        });
+
+        return $file ?? $answer;
     }
 
     public function update(Request $request, Server $server): JsonResponse

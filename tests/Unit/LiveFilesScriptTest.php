@@ -58,7 +58,7 @@ class LiveFilesScriptTest extends TestCase
     /**
      * @return array{0: int, 1: string} exit code, and what it answered (or why it refused)
      */
-    private function script(string $what, string $path, int $bytes = 0, string $stdin = '', string $version = 'any'): array
+    private function script(string $what, string $path, int $bytes = 0, string $stdin = '', string $version = 'any', bool $raw = false): array
     {
         $process = proc_open(['sh', '-c', LiveFiles::SCRIPT, 'mvm-files', $what, "{$this->root}/dir", $path, (string) $bytes, $version],
             [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
@@ -68,6 +68,10 @@ class LiveFilesScriptTest extends TestCase
         $out = (string) stream_get_contents($pipes[1]);
         $err = (string) stream_get_contents($pipes[2]);
         $exit = proc_close($process);
+
+        if ($raw) {
+            return [$exit, $out];
+        }
 
         return [$exit, preg_match('/^ok:(.*)$/m', $out, $m) === 1 ? (string) base64_decode($m[1], true) : trim($out.$err)];
     }
@@ -107,6 +111,19 @@ class LiveFilesScriptTest extends TestCase
         $this->assertRefused('too big', $this->script('read', 'config/shop.yml', 8));
         $this->assertRefused('There is no file config/nope', $this->script('read', 'config/nope', 9));
         $this->assertRefused('There is no file config', $this->script('read', 'config', 9));
+    }
+
+    public function test_it_sends_any_file_as_it_is(): void
+    {
+        file_put_contents("{$this->root}/dir/plugins/shop.jar", "PK\0\xff\n");
+
+        $this->assertSame([0, "ok:5\nPK\0\xff\n"], $this->script('get', 'plugins/shop.jar', 5, raw: true));
+        $this->assertSame([0, "ok:5\nlevel"], $this->script('get', 'world/level.dat', 1 << 20, raw: true));
+        $this->assertRefused('too big to download', $this->script('get', 'plugins/shop.jar', 4));
+        $this->assertRefused('There is no file config', $this->script('get', 'config', 100));
+        $this->assertRefused('There is no file nope', $this->script('get', 'nope', 100));
+        $this->assertRefused('is a link', $this->script('get', 'config/link.txt', 100));
+        $this->assertRefused('goes through a link', $this->script('get', 'plugins/out/keep.txt', 100));
     }
 
     public function test_it_writes_files_whole_and_keeps_their_mode(): void

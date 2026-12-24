@@ -101,6 +101,8 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             Route::get('/', [ServerFileController::class, 'index'])->name('index');
             Route::get('content', [ServerFileController::class, 'show'])->name('show');
             Route::put('content', [ServerFileController::class, 'update'])->name('update');
+            Route::get('download', [ServerFileController::class, 'download'])
+                ->middleware('throttle:30,1,file-download')->name('download');
             Route::post('upload', [ServerFileController::class, 'upload'])->name('upload');
             Route::post('folder', [ServerFileController::class, 'makeFolder'])->name('folder');
             Route::delete('/', [ServerFileController::class, 'destroy'])->name('destroy');

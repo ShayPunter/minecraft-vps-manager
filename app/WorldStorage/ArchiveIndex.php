@@ -129,6 +129,24 @@ final class ArchiveIndex
             : ZipDirectory::contents(self::reader($archive, $storage, $ranges), $entry);
     }
 
+    /**
+     * A file's bytes into a stream, a piece at a time (check size() first).
+     *
+     * @param  resource  $to
+     *
+     * @throws FileRefused|UnsafeArchive|RuntimeException
+     */
+    public function copy(string $path, WorldArchive $archive, WorldStorage $storage, RangeReader $ranges, $to): void
+    {
+        $entry = $this->files[$path] ?? throw new FileRefused("There's no {$path} in the saved world.");
+
+        if (self::isTar($archive)) {
+            self::withTarCopy($archive, $storage, fn (string $local) => TarGz::copyFileAt($local, $entry['at'], $to));
+        } else {
+            ZipDirectory::copy(self::reader($archive, $storage, $ranges), $entry, $to);
+        }
+    }
+
     public function size(string $path): ?int
     {
         return $this->files[$path]['size'] ?? null;

@@ -81,6 +81,16 @@ class LiveFiles
                 head -c "$((N + 1))" -- "./$b" | base64 -w 0
                 echo
                 ;;
+            get)
+                place
+                no_link
+                [ -f "./$b" ] || refuse "There is no file $P."
+                s=$(stat -c %s -- "./$b")
+                [ "$s" -le "$N" ] || refuse "$b is too big to download here (the limit is $((N / 1048576)) MB)."
+                # Its bytes as they are, after a line with how many.
+                echo "ok:$s"
+                head -c "$s" -- "./$b"
+                ;;
             put)
                 place
                 no_link
@@ -196,6 +206,44 @@ class LiveFiles
         }
 
         return ['path' => $path, 'contents' => $contents, 'version' => hash('sha256', $contents), 'note' => FileManager::note($path)];
+    }
+
+    /**
+     * Any file, copied to the app's disk: delete it after sending (#6765). Minecraft may be
+     * writing it, so a world file can be of one moment and the rest of the next.
+     *
+     * @return string where the copy is
+     *
+     * @throws FileRefused
+     */
+    public function download(ServerRun $run, string $path): string
+    {
+        $path = FileManager::cleanPath($path);
+        $max = FileManager::maxDownloadMb() * 1024 * 1024;
+        $sent = FileManager::localCopy(function ($to) use ($run, $path, $max): void {
+            // The size line, or why it was refused, fits in the extra.
+            $exit = $this->remote(fn (): int => $this->shell->stream((string) $run->ipv4, $this->command($run, 'get', $path, $max).' < /dev/null', 120, $to, $max + 4096, $run->ssh_private_key, $run->ssh_host_key));
+
+            if ($exit !== 0) {
+                fflush($to);
+                $said = trim(mb_scrub((string) file_get_contents(stream_get_meta_data($to)['uri'] ?? '', length: 500), 'UTF-8'));
+
+                throw new FileRefused($exit === self::EXIT_REFUSED ? $said : 'The VPS couldn\'t send that file. Try again.');
+            }
+        });
+
+        try {
+            return FileManager::localCopy(function ($to) use ($sent): void {
+                $from = fopen($sent, 'rb');
+                $line = $from === false ? false : fgets($from, 40);
+
+                if ($from === false || $line === false || preg_match('/^ok:(\d+)$/', $line, $m) !== 1 || stream_copy_to_stream($from, $to) !== (int) $m[1]) {
+                    throw new FileRefused('That file changed while it was being sent, or didn\'t arrive whole. Try again.');
+                }
+            });
+        } finally {
+            @unlink($sent);
+        }
     }
 
     /**
@@ -365,11 +413,11 @@ class LiveFiles
     }
 
     /**
-     * Run SCRIPT on the VPS and give back what it answered.
+     * SCRIPT as the minecraft user, without its stdin.
      *
      * @throws FileRefused
      */
-    private function run(ServerRun $run, string $what, string $path, int $bytes = 0, ?string $stage = null, string $version = self::ANY): string
+    private function command(ServerRun $run, string $what, string $path, int $bytes, string $version = self::ANY): string
     {
         $slug = $run->server->slug;
 
@@ -377,8 +425,18 @@ class LiveFiles
             throw new FileRefused('This server\'s slug can\'t be used in a command.');
         }
 
-        $command = 'runuser -u minecraft -- sh -c '.WorldSync::quote(self::SCRIPT).' mvm-files '.$what.' '
+        return 'runuser -u minecraft -- sh -c '.WorldSync::quote(self::SCRIPT).' mvm-files '.$what.' '
             .WorldSync::quote(CloudInit::BASE_DIR.'/'.$slug).' '.WorldSync::quote($path).' '.$bytes.' '.WorldSync::quote($version);
+    }
+
+    /**
+     * Run SCRIPT on the VPS and give back what it answered.
+     *
+     * @throws FileRefused
+     */
+    private function run(ServerRun $run, string $what, string $path, int $bytes = 0, ?string $stage = null, string $version = self::ANY): string
+    {
+        $command = $this->command($run, $what, $path, $bytes, $version);
 
         // Root's shell opens the new contents; the minecraft user only gets to read them.
         $command .= $stage === null ? ' < /dev/null' : " < {$stage}; c=\$?; rm -f {$stage}; exit \$c";
