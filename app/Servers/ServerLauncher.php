@@ -254,6 +254,7 @@ class ServerLauncher
         $run->status = RunStatus::Booting;
         $run->checked_at = now();
         $run->save();
+        $this->log->note($run, "Made a {$server->server_type} VPS in {$madeIn}. Waiting for it to boot.");
 
         $this->pointDns($run);
     }
@@ -429,6 +430,7 @@ class ServerLauncher
                 $run->status = RunStatus::Starting;
                 // Once more now the VPS runs: covers an IP that came late, or a DNS hiccup at create.
                 $run->save();
+                $this->log->note($run, 'The VPS has booted. Logging in to set it up.');
                 $this->pointDns($run);
             }
         }
@@ -907,6 +909,8 @@ class ServerLauncher
         // The log shipper (#5367): a fresh token on every attempt, only its hash kept.
         $shipper = RunLog::shipperFiles($server, $run, $this->log->issueToken($run));
 
+        $began = now();
+
         try {
             $this->shell->putFiles($run->ipv4, WorldSync::prepareFiles($server, $archive, $storage, $downloadUrl, $install, upgrade: $run->update_to !== null, closed: $run->maintenance, changes: $changes, changeUrls: $changeUrls) + $shipper, $run->ssh_private_key, $run->ssh_host_key);
             $timeout = $server->prepareTimeoutSeconds($install instanceof PackPlan);
@@ -924,7 +928,7 @@ class ServerLauncher
             return;
         }
 
-        $this->log->append($run, 'prepare', ServerFiles::withoutFileLines($result->output));
+        $this->log->finishPrepare($run, $began, ServerFiles::withoutFileLines($result->output), $result->succeeded());
 
         if (! $result->succeeded()) {
             $output = mb_substr(trim($result->output), -500);

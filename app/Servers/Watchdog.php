@@ -35,6 +35,7 @@ class Watchdog
         private readonly Favicons $favicons,
         private readonly CrashGuard $crashGuard,
         private readonly WorldVersion $worldVersion,
+        private readonly LogPuller $logPuller,
     ) {}
 
     public function watch(): void
@@ -42,6 +43,7 @@ class Watchdog
         $this->launcher->advanceActive(force: true);
         $this->abandonSlowStarts();
         $this->stopIdleServers();
+        $this->logPuller->pullSilent();
     }
 
     public function sweep(): void

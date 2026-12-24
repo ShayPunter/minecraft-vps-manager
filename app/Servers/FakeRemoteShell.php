@@ -73,6 +73,10 @@ class FakeRemoteShell implements RemoteShell
             return new ShellResult(0, $state['journal']);
         }
 
+        if (str_contains($command, LogPuller::MARK) && $state['pull'] !== null) {
+            return new ShellResult(0, $state['pull']);
+        }
+
         if ($command === WorldSync::PREPARE_COMMAND) {
             // E2E (#6115): an update of a server with this slug fails, like a bad download would.
             $script = (string) $this->lastPrepareScript($host, $state['files']);
@@ -164,6 +168,14 @@ class FakeRemoteShell implements RemoteShell
     public function mods(array $mods): void
     {
         $this->cache->forever(self::KEY, [...$this->state(), 'mods' => $mods]);
+    }
+
+    /**
+     * What the VPS answers when the app reads the journal itself (#6574, LogPuller).
+     */
+    public function pullable(string $output): void
+    {
+        $this->cache->forever(self::KEY, [...$this->state(), 'pull' => $output]);
     }
 
     /**
@@ -356,14 +368,14 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
-     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
+     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, pull: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
      */
     private function state(): array
     {
         $state = $this->cache->get(self::KEY);
-        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'journal' => self::DONE, 'mods' => null, 'level' => null, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
+        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'journal' => self::DONE, 'mods' => null, 'level' => null, 'pull' => null, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
 
-        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
+        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, pull: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
         return is_array($state) ? [...$default, ...$state] : $default;
     }
 }

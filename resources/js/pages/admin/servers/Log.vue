@@ -65,6 +65,7 @@ const sourceLabels: Record<LogLine['source'], string> = {
 
 // The VPS sends new lines every 2 s; the page asks every 2 s (Shay, Nov 29: a live log).
 const POLL_MS = 2000;
+const IDLE_POLL_MS = 5000;
 
 // Lines worth seeing first: Java's errors and stack traces, then warnings.
 const ERROR_PATTERN =
@@ -114,15 +115,14 @@ async function scrollDown(): Promise<void> {
     }
 }
 
-async function poll(): Promise<void> {
-    if (!props.run) {
-        return;
-    }
+// Showing the newest run (not an older one picked from the list): follow the next start too.
+const onNewest = props.run === null || props.run.id === props.runs[0]?.id;
 
+async function poll(): Promise<void> {
     const after =
         lines.value.length > 0 ? lines.value[lines.value.length - 1].id : 0;
     const url = ServerLogController.lines.url(props.server.slug, {
-        query: { run: props.run.id, after },
+        query: props.run ? { run: props.run.id, after } : {},
     });
 
     try {
@@ -140,7 +140,23 @@ async function poll(): Promise<void> {
             active: boolean;
             status_label: string;
             error: string | null;
+            latest_run: number | null;
         };
+
+        if (
+            onNewest &&
+            data.latest_run !== null &&
+            data.latest_run !== (props.run?.id ?? null)
+        ) {
+            stopPolling();
+            router.get(
+                ServerLogController.show.url(props.server.slug),
+                {},
+                { replace: true },
+            );
+
+            return;
+        }
 
         lines.value.push(...data.lines);
 
@@ -152,11 +168,10 @@ async function poll(): Promise<void> {
         }
         statusLabel.value = data.status_label;
         error.value = data.error;
-        active.value = data.active;
 
-        if (!data.active && timer) {
-            clearInterval(timer);
-            timer = null;
+        if (active.value !== data.active) {
+            active.value = data.active;
+            startPolling();
         }
 
         if (data.lines.length > 0) {
@@ -164,6 +179,25 @@ async function poll(): Promise<void> {
         }
     } catch {
         // Offline for a moment: the next tick tries again.
+    }
+}
+
+// Every 2 s while a run goes on; slower while waiting for the next start.
+function startPolling(): void {
+    stopPolling();
+
+    if (active.value || onNewest) {
+        timer = setInterval(
+            () => void poll(),
+            active.value ? POLL_MS : IDLE_POLL_MS,
+        );
+    }
+}
+
+function stopPolling(): void {
+    if (timer) {
+        clearInterval(timer);
+        timer = null;
     }
 }
 
@@ -177,16 +211,10 @@ function pickRun(event: Event): void {
 onMounted(() => {
     void scrollDown();
 
-    if (active.value) {
-        timer = setInterval(() => void poll(), POLL_MS);
-    }
+    startPolling();
 });
 
-onBeforeUnmount(() => {
-    if (timer) {
-        clearInterval(timer);
-    }
-});
+onBeforeUnmount(stopPolling);
 </script>
 
 <template>
@@ -203,7 +231,8 @@ onBeforeUnmount(() => {
             class="text-sm text-muted-foreground"
             data-test="no-runs"
         >
-            This server hasn't been started yet.
+            This server hasn't been started yet. Its log shows up here as soon
+            as it is.
         </p>
 
         <template v-else>
@@ -283,8 +312,7 @@ onBeforeUnmount(() => {
                 <p v-if="lines.length === 0" class="text-neutral-400">
                     No log lines yet.
                     <template v-if="active"
-                        >They appear once the VPS has booted and the app has
-                        logged in.</template
+                        >The first ones come once the VPS is made.</template
                     >
                 </p>
                 <p

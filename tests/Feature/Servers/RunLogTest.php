@@ -10,6 +10,7 @@ use App\Models\ServerRun;
 use App\Models\ServerRunLog;
 use App\Models\User;
 use App\Servers\FakeRemoteShell;
+use App\Servers\LogPuller;
 use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
 use App\Servers\RunLog;
@@ -129,8 +130,12 @@ class RunLogTest extends TestCase
             $this->assertStringNotContainsString($this->token(), $command['command']);
         }
 
-        // prepare.sh's own output is the first thing in the log.
-        $this->assertSame([['prepare', 'prepared']], ServerRunLog::query()->get()->map(fn ($l) => [$l->source, $l->line])->all());
+        // The app's own notes, so something shows from the first seconds, then prepare.sh's output.
+        $this->assertSame([
+            ['watchdog', "Made a {$run->server->server_type} VPS in {$run->location}. Waiting for it to boot."],
+            ['watchdog', 'The VPS has booted. Logging in to set it up.'],
+            ['prepare', 'prepared'],
+        ], ServerRunLog::query()->get()->map(fn ($l) => [$l->source, $l->line])->all());
     }
 
     public function test_the_shippers_batches_always_fit_the_intake(): void
@@ -151,6 +156,9 @@ class RunLogTest extends TestCase
         $this->assertStringContainsString('cut -b "1-$MAXLEN"', $script);
         // A refused batch is skipped, never retried for ever.
         $this->assertStringContainsString('2*|413)', $script);
+        // Only the end of the run stops it: a refusal in between must not (#6574).
+        $this->assertSame(1, substr_count($script, 'exit 0'));
+        $this->assertStringContainsString('410) exit 0', $script);
         $this->assertStringNotContainsString('-n 2000', $script);
 
         // journald keeps every line of a big pack's boot.
@@ -167,7 +175,7 @@ class RunLogTest extends TestCase
             ->assertNoContent();
         $this->ship($run, "Cloud-init v. 24.4 finished\n", $token, ['HTTP_X_MVM_SOURCE' => 'setup'])->assertNoContent();
 
-        $lines = ServerRunLog::query()->where('server_run_id', $run->id)->orderBy('id')->get();
+        $lines = ServerRunLog::query()->where('server_run_id', $run->id)->where('source', '!=', 'watchdog')->orderBy('id')->get();
         $this->assertSame(['prepare', 'minecraft', 'minecraft', 'setup'], $lines->pluck('source')->all());
         $this->assertSame('2026-11-22T21:00:00+0000 vps java[1]: [21:00:00 INFO]: Starting minecraft server version 26.3', $lines[1]->line, 'CR stripped, empty lines skipped.');
     }
@@ -185,7 +193,7 @@ class RunLogTest extends TestCase
         $this->ship($run, "x\n", 'other-token-'.str_repeat('b', 40))->assertNotFound();
         $this->ship($other, "x\n", $this->token())->assertNotFound();
 
-        $this->assertSame(1, ServerRunLog::query()->count(), 'Only prepare.sh\'s line.');
+        $this->assertSame(1, ServerRunLog::query()->where('source', '!=', 'watchdog')->count(), 'Only prepare.sh\'s line.');
     }
 
     public function test_someone_else_filling_the_limit_doesnt_stop_the_real_shipper(): void
@@ -366,11 +374,11 @@ class RunLogTest extends TestCase
                 ->component('admin/servers/Log')
                 ->where('run.id', $run->id)
                 ->where('run.active', true)
-                ->has('lines', 2)
-                ->where('lines.1.line', '[21:00:05 INFO]: Done (4.2s)!')
-                ->where('lines.1.source', 'minecraft'));
+                ->has('lines', 4)
+                ->where('lines.3.line', '[21:00:05 INFO]: Done (4.2s)!')
+                ->where('lines.3.source', 'minecraft'));
 
-        $first = (int) ServerRunLog::query()->orderBy('id')->value('id');
+        $first = (int) ServerRunLog::query()->where('source', 'prepare')->value('id');
         $this->actingAs($admin)->getJson("/admin/servers/vanilla/log/lines?run={$run->id}&after={$first}")
             ->assertOk()
             ->assertJsonCount(1, 'lines')
@@ -387,6 +395,94 @@ class RunLogTest extends TestCase
 
         $this->actingAs(User::factory()->admin()->create())->get('/admin/servers/vanilla/log')
             ->assertInertia(fn (Assert $page) => $page->where('run', null)->has('lines', 0));
+    }
+
+    /** @return list<string> */
+    private function logged(ServerRun $run, string $source): array
+    {
+        return ServerRunLog::query()->where('server_run_id', $run->id)->where('source', $source)->orderBy('id')->pluck('line')->all();
+    }
+
+    public function test_in_production_the_vps_always_posts_over_https(): void
+    {
+        config(['app.url' => 'http://minecraft.example.com']);
+        $this->app->detectEnvironment(fn (): string => 'production');
+        $run = new ServerRun;
+        $run->id = 7;
+
+        $files = RunLog::shipperFiles($this->server(), $run, str_repeat('a', 48));
+
+        $this->assertStringContainsString('url = "https://minecraft.example.com/runs/7/log"', $files['/root/.mvm-log/curl.conf'][0]);
+    }
+
+    public function test_prepares_lines_come_in_live_and_none_is_there_twice(): void
+    {
+        $run = $this->startAndBoot();
+        $log = $this->app->make(RunLog::class);
+        ServerRunLog::query()->delete();
+        $began = now();
+        $output = "one\ntwo\n\nthree\n";
+
+        $this->ship($run, "one\ntwo\n", $this->token(), ['HTTP_X_MVM_SOURCE' => 'prepare'])->assertNoContent();
+
+        // It worked: the VPS lives on and sends the last line itself.
+        $log->finishPrepare($run, $began, $output, succeeded: true);
+        $this->assertSame(['one', 'two'], $this->logged($run, 'prepare'));
+
+        // It failed: the VPS goes, so the app adds the rest and a late batch is refused.
+        $log->finishPrepare($run, $began, $output, succeeded: false);
+        $this->assertSame(['one', 'two', 'three'], $this->logged($run, 'prepare'));
+        $this->ship($run, "three\n", $this->token(), ['HTTP_X_MVM_SOURCE' => 'prepare'])->assertNotFound();
+    }
+
+    public function test_a_log_the_vps_cant_send_is_read_over_ssh(): void
+    {
+        $run = $this->startAndBoot();
+        $this->shell()->pullable(LogPuller::MARK." answer=403\n2026 vps mvm-start[1]: Starting\n-- cursor: s=ab;i=1\n");
+
+        // It gets 30 seconds first.
+        $this->artisan('servers:watch')->assertSuccessful();
+        $this->assertSame([], $this->logged($run, 'minecraft'));
+
+        $this->travel(31)->seconds();
+        $this->artisan('servers:watch')->assertSuccessful();
+        $this->assertSame(['2026 vps mvm-start[1]: Starting'], $this->logged($run, 'minecraft'));
+        $this->assertStringContainsString('its posts were refused with HTTP 403', $this->logged($run, 'watchdog')[2]);
+
+        // An open log page doesn't wait for the next minute, and goes on from the cursor.
+        $this->shell()->pullable(LogPuller::MARK." answer=403\n2026 vps mvm-start[1]: Done\n-- cursor: s=ab;i=2\n");
+        $this->actingAs(User::factory()->admin()->create())->getJson("/admin/servers/vanilla/log/lines?run={$run->id}")->assertOk();
+        $this->assertSame(['2026 vps mvm-start[1]: Starting', '2026 vps mvm-start[1]: Done'], $this->logged($run, 'minecraft'));
+        $this->assertCount(3, $this->logged($run, 'watchdog'), 'Said once.');
+        $commands = array_column($this->shell()->commands(), 'command');
+        $this->assertStringContainsString("--after-cursor 's=ab;i=1'", (string) end($commands));
+
+        // The VPS gets through after all: its journal lines would be there twice.
+        $this->ship($run, "2026 vps mvm-start[1]: Done\n", $this->token())->assertNoContent();
+        $this->assertCount(2, $this->logged($run, 'minecraft'));
+    }
+
+    public function test_a_shipper_that_only_says_its_there_is_enough(): void
+    {
+        $run = $this->startAndBoot();
+        $this->travel(25)->seconds();
+        $this->ship($run, '', $this->token())->assertNoContent();
+        $this->travel(25)->seconds();
+        $this->shell()->forget();
+
+        $this->artisan('servers:watch')->assertSuccessful();
+
+        $this->assertSame([], array_filter(array_column($this->shell()->commands(), 'command'), fn (string $c): bool => str_contains($c, LogPuller::MARK)));
+    }
+
+    public function test_an_open_log_page_hears_of_the_next_start(): void
+    {
+        $server = $this->server();
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->getJson('/admin/servers/vanilla/log/lines')->assertOk()->assertJsonPath('latest_run', null)->assertJsonPath('lines', []);
+
+        $run = $this->startAndBoot($server);
+        $this->getJson('/admin/servers/vanilla/log/lines')->assertJsonPath('latest_run', $run->id);
     }
 
     public function test_old_lines_are_pruned(): void

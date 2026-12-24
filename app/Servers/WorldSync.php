@@ -35,7 +35,9 @@ class WorldSync
 {
     public const DIR = '/root/.mvm';
 
-    public const PREPARE_COMMAND = 'sh '.self::DIR.'/prepare.sh';
+    // prepare.sh writes to a file the log shipper sends while it runs (#6574); the app gets it all
+    // at the end. Another one's (75, busy) is left alone.
+    public const PREPARE_COMMAND = 'sh '.self::DIR.'/prepare.sh; c=$?; if [ $c != 75 ]; then cat '.RunLog::DIR.'/prepare.log 2>/dev/null; fi; exit $c';
 
     public const SAVE_COMMAND = 'sh '.self::DIR.'/save.sh';
 
@@ -602,16 +604,20 @@ class WorldSync
 
         return self::header($server, 'put the world in place and start Minecraft')
             .<<<'SH'
+            L=/root/.mvm-log
+            if [ -d "$L" ]; then rm -f "$L/prepare.pos"; exec > "$L/prepare.log" 2>&1; fi
             if systemctl is-active --quiet "$UNIT"; then echo "prepared (already running)"; exit 0; fi
-            # The first boot installs Java and the unit; wait for it to finish.
-            cloud-init status --wait >/dev/null 2>&1 || true
-            # The log shipper (#5367) goes first, so the setup output and everything after it
-            # reach the app's log even if the rest fails.
+            # The log shipper (#5367) goes first, so everything from here on is seen live: the
+            # first boot's own setup too, which installs Java.
             if [ -f /root/.mvm-log/mvm-log-ship.service ]; then
                 install -m 0644 /root/.mvm-log/mvm-log-ship.service /etc/systemd/system/mvm-log-ship.service
                 systemctl daemon-reload
                 systemctl restart mvm-log-ship.service || echo "The log shipper didn't start."
             fi
+            # The first boot installs Java and the unit; wait for it to finish.
+            echo "Waiting for the VPS's first-boot setup (it installs Java)."
+            cloud-init status --wait >/dev/null 2>&1 || true
+            echo "The first-boot setup is done."
             for tool in java unzip zipinfo; do
                 if ! command -v "$tool" >/dev/null 2>&1; then
                     echo "$tool isn't installed: the VPS's first-boot setup (cloud-init) didn't finish."

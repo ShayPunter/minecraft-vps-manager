@@ -12,6 +12,7 @@ use App\Notifications\ServerAlert;
 use App\Servers\CloudInit;
 use App\Servers\FakeMinecraftProbe;
 use App\Servers\FakeRemoteShell;
+use App\Servers\LogPuller;
 use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
 use App\Servers\RunLog;
@@ -126,7 +127,7 @@ class CrashLoopTest extends TestCase
         $this->artisan('servers:watch')->assertSuccessful();
 
         $this->assertSame(RunStatus::Starting, $run->refresh()->status);
-        $this->assertSame([], $this->shell()->commands(), 'Its log arrives, so systemd isn\'t asked over SSH.');
+        $this->assertSame([], array_filter($this->shell()->commands(), fn (array $c): bool => ! str_contains($c['command'], LogPuller::MARK)), 'Its log arrives, so systemd isn\'t asked over SSH.');
 
         $this->travel(6)->minutes();
         $this->artisan('servers:watch')->assertSuccessful();
