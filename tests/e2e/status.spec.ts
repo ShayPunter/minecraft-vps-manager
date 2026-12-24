@@ -240,7 +240,7 @@ test('a start in three steps, a reason after the stop, and a Start that says why
 
     // One guest page through a start, held at the middle step.
     const hold = async (changes: Record<string, unknown> | null) => {
-        await guest.unroute((url) => url.pathname === '/');
+        await guest.unrouteAll();
         if (changes !== null) {
             await guest.route(
                 (url) => url.pathname === '/',
