@@ -438,6 +438,7 @@ class Dns
             $this->alerter->send(
                 "{$run->server->name} has no address name",
                 "{$error} The server still starts; players can join with its IP until this is fixed.",
+                $run->server->name,
             );
         }
     }

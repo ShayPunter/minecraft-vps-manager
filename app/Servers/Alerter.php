@@ -5,7 +5,6 @@ namespace App\Servers;
 use App\Enums\Role;
 use App\Models\User;
 use App\Notifications\ServerAlert;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Throwable;
@@ -13,13 +12,18 @@ use Throwable;
 /**
  * Tells a person something needs them: a VPS kept because its world couldn't be saved,
  * a server that never came online, one that's been running for hours. Mail goes to
- * MVM_ALERT_MAIL, or to every admin when that's empty; a Discord webhook is posted too
- * when MVM_ALERT_DISCORD_WEBHOOK is set. Always logged. Never throws: an alert that fails
+ * MVM_ALERT_MAIL, or to every admin when that's empty; a webhook is posted too when one is
+ * set (AlertWebhook, #6545). Always logged. Never throws: an alert that fails
  * must not stop the watchdog.
  */
 class Alerter
 {
-    public function send(string $subject, string $message): void
+    public function __construct(private readonly AlertWebhook $webhook) {}
+
+    /**
+     * @param  string|null  $server  the name of the server it's about
+     */
+    public function send(string $subject, string $message, ?string $server = null): void
     {
         Log::warning("[alert] {$subject}: {$message}");
 
@@ -36,17 +40,15 @@ class Alerter
             }
         }
 
-        $webhook = config('minecraft.alert_discord_webhook');
+        try {
+            $error = $this->webhook->send($subject, $message, $server);
+        } catch (Throwable $e) {
+            // Only the kind: a message could hold the webhook's address, which is a secret.
+            $error = 'Unexpected '.$e::class.'.';
+        }
 
-        if (is_string($webhook) && $webhook !== '') {
-            try {
-                Http::timeout(10)->post($webhook, [
-                    'content' => mb_substr("**{$subject}**\n{$message}", 0, 2000),
-                    'allowed_mentions' => ['parse' => []],
-                ])->throw();
-            } catch (Throwable $e) {
-                Log::error("Couldn't post the alert to Discord: {$e->getMessage()}");
-            }
+        if ($error !== null) {
+            Log::error("Couldn't post the alert to the webhook: {$error}");
         }
     }
 }

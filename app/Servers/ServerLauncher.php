@@ -589,7 +589,7 @@ class ServerLauncher
 
         // A failed update sent its own alert (closeUpdate()).
         if ($run->update_state !== UpdateState::Failed) {
-            $this->alerter->send("{$run->server->name} didn't start", (string) $run->error);
+            $this->alerter->send("{$run->server->name} didn't start", (string) $run->error, $run->server->name);
         }
     }
 
@@ -695,7 +695,7 @@ class ServerLauncher
             $run->error = mb_substr($message, 0, 1000);
             $run->stop_reason = 'vps_gone';
             $this->end($run, RunStatus::Stopped);
-            $this->alerter->send("{$run->server->name} was stopped without saving", $message);
+            $this->alerter->send("{$run->server->name} was stopped without saving", $message, $run->server->name);
 
             return;
         }
@@ -719,7 +719,7 @@ class ServerLauncher
         $message = "It never came online, so the VPS was deleted without saving. The last saved world, if there is one, is unchanged. ({$error})";
         $cause = $this->log->diagnose($run);
         $this->fail($run, $cause !== null && ! str_contains($message, $cause) ? "{$message} Likely cause: {$cause}" : $message);
-        $this->alerter->send("{$run->server->name} didn't start", (string) $run->error);
+        $this->alerter->send("{$run->server->name} didn't start", (string) $run->error, $run->server->name);
     }
 
     /**
@@ -793,6 +793,7 @@ class ServerLauncher
                 "{$error} The VPS is still running (and costing money). {$why} "
                 .'The watchdog tries again every 10 minutes. In Admin → Servers you can retry the stop, '
                 .'or delete the VPS without saving.',
+                $run->server->name,
             );
         }
     }
@@ -1159,7 +1160,7 @@ class ServerLauncher
         $run->save();
 
         if ($failedUpdate !== null) {
-            $this->alerter->send("{$run->server->name} wasn't updated", $failedUpdate);
+            $this->alerter->send("{$run->server->name} wasn't updated", $failedUpdate, $run->server->name);
         }
 
         $this->releaseKey($run, $run->provider_ssh_key_id);

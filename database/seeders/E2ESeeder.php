@@ -184,6 +184,13 @@ class E2ESeeder extends Seeder
             'email' => 'switch-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // alerts.spec (#6545).
+        User::factory()->admin()->create([
+            'name' => 'Ada Alert',
+            'email' => 'alerts-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

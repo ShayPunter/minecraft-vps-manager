@@ -32,21 +32,21 @@ one before the VPS is deleted. Servers can't start until world storage is set up
    The private half is stored encrypted with `APP_KEY`, so keep `APP_KEY` as it is.
 3. **Environment** (Forge → site → Environment):
 
-    | Key                         | Meaning                                                               |
-    | --------------------------- | --------------------------------------------------------------------- |
-    | `APP_URL`                   | `https://` + the domain                                               |
-    | `HETZNER_TOKEN`             | the token from step 2                                                 |
-    | `QUEUE_CONNECTION`          | `database` (starts and stops run on the queue)                        |
-    | `MAIL_*`                    | a real mailer, so alerts arrive (with `log` they only reach the log)  |
-    | `MVM_ALERT_MAIL`            | where alerts go; empty = every admin                                  |
-    | `MVM_ALERT_DISCORD_WEBHOOK` | optional: alerts in a Discord channel too                             |
-    | `MVM_MAX_RUNNING`           | VPSes at once, across all servers (default 2)                         |
-    | `MVM_GUEST_STARTS_PER_DAY`  | guest starts per server per day, UTC (default 3; 0 = sign-in only)    |
-    | `MVM_GUEST_FREE_SLOTS`      | slots a guest start must leave free for signed-in players (default 1) |
-    | `MVM_MAX_RUN_HOURS`         | alert once when a run is older than this (default 8)                  |
-    | `MVM_BOOT_TIMEOUT_MINUTES`  | give up on a start that isn't online by then (default 20)             |
-    | `MVM_WORLD_MINUTES_PER_GB`  | extra start minutes per GB of saved world (default 2)                 |
-    | `MVM_VPS_TIMEOUT_MINUTES`   | a start whose VPS isn't made and running by then fails (default 10)   |
+    | Key                         | Meaning                                                                 |
+    | --------------------------- | ----------------------------------------------------------------------- |
+    | `APP_URL`                   | `https://` + the domain                                                 |
+    | `HETZNER_TOKEN`             | the token from step 2                                                   |
+    | `QUEUE_CONNECTION`          | `database` (starts and stops run on the queue)                          |
+    | `MAIL_*`                    | a real mailer, so alerts arrive (with `log` they only reach the log)    |
+    | `MVM_ALERT_MAIL`            | where alerts go; empty = every admin                                    |
+    | `MVM_ALERT_DISCORD_WEBHOOK` | optional: alerts in a Discord channel too (or set it in Admin → Alerts) |
+    | `MVM_MAX_RUNNING`           | VPSes at once, across all servers (default 2)                           |
+    | `MVM_GUEST_STARTS_PER_DAY`  | guest starts per server per day, UTC (default 3; 0 = sign-in only)      |
+    | `MVM_GUEST_FREE_SLOTS`      | slots a guest start must leave free for signed-in players (default 1)   |
+    | `MVM_MAX_RUN_HOURS`         | alert once when a run is older than this (default 8)                    |
+    | `MVM_BOOT_TIMEOUT_MINUTES`  | give up on a start that isn't online by then (default 20)               |
+    | `MVM_WORLD_MINUTES_PER_GB`  | extra start minutes per GB of saved world (default 2)                   |
+    | `MVM_VPS_TIMEOUT_MINUTES`   | a start whose VPS isn't made and running by then fails (default 10)     |
 
 4. **Queue worker** (Forge → site → Queue): connection `database`, timeout `2800`, and
    **2 processes**. A stop zips the world and uploads it from the VPS (40 minutes plus 2 per
