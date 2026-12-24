@@ -222,8 +222,8 @@ class WorldSync
     }
 
     /**
-     * server_files <fabric 0|1>: the files in versions/ and libraries/ that the server in $DIR
-     * runs on (#6555), one path per line. Mojang's and Paper's jars list what they unpack there;
+     * server_files <fabric 0|1>: the files in versions/, libraries/ and cache/ that the server in
+     * $DIR runs on (#6555, #6657), one path per line. Mojang's and Paper's jars list what they unpack there;
      * Paper also unpacks Mojang's own jar, which it keeps in cache/; Fabric's launcher names its
      * libraries in its manifest. Fails when a list can't be read, so nothing is guessed.
      */
@@ -240,6 +240,7 @@ class WorldSync
                 if [ -n "$base" ]; then
                     case "$base" in */*) return 1 ;; esac
                     bundled "$DIR/cache/$base" || return 1
+                    echo "cache/$base"
                 fi
                 if [ "$1" = 1 ]; then
                     # A long manifest line goes on in the next one, after a space.
@@ -268,8 +269,8 @@ class WorldSync
 
     /**
      * save.sh after an update (#6555): remove the files only the old version ran on, so they
-     * don't add up in every save. Only names the old jars listed, only in versions/ and
-     * libraries/; a library a plugin asked for isn't on that list and stays. An update is only
+     * don't add up in every save. Only names the old jars listed, only in versions/,
+     * libraries/ and Paper's cache/mojang_*.jar (#6657); a library a plugin asked for isn't on that list and stays. An update is only
      * ever saved after "Done", and the archive from before it isn't touched. Links are gone
      * from the folder by now. Nothing here may stop a save.
      */
@@ -283,7 +284,7 @@ class WorldSync
                 fi
                 removed=0
                 while IFS= read -r file; do
-                    case "$file" in *..*) continue ;; versions/?*|libraries/?*) ;; *) continue ;; esac
+                    case "$file" in *..*) continue ;; cache/*/*) continue ;; versions/?*|libraries/?*|cache/mojang_?*.jar) ;; *) continue ;; esac
                     if [ ! -f "$DIR/$file" ] || grep -Fxq -e "$file" "$M/work/new-files"; then continue; fi
                     rm -f "${DIR:?}/${file:?}" || continue
                     removed=$((removed + 1))

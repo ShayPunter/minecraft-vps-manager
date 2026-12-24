@@ -644,7 +644,7 @@ a real paste would use the machine's clipboard.
   (`WorldSync::oldFilesStep()`). The lists are in the jars: `META-INF/versions.list` and `libraries.list`; for Paper
   also in the Mojang jar in `cache/` that `META-INF/download-context` names; for Fabric the launcher's
   `Class-Path`. A list that can't be read = nothing is removed. Plugins' own libraries are on no list and stay.
-  Paper's old `cache/mojang_*.jar` stays too, and so do files from updates before Dec 24.
+  Paper's `cache/mojang_*.jar` goes the same way (#6657). Files from updates before Dec 24 stay.
   Checked for real (Dec 22) with the app's own scripts in `ubuntu:24.04` (real Paper jars,
   real sshd as storage, `systemctl`/`cloud-init` stubbed, `--cap-add NET_ADMIN`): Paper 1.21.11
   build 133 → 26.3 build 277 on a small world reached "Done", another container couldn't open

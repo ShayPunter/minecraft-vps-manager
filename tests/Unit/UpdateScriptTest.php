@@ -329,7 +329,7 @@ class UpdateScriptTest extends TestCase
         $this->noteOldFiles(Software::Paper);
 
         $this->bundler('server.jar', '26.4/paper-26.4.jar', ['p/2/p-2.jar'], 'mojang_26.4.jar');
-        $this->files(['versions/26.4/paper-26.4.jar', 'libraries/p/2/p-2.jar', 'libraries/m/2/m-2.jar']);
+        $this->files(['versions/26.4/paper-26.4.jar', 'libraries/p/2/p-2.jar', 'libraries/m/2/m-2.jar', 'cache/patched.jar']);
 
         // Without the jar its list names, nobody knows what else it needs: everything stays.
         [$exit, $output] = $this->dropOldFiles(Software::Paper);
@@ -338,9 +338,37 @@ class UpdateScriptTest extends TestCase
         $this->assertFileExists("{$this->root}/dir/versions/26.3/paper-26.3.jar");
 
         $this->bundler('cache/mojang_26.4.jar', '26.4/server-26.4.jar', ['m/2/m-2.jar', 'm/k/k.jar']);
-        $this->assertSame([0, 'Removed 3 files only the old version used.'], $this->dropOldFiles(Software::Paper));
+        $this->assertSame([0, 'Removed 4 files only the old version used.'], $this->dropOldFiles(Software::Paper));
         $this->assertSame(['libraries/m/2/m-2.jar', 'libraries/m/k/k.jar', 'libraries/p/2/p-2.jar', 'versions/26.4/paper-26.4.jar'], $this->unpacked());
+        // Mojang's old jar goes too (#6657), and nothing else in cache/.
+        $this->assertSame(['mojang_26.4.jar', 'patched.jar'], array_values(array_diff((array) scandir("{$this->root}/dir/cache"), ['.', '..'])));
+    }
+
+    public function test_a_newer_build_of_the_same_paper_version_keeps_mojangs_jar(): void
+    {
+        mkdir("{$this->root}/dir/cache");
+        $this->bundler('server.jar', '26.3/paper-26.3.jar', ['p/1/p-1.jar'], 'mojang_26.3.jar');
+        $this->bundler('cache/mojang_26.3.jar', '26.3/server-26.3.jar', ['m/m.jar']);
+        $this->files(['versions/26.3/paper-26.3.jar', 'libraries/p/1/p-1.jar', 'libraries/m/m.jar']);
+        $this->noteOldFiles(Software::Paper);
+        $this->bundler('server.jar', '26.3/paper-26.3.jar', ['p/2/p-2.jar'], 'mojang_26.3.jar');
+
+        $this->assertSame([0, 'Removed 1 files only the old version used.'], $this->dropOldFiles(Software::Paper));
         $this->assertFileExists("{$this->root}/dir/cache/mojang_26.3.jar");
+    }
+
+    public function test_a_server_that_leaves_paper_drops_mojangs_jar(): void
+    {
+        mkdir("{$this->root}/dir/cache");
+        $this->bundler('server.jar', '26.3/paper-26.3.jar', ['p/p.jar'], 'mojang_26.3.jar');
+        $this->bundler('cache/mojang_26.3.jar', '26.3/server-26.3.jar', ['m/m.jar']);
+        $this->files(['libraries/p/p.jar', 'libraries/m/m.jar']);
+        $this->noteOldFiles(Software::Paper);
+        $this->bundler('server.jar', '26.4/server-26.4.jar', ['m/m.jar']);
+
+        $this->assertSame([0, 'Removed 2 files only the old version used.'], $this->dropOldFiles(Software::Vanilla));
+        $this->assertFileDoesNotExist("{$this->root}/dir/cache/mojang_26.3.jar");
+        $this->assertFileExists("{$this->root}/dir/libraries/m/m.jar");
     }
 
     public function test_fabrics_loader_libraries_are_in_its_manifest(): void
