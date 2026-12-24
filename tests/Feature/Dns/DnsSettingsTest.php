@@ -7,6 +7,7 @@ use App\Dns\FakeDnsProvider;
 use App\Models\DnsSetting;
 use App\Models\Server;
 use App\Models\User;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -84,6 +85,25 @@ class DnsSettingsTest extends TestCase
         $this->actingAs($admin)->put('/admin/dns', $this->form(['api_token' => '', 'domain' => 'example.com']))
             ->assertSessionHasNoErrors();
         $this->assertSame('cf_Token-123', DnsSetting::query()->sole()->api_token);
+    }
+
+    public function test_a_token_saved_under_another_app_key_can_be_replaced(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->put('/admin/dns', $this->form())->assertSessionHasNoErrors();
+        $other = new Encrypter(random_bytes(32), 'aes-256-cbc');
+        DB::table('dns_settings')->update(['api_token' => $other->encryptString('cf_Token-123')]);
+
+        $this->get('/admin/dns')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('dns.domain', 'example.com')
+            ->where('problem', fn (string $problem) => str_contains($problem, 'APP_KEY changed')));
+        // The old token can't be kept.
+        $this->put('/admin/dns', $this->form(['api_token' => '']))->assertSessionHasErrors('api_token');
+
+        $this->put('/admin/dns', $this->form(['api_token' => 'cf_New-456']))
+            ->assertRedirect('/admin/dns')
+            ->assertSessionHasNoErrors();
+        $this->assertSame('cf_New-456', DnsSetting::query()->sole()->api_token);
     }
 
     public function test_a_first_save_needs_a_token(): void
