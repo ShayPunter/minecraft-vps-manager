@@ -100,10 +100,18 @@ class WorldArchive extends Model
 
     /**
      * Another world takes its place as the current one (#6731): kept until the server is deleted.
+     * What its stop noted stays: the form may have been changed for the next world since.
+     *
+     * @param  Server  $server  as the database has it now
      */
     public function keepReplaced(Server $server): void
     {
-        $this->noteSoftware($server, 'replaced');
+        if (($this->settings['reason'] ?? null) === 'save') {
+            $this->settings = [...$this->settings, 'reason' => 'replaced'];
+        } else {
+            $this->noteSoftware($server, 'replaced');
+        }
+
         $this->pinned_at = now();
         $this->pinned_for = null;
         $this->save();
@@ -121,11 +129,14 @@ class WorldArchive extends Model
         return $this->pinned_at !== null && ($this->settings['reason'] ?? null) === 'replaced';
     }
 
+    /**
+     * A normal archive again. What a stop noted stays with it (#6731).
+     */
     public function unpin(): void
     {
         $this->pinned_at = null;
         $this->pinned_for = null;
-        $this->settings = null;
+        $this->settings = isset($this->settings['reason']) ? [...$this->settings, 'reason' => 'save'] : null;
         $this->save();
     }
 
