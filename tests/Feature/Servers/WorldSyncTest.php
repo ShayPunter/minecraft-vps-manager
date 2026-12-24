@@ -308,17 +308,41 @@ class WorldSyncTest extends TestCase
         $this->assertSame(0, WorldArchive::query()->count());
     }
 
-    public function test_an_empty_server_folder_saves_nothing_and_still_stops(): void
+    public function test_an_empty_server_folder_after_being_online_keeps_the_vps_and_alerts(): void
     {
+        $admin = User::factory()->admin()->create();
+        $before = $this->currentArchive();
         $run = $this->startAndBoot();
+        $this->assertNotNull($run->online_at);
         $this->shell()->emptyWorld();
 
-        $this->launcher()->requestStop($run, 'admin');
+        $this->actingAs($admin)->post('/admin/servers/vanilla/stop')->assertInertiaFlash('toast.type', 'error');
+
+        $run->refresh();
+        $this->assertSame(RunStatus::StopFailed, $run->status);
+        $this->assertStringContainsString('is empty or missing, so no world was saved', (string) $run->error);
+        $this->assertNotNull($this->cloud()->findServer((int) $run->provider_server_id));
+        $this->assertSame($before->id, $this->server()->refresh()->current_world_archive_id);
+        $this->assertSame(1, WorldArchive::query()->count());
+        Notification::assertSentTimes(ServerAlert::class, 1);
+    }
+
+    public function test_an_empty_server_folder_of_a_run_that_never_came_online_still_stops(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->probe()->refuse();
+        $run = $this->startAndBoot();
+        $this->assertNotNull($run->prepared_at);
+        $this->assertNull($run->online_at);
+        $this->shell()->emptyWorld();
+
+        $this->actingAs($admin)->post('/admin/servers/vanilla/stop')
+            ->assertInertiaFlash('toast.message', 'Stopped Vanilla and deleted its VPS. It never came online, so there was no world to save.');
 
         $run->refresh();
         $this->assertSame(RunStatus::Stopped, $run->status);
         $this->assertNull($run->saved_world_archive_id);
-        $this->assertSame(0, WorldArchive::query()->count());
+        $this->assertNull($this->cloud()->findServer((int) $run->provider_server_id));
     }
 
     public function test_storage_that_stopped_working_keeps_the_vps(): void
