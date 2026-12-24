@@ -157,7 +157,7 @@ const sections: { key: SectionKey; title: string; description: string }[] = [
         key: 'manager',
         title: 'File manager',
         description:
-            "The saved world's files, while the server is stopped. Changes wait here and go in on the next start.",
+            "The server's files. While it's stopped, changes wait here and go in on the next start. While it's online, they change at once.",
     },
     {
         key: 'world',

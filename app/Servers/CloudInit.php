@@ -126,6 +126,12 @@ class CloudInit
         return 'systemctl restart '.self::checkedUnit($server);
     }
 
+    /** An admin's restart (LiveFiles): the same, without waiting for it. */
+    public static function restartSoonCommand(Server $server): string
+    {
+        return 'systemctl restart --no-block '.self::checkedUnit($server);
+    }
+
     private static function checkedUnit(Server $server): string
     {
         if (preg_match(Server::SLUG_PATTERN, $server->slug) !== 1) {

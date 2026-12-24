@@ -4,36 +4,57 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Server;
+use App\Models\ServerRun;
 use App\Models\User;
 use App\Servers\FileManager;
 use App\Servers\FileRefused;
+use App\Servers\LiveFiles;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 
 /**
- * The file manager on a server's page (#6116). Called with fetch(), so a refusal is a 200 with
+ * The file manager on a server's page (#6116): the saved world of a stopped server, or the folder
+ * on the VPS of one that's online (#6496). Called with fetch(), so a refusal is a 200 with
  * `error` (a 4xx would be a console error). Every answer has the pending changes.
  */
 class ServerFileController extends Controller
 {
-    public function __construct(private readonly FileManager $files) {}
+    public function __construct(
+        private readonly FileManager $files,
+        private readonly LiveFiles $live,
+    ) {}
 
     public function index(Request $request, Server $server): JsonResponse
     {
-        return $this->answer($server, fn (): array => $this->files->list($server, $request->string('folder')->toString()));
+        return $this->answer($server, function () use ($request, $server): array {
+            $folder = $request->string('folder')->toString();
+            $run = LiveFiles::runOf($server);
+
+            return $run === null ? $this->files->list($server, $folder) : $this->live->list($run, $folder);
+        });
     }
 
     public function show(Request $request, Server $server): JsonResponse
     {
-        return $this->answer($server, fn (): array => $this->files->read($server, $request->string('path')->toString()));
+        return $this->answer($server, function () use ($request, $server): array {
+            $path = $request->string('path')->toString();
+            $run = LiveFiles::runOf($server);
+
+            return $run === null ? $this->files->read($server, $path) : $this->live->read($run, $path);
+        });
     }
 
     public function update(Request $request, Server $server): JsonResponse
     {
         return $this->answer($server, function () use ($request, $server): array {
-            $this->files->write($server, $this->user($request), $this->raw($request, 'path'), $this->raw($request, 'contents'));
+            $path = $this->raw($request, 'path');
+            $contents = $this->raw($request, 'contents');
+            $run = $this->runShown($request, $server);
+            $run === null
+                ? $this->files->write($server, $this->user($request), $path, $contents)
+                : $this->live->write($run, $this->user($request), $path, $contents);
 
             return [];
         });
@@ -53,7 +74,11 @@ class ServerFileController extends Controller
                 throw new FileRefused("That file is over the {$maxMb} MB limit.");
             }
 
-            $this->files->upload($server, $this->user($request), $request->string('folder')->toString(), $file);
+            $folder = $request->string('folder')->toString();
+            $run = $this->runShown($request, $server);
+            $run === null
+                ? $this->files->upload($server, $this->user($request), $folder, $file)
+                : $this->live->upload($run, $this->user($request), $folder, $file);
 
             return [];
         });
@@ -62,7 +87,11 @@ class ServerFileController extends Controller
     public function makeFolder(Request $request, Server $server): JsonResponse
     {
         return $this->answer($server, function () use ($request, $server): array {
-            $this->files->makeFolder($server, $this->user($request), $this->raw($request, 'path'));
+            $path = $this->raw($request, 'path');
+            $run = $this->runShown($request, $server);
+            $run === null
+                ? $this->files->makeFolder($server, $this->user($request), $path)
+                : $this->live->makeFolder($run, $this->user($request), $path);
 
             return [];
         });
@@ -71,7 +100,11 @@ class ServerFileController extends Controller
     public function destroy(Request $request, Server $server): JsonResponse
     {
         return $this->answer($server, function () use ($request, $server): array {
-            $this->files->delete($server, $this->user($request), $this->raw($request, 'path'));
+            $path = $this->raw($request, 'path');
+            $run = $this->runShown($request, $server);
+            $run === null
+                ? $this->files->delete($server, $this->user($request), $path)
+                : $this->live->delete($run, $this->user($request), $path);
 
             return [];
         });
@@ -90,6 +123,35 @@ class ServerFileController extends Controller
     }
 
     /**
+     * Restart Minecraft on the running VPS, so it reads the changed files (#6496).
+     */
+    public function restart(Request $request, Server $server): JsonResponse
+    {
+        return $this->answer($server, function () use ($request, $server): array {
+            $run = LiveFiles::runOf($server) ?? throw new FileRefused("{$server->name} isn't online.");
+            $this->live->restart($run, $this->user($request));
+
+            return [];
+        });
+    }
+
+    /**
+     * The run a change goes to, null for the saved world. The page says which one it was showing:
+     * when that isn't what's there any more, nothing is changed, since an edit made on one of
+     * them could undo what the other has.
+     */
+    private function runShown(Request $request, Server $server): ?ServerRun
+    {
+        $run = LiveFiles::runOf($server);
+
+        if ($request->string('run')->toString() !== (string) $run?->id) {
+            throw new FileRefused("{$server->name} started or stopped since this page showed its files. Open the folder again, then make the change.");
+        }
+
+        return $run;
+    }
+
+    /**
      * @param  Closure(): array<string, mixed>  $do
      */
     private function answer(Server $server, Closure $do): JsonResponse
@@ -100,7 +162,15 @@ class ServerFileController extends Controller
             $answer = ['error' => $e->getMessage()];
         }
 
-        return response()->json([...$answer, 'pending' => $this->files->pending($server)]);
+        $run = LiveFiles::runOf($server);
+
+        return response()->json([
+            ...$answer,
+            'pending' => $this->files->pending($server),
+            // The run whose folder this is, null = the saved world.
+            'run' => $run?->id,
+            'restarting' => $run?->restarting_since !== null,
+        ]);
     }
 
     /**

@@ -28,4 +28,12 @@ interface RemoteShell
      * @throws RemoteShellException
      */
     public function putFiles(string $host, array $files, ?string $privateKey = null, ?string $hostKey = null): void;
+
+    /**
+     * Copy one file from the app's disk to the VPS (#6496), read a piece at a time so a big
+     * upload never sits in memory. Mode 0600, its folder 0700.
+     *
+     * @throws RemoteShellException
+     */
+    public function putLocalFile(string $host, string $localPath, string $path, ?string $privateKey = null, ?string $hostKey = null): void;
 }

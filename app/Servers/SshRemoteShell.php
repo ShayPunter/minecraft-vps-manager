@@ -58,6 +58,19 @@ class SshRemoteShell implements RemoteShell
 
     public function putFiles(string $host, array $files, ?string $privateKey = null, ?string $hostKey = null): void
     {
+        $this->put($host, array_map(fn (array $file): array => [$file[0], $file[1], SFTP::SOURCE_STRING], $files), $privateKey, $hostKey);
+    }
+
+    public function putLocalFile(string $host, string $localPath, string $path, ?string $privateKey = null, ?string $hostKey = null): void
+    {
+        $this->put($host, [$path => [$localPath, 0600, SFTP::SOURCE_LOCAL_FILE]], $privateKey, $hostKey);
+    }
+
+    /**
+     * @param  array<string, array{0: string, 1: int, 2: int}>  $files  remote path => [contents or local path, mode, which of the two]
+     */
+    private function put(string $host, array $files, ?string $privateKey, ?string $hostKey): void
+    {
         $key = $this->loadKey($privateKey);
 
         try {
@@ -76,10 +89,10 @@ class SshRemoteShell implements RemoteShell
                 $sftp->chmod(0700, $dir);
             }
 
-            foreach ($files as $path => [$contents, $mode]) {
+            foreach ($files as $path => [$source, $mode, $kind]) {
                 // An empty file with the final mode first, then the contents: a secret never
                 // sits in a file others could read, even for a moment.
-                if (! $sftp->put($path, '') || $sftp->chmod($mode, $path) === false || ! $sftp->put($path, $contents)) {
+                if (! $sftp->put($path, '') || $sftp->chmod($mode, $path) === false || ! $sftp->put($path, $source, $kind)) {
                     throw new RemoteShellException("Couldn't write {$path} on {$host}.");
                 }
             }

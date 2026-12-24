@@ -77,7 +77,15 @@ class FakeRemoteShell implements RemoteShell
             return new ShellResult(0, $state['pull']);
         }
 
+        if (preg_match("/ mvm-files (\\w+) '[^']*' '((?:[^']|'\\\\'')*)' (\\d+) < (\\S+?)(?:;|$)/", $command, $m) === 1) {
+            return $this->liveFiles($host, $m[1], str_replace("'\\''", "'", $m[2]), $m[4]);
+        }
+
         if ($command === WorldSync::PREPARE_COMMAND) {
+            // A fresh VPS: nothing was changed on it yet.
+            unset($state['live'][$host]);
+            $this->cache->forever(self::KEY, $state);
+
             // E2E (#6115): an update of a server with this slug fails, like a bad download would.
             $script = (string) $this->lastPrepareScript($host, $state['files']);
 
@@ -90,7 +98,7 @@ class FakeRemoteShell implements RemoteShell
         }
 
         if (preg_match('#^'.preg_quote(WorldSync::SAVE_COMMAND, '#')." '([^']+)'$#", $command, $m) === 1) {
-            return $this->save($m[1], $state['empty_world'], $state['mods'], $this->changedFiles($host, $state['files']), $state['level']);
+            return $this->save($m[1], $state['empty_world'], $state['mods'], [...$this->changedFiles($host, $state['files']), ...($state['live'][$host] ?? [])], $state['level']);
         }
 
         return new ShellResult(0, "result=success\n");
@@ -109,6 +117,11 @@ class FakeRemoteShell implements RemoteShell
         }
 
         $this->cache->forever(self::KEY, $state);
+    }
+
+    public function putLocalFile(string $host, string $localPath, string $path, ?string $privateKey = null, ?string $hostKey = null): void
+    {
+        $this->putFiles($host, [$path => [(string) file_get_contents($localPath), 0600]], $privateKey, $hostKey);
     }
 
     public function failWith(int $exitCode, string $output): void
@@ -320,6 +333,63 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
+     * The file manager on a running server (#6496, LiveFiles): the folder prepare.sh left, with
+     * what was changed since. LiveFiles::SCRIPT itself is tested with a real sh.
+     */
+    private function liveFiles(string $host, string $what, string $path, string $stage): ShellResult
+    {
+        $state = $this->state();
+        $live = $state['live'][$host] ?? [];
+        $files = ['world/level.dat' => 'level', 'server.properties' => self::SAVED_PROPERTIES, ...$this->changedFiles($host, $state['files']), ...$live];
+
+        // A delete takes everything in the folder with it, whichever came first in the list.
+        foreach (array_keys($files, false, true) as $gone) {
+            $files = array_filter($files, fn (string|false $contents, string $name): bool => $contents !== false && (isset($live[$name]) || ! str_starts_with($name, $gone.'/')), ARRAY_FILTER_USE_BOTH);
+        }
+
+        $inside = array_filter(array_keys($files), fn (string $name): bool => $path === '' || str_starts_with($name, $path.'/'));
+
+        if ($what === 'list') {
+            $entries = [];
+
+            foreach ($inside as $name) {
+                $rest = $path === '' ? $name : substr($name, strlen($path) + 1);
+
+                if ($rest !== '') {
+                    $parts = explode('/', $rest);
+                    $entries[$parts[0]] = isset($parts[1]) ? "d 4096 {$parts[0]}" : 'f '.strlen((string) $files[$name])." {$parts[0]}";
+                }
+            }
+
+            return new ShellResult(0, 'ok:'.base64_encode(implode("\0", $entries))."\n");
+        }
+
+        if ($what === 'read') {
+            return isset($files[$path])
+                ? new ShellResult(0, 'ok:'.base64_encode((string) $files[$path])."\n")
+                : new ShellResult(LiveFiles::EXIT_REFUSED, "There is no file {$path}.\n");
+        }
+
+        if ($what === 'put') {
+            $live[$path] = array_column($state['files'], 'contents', 'path')[$stage] ?? '';
+        } elseif ($what === 'folder') {
+            $live[$path.'/'] = '';
+        } else {
+            $live = array_filter($live, fn (string $name): bool => ! str_starts_with($name, $path.'/'), ARRAY_FILTER_USE_KEY);
+            $live[$path] = false;
+
+            foreach ($inside as $name) {
+                $live[$name] = false;
+            }
+        }
+
+        $state['live'][$host] = $live;
+        $this->cache->forever(self::KEY, $state);
+
+        return new ShellResult(0, "ok:\n");
+    }
+
+    /**
      * @param  array<string, string>|null  $mods
      * @param  array<string, string|false>  $changed
      */
@@ -368,14 +438,14 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
-     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, pull: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
+     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, pull: string|null, live: array<string, array<string, string|false>>, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
      */
     private function state(): array
     {
         $state = $this->cache->get(self::KEY);
-        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'journal' => self::DONE, 'mods' => null, 'level' => null, 'pull' => null, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
+        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'journal' => self::DONE, 'mods' => null, 'level' => null, 'pull' => null, 'live' => [], 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
 
-        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, pull: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
+        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, pull: string|null, live: array<string, array<string, string|false>>, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
         return is_array($state) ? [...$default, ...$state] : $default;
     }
 }
