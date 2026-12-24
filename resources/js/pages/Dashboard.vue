@@ -5,6 +5,7 @@ import Heading from '@/components/Heading.vue';
 import ServerCard from '@/components/ServerCard.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import { useStableOrder } from '@/composables/useStableOrder';
+import { useStartedTitle } from '@/composables/useStartedTitle';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { dashboard } from '@/routes';
 import type { ServerSummary } from '@/types/servers';
@@ -29,6 +30,10 @@ const user = computed(() => page.props.auth.user);
 
 // Statuses move on server side; reload just the list (every 5 s while one is moving).
 const ordered = useStableOrder(() => props.servers);
+const title = useStartedTitle(
+    () => props.servers,
+    () => 'Dashboard',
+);
 const staleSince = useStatusPoll(
     () => props.servers.map((server) => server.status),
     ['servers'],
@@ -36,7 +41,7 @@ const staleSince = useStatusPoll(
 </script>
 
 <template>
-    <Head title="Dashboard" />
+    <Head :title="title" />
 
     <div class="flex h-full flex-1 flex-col gap-6 p-4">
         <Heading

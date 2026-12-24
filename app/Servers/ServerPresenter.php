@@ -3,6 +3,7 @@
 namespace App\Servers;
 
 use App\Enums\RunStatus;
+use App\Minecraft\Software;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
@@ -37,19 +38,22 @@ class ServerPresenter
     {
         $servers = $query->with(['activeRun', 'latestRun'])->orderBy('name')->get();
         $limits = new StartLimits($servers, $viewer);
+        // Not on the public home page: strangers needn't know who can join what (#6735).
+        $whitelists = $viewer !== null ? Whitelists::on($servers) : [];
 
         // What's on first, then what's on its way, then trouble (#6740); by name within each.
         // The pages keep the order they were opened with (useStableOrder).
         return $servers->toBase()
-            ->map(fn (Server $server): array => self::one($server, $viewer, $limits))
+            ->map(fn (Server $server): array => self::one($server, $viewer, $limits, $whitelists[$server->id] ?? null))
             ->sortBy(fn (array $server): int|false => array_search($server['look'], self::LOOKS, true))
             ->values();
     }
 
     /**
+     * @param  bool|null  $whitelist  only invited players can join (Whitelists); null = don't say
      * @return array<string, mixed>
      */
-    public static function one(Server $server, ?User $viewer = null, ?StartLimits $limits = null): array
+    public static function one(Server $server, ?User $viewer = null, ?StartLimits $limits = null, ?bool $whitelist = null): array
     {
         $limits ??= new StartLimits(collect([$server]), $viewer);
         $admin = $viewer?->isAdmin() === true;
@@ -79,6 +83,8 @@ class ServerPresenter
             'description' => $server->description,
             'icon_url' => $server->icon_url,
             'visibility' => $server->visibility->value,
+            'game' => self::game($server, $run),
+            'whitelist' => $whitelist,
             'status' => $status->value,
             'status_label' => self::healthLabel($health)
                 // A start that updates it (#6115) takes longer, so say so.
@@ -108,6 +114,10 @@ class ServerPresenter
             // 0 = due: the watchdog's next minute stops it. Null unless online.
             ...self::idleStop($status === RunStatus::Online ? $run : null, $server->idle_minutes),
             ...self::bootEstimate($server, $run, $status),
+            // Its next (or current) start downloads and installs a whole modpack (#6743).
+            'installs_pack' => $server->software->isPack() && BootEstimate::installs($server),
+            // The last start never got there, for the tab's title (#6743).
+            'start_failed' => $run === null && $latest?->status === RunStatus::Failed,
             'error' => $error,
             'error_label' => $errorLabel,
             'can_start' => $run === null,
@@ -193,6 +203,41 @@ class ServerPresenter
             RunStatus::Starting => 'Step 3 of 3: loading the world.',
             default => null,
         };
+    }
+
+    /**
+     * What someone needs to have to join (#6735): Java Edition, in which version or with which
+     * modpack. Null for what the app doesn't know (custom software, a pack from a URL).
+     *
+     * @return array{label: string, version: string|null, kind: string, pack: string|null}
+     */
+    private static function game(Server $server, ?ServerRun $run): array
+    {
+        $software = $server->software;
+        $version = $server->minecraft_version;
+
+        // While an update runs (#6115) the server is on the new version, though it only moves
+        // to it when the stop has saved the world.
+        if ($run?->update_to !== null) {
+            $software = $run->update_software ?? $software;
+            $version = $run->update_to;
+        }
+
+        $pack = $software === Software::Modrinth ? $server->modrinth_title : null;
+        $kind = $software->isPack() ? 'pack' : $software->value;
+        $what = match (true) {
+            $pack !== null => $pack,
+            $kind === 'pack' => 'modpack',
+            $software === Software::Custom => null,
+            default => trim("{$software->label()} {$version}"),
+        };
+
+        return [
+            'label' => 'Java Edition'.($what !== null ? " · {$what}" : ''),
+            'version' => $software === Software::Custom ? null : $version,
+            'kind' => $kind,
+            'pack' => $pack,
+        ];
     }
 
     /**

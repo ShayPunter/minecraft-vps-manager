@@ -5,6 +5,7 @@ import ServerCard from '@/components/ServerCard.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import { Button } from '@/components/ui/button';
 import { useStableOrder } from '@/composables/useStableOrder';
+import { useStartedTitle } from '@/composables/useStartedTitle';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { Toaster } from '@/components/ui/sonner';
 import { dashboard, login } from '@/routes';
@@ -15,6 +16,10 @@ const props = defineProps<{
 }>();
 
 const ordered = useStableOrder(() => props.servers);
+const title = useStartedTitle(
+    () => props.servers,
+    () => 'Welcome',
+);
 const staleSince = useStatusPoll(
     () => props.servers.map((server) => server.status),
     ['servers'],
@@ -22,7 +27,7 @@ const staleSince = useStatusPoll(
 </script>
 
 <template>
-    <Head title="Welcome" />
+    <Head :title="title" />
 
     <div
         class="flex min-h-screen flex-col items-center bg-background p-6 text-foreground lg:p-8"

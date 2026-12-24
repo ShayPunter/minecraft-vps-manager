@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Server;
 use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
+use App\Servers\Whitelists;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -27,7 +28,7 @@ class SharedServerController extends Controller
         $server->load(['activeRun', 'latestRun']);
 
         $response = Inertia::render('Shared', [
-            'server' => ServerPresenter::one($server, $request->user()),
+            'server' => ServerPresenter::one($server, $request->user(), whitelist: Whitelists::on(collect([$server]))[$server->id]),
             'token' => $token,
         ])->toResponse($request);
 

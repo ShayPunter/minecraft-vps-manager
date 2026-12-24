@@ -54,16 +54,15 @@ const showLog = computed(
             <template v-if="server.progress">{{
                 `${server.progress} `
             }}</template>
-            <span
-                v-if="
-                    server.boot_elapsed_seconds !== null &&
-                    server.typical_boot_seconds !== null
-                "
-                data-test="server-boot-left"
-                ><BootEstimateNote :server="server"
-            /></span>
-            <template v-else>This takes a few minutes.</template>
-            The page updates by itself.
+            <template v-if="starting"
+                ><span data-test="server-boot-left"
+                    ><BootEstimateNote :server="server"
+                /></span>
+                You can close this page, it keeps going.</template
+            >
+            <template v-else
+                >This takes a few minutes. The page updates by itself.</template
+            >
         </p>
         <p
             v-else-if="stopped"

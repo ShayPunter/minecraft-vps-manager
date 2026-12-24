@@ -6,6 +6,7 @@ import ServerCard from '@/components/ServerCard.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
+import { useStartedTitle } from '@/composables/useStartedTitle';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import type { ServerSummary } from '@/types/servers';
 
@@ -15,11 +16,15 @@ const props = defineProps<{
     token: string;
 }>();
 
+const title = useStartedTitle(
+    () => [props.server],
+    () => props.server.name,
+);
 const staleSince = useStatusPoll(() => [props.server.status], ['server']);
 </script>
 
 <template>
-    <Head :title="server.name">
+    <Head :title="title">
         <meta name="robots" content="noindex, nofollow" />
     </Head>
 

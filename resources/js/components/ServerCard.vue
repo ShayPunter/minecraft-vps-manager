@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Form } from '@inertiajs/vue3';
 import BootEstimateNote from '@/components/BootEstimateNote.vue';
-import CopyAddress from '@/components/CopyAddress.vue';
+import HowToJoin from '@/components/HowToJoin.vue';
 import ServerStatusBadge from '@/components/ServerStatusBadge.vue';
 import ServerStatusLine from '@/components/ServerStatusLine.vue';
 import StartBlocked from '@/components/StartBlocked.vue';
@@ -9,6 +9,7 @@ import StopServerButton from '@/components/StopServerButton.vue';
 import { Button } from '@/components/ui/button';
 import SharedServerController from '@/actions/App/Http/Controllers/SharedServerController';
 import { serverActionErrors } from '@/lib/serverActions';
+import { rememberStart } from '@/composables/useStartedTitle';
 import { start } from '@/routes/servers';
 import type { ServerSummary } from '@/types/servers';
 
@@ -43,17 +44,10 @@ defineProps<{
             <ServerStatusBadge :server="server" />
         </div>
 
-        <p v-if="server.address" class="text-sm" data-test="server-address">
-            Connect to
-            <code class="rounded bg-muted px-1 py-0.5 font-mono">{{
-                server.address
-            }}</code>
-            <CopyAddress
-                :address="server.address"
-                :server-name="server.name"
-                class="ml-1"
-            />
-        </p>
+        <p class="text-sm" data-test="server-game">{{ server.game.label }}</p>
+
+        <HowToJoin :server="server" />
+
         <ServerStatusLine :server="server" log />
 
         <p
@@ -80,6 +74,7 @@ defineProps<{
                     : start.form(server.slug)),
                 ...serverActionErrors,
             }"
+            :on-success="() => rememberStart(server.slug)"
             :options="{ preserveScroll: true }"
             v-slot="{ processing }"
         >
@@ -92,7 +87,8 @@ defineProps<{
             >
             <span
                 v-if="
-                    server.typical_boot_seconds !== null &&
+                    (server.typical_boot_seconds !== null ||
+                        server.installs_pack) &&
                     server.start_blocked === null
                 "
                 class="ml-3 text-sm text-muted-foreground"

@@ -236,4 +236,96 @@ class StatusWordsTest extends TestCase
 
         $this->get('/s/'.str_repeat('a', 40).'/login')->assertNotFound();
     }
+
+    /**
+     * @return array<string, array{array<string, mixed>, array<string, mixed>}>
+     */
+    public static function games(): array
+    {
+        return [
+            'paper' => [['software' => 'paper', 'minecraft_version' => '26.2'], ['label' => 'Java Edition · Paper 26.2', 'version' => '26.2', 'kind' => 'paper', 'pack' => null]],
+            'modrinth' => [['software' => 'modrinth', 'modrinth_title' => 'Cobble Pack', 'minecraft_version' => '1.21.1'], ['label' => 'Java Edition · Cobble Pack', 'version' => '1.21.1', 'kind' => 'pack', 'pack' => 'Cobble Pack']],
+            'pack url' => [['software' => 'pack_url', 'pack_url' => 'https://example.com/secret-pack.zip'], ['label' => 'Java Edition · modpack', 'version' => null, 'kind' => 'pack', 'pack' => null]],
+            'custom' => [['software' => 'custom'], ['label' => 'Java Edition', 'version' => null, 'kind' => 'custom', 'pack' => null]],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @param  array<string, mixed>  $game
+     */
+    #[DataProvider('games')]
+    public function test_every_card_says_what_to_join_with(array $attributes, array $game): void
+    {
+        $server = Server::factory()->public()->create($attributes);
+        $card = $this->card($server);
+
+        $this->assertSame($game, $card['game']);
+        $this->assertStringNotContainsString('secret-pack', (string) json_encode($card));
+    }
+
+    public function test_a_running_update_shows_the_version_it_runs(): void
+    {
+        $server = Server::factory()->create(['software' => 'vanilla', 'minecraft_version' => '26.2']);
+        $this->addRun($server, RunStatus::Online, ['update_to' => '26.3', 'update_software' => 'paper']);
+
+        $this->assertSame('Java Edition · Paper 26.3', $this->card($server)['game']['label']);
+    }
+
+    public function test_players_and_share_pages_read_about_a_whitelist_but_not_the_home_page(): void
+    {
+        $archived = function (Server $server, ?array $files): void {
+            $archive = new WorldArchive;
+            $archive->forceFill(['server_id' => $server->id, 'path' => "{$server->slug}/w.zip", 'size' => 1, 'source' => 'save', 'files' => $files])->save();
+            $server->forceFill(['current_world_archive_id' => $archive->id])->save();
+        };
+
+        Server::factory()->public()->create(['name' => 'A set in the app', 'properties' => ['white-list' => 'true']]);
+        $world = Server::factory()->public()->create(['name' => 'B set in the world']);
+        $archived($world, ['server.properties' => "motd=Hi\nwhite-list=true\n"]);
+        $undone = Server::factory()->public()->create(['name' => 'C set in the world, turned off in the app', 'properties' => ['white-list' => 'false']]);
+        $archived($undone, ['server.properties' => "white-list=true\n"]);
+        $unknown = Server::factory()->public()->create(['name' => 'D not known yet']);
+        $archived($unknown, null);
+        Server::factory()->public()->create(['name' => 'E never set']);
+        $shared = Server::factory()->linkOnly()->create(['name' => 'F link', 'properties' => ['white-list' => 'true']]);
+
+        $this->get('/')->assertInertia(fn (AssertableInertia $page) => $page->has('servers', 5)
+            ->where('servers', fn ($servers): bool => collect($servers)->pluck('whitelist')->unique()->all() === [null]));
+        $this->get('/s/'.(string) $shared->share_token)->assertInertia(fn (AssertableInertia $page) => $page->where('server.whitelist', true));
+
+        // Twice: read from the worlds, then from the cache.
+        foreach ([1, 2] as $time) {
+            $this->actingAs(User::factory()->create())->get('/dashboard')->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('servers', fn ($servers): bool => collect($servers)->pluck('whitelist')->all() === [true, true, false, false, false]));
+        }
+
+        // An import's files are only known after its first start: not remembered as "off".
+        WorldArchive::query()->whereKey($unknown->current_world_archive_id)->update(['files' => json_encode(['server.properties' => 'white-list=true'])]);
+        $this->get('/dashboard')->assertInertia(fn (AssertableInertia $page) => $page->where('servers.3.whitelist', true));
+    }
+
+    public function test_a_modpacks_first_start_and_a_failed_one_are_marked(): void
+    {
+        $pack = Server::factory()->public()->create(['name' => 'Big Pack', 'slug' => 'big-pack', 'software' => 'modrinth', 'modrinth_title' => 'Cobble Pack']);
+        $this->assertTrue($this->card($pack)['installs_pack']);
+        $this->assertFalse($this->card($pack)['start_failed']);
+        $this->assertFalse($this->card(Server::factory()->create(['software' => 'paper']))['installs_pack']);
+
+        $this->post('/servers/big-pack/start')
+            ->assertInertiaFlash('toast.message', 'Starting Big Pack. The first start of a modpack can take up to an hour.');
+
+        $failed = Server::factory()->create();
+        $this->addRun($failed, RunStatus::Failed);
+        $this->assertTrue($this->card($failed)['start_failed']);
+    }
+
+    public function test_the_start_message_has_the_same_time_as_the_card(): void
+    {
+        $server = Server::factory()->public()->create(['name' => 'Open World', 'slug' => 'open-world']);
+        $this->addRun($server, RunStatus::Stopped, ['created_at' => now()->subSeconds(200), 'online_at' => now()]);
+
+        $this->post('/servers/open-world/start')
+            ->assertInertiaFlash('toast.message', 'Starting Open World. Usually ready in about 3 min.');
+    }
 }
