@@ -50,6 +50,7 @@ class ServerPresenter
             $run?->status === RunStatus::StopFailed => [$run->error, 'Stop failed'],
             $run === null && $latest?->status === RunStatus::Failed => [$latest->error, 'Last start failed'],
             $run === null && $latest?->status === RunStatus::Stopped && $latest->stop_reason === 'crash_loop' => [$latest->error, 'Stopped after crashes'],
+            $run === null && $latest?->status === RunStatus::Stopped && $latest->stop_reason === 'vps_gone' => [$latest->error, 'Stopped without saving'],
             default => [null, null],
         };
         $health = $status === RunStatus::Online && $run !== null ? self::healthOf($run) : null;

@@ -29,7 +29,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable|null $ended_at
  * @property int|null $players_online what the last server-list ping said (null: no answer)
  * @property CarbonImmutable|null $last_players_at the last ping that counted a player
- * @property string|null $stop_reason idle, admin, starter, boot_timeout, crash_loop (#5376)
+ * @property string|null $stop_reason idle, admin, starter, boot_timeout, crash_loop (#5376), vps_gone (#6539)
  * @property CarbonImmutable|null $long_run_alerted_at
  * @property CarbonImmutable|null $unresponsive_since the first ping in a row with no answer (CrashGuard); null while it answers
  * @property CarbonImmutable|null $restarting_since systemd or the app is bringing Minecraft back during this outage
@@ -96,6 +96,15 @@ class ServerRun extends Model
     public function isUnprovenUpdate(): bool
     {
         return in_array($this->update_state, [UpdateState::Waiting, UpdateState::Installing], true);
+    }
+
+    /**
+     * Its world loaded: it was online, or an update's first start finished ("Update now" stops
+     * without ever being online). Until then there's no played world on the VPS (#6540).
+     */
+    public function cameUp(): bool
+    {
+        return $this->online_at !== null || in_array($this->update_state, [UpdateState::Started, UpdateState::Saved], true);
     }
 
     /**

@@ -142,7 +142,11 @@ a real paste would use the machine's clipboard.
   online first gets `CloudInit::stopCommand()` over SSH as root (`systemctl stop` = SIGTERM,
   Minecraft's shutdown hook saves the worlds; the unit has `SuccessExitStatus=0 143` and
   `TimeoutStopSec=300`, and the command fails unless systemd's `Result` is `success`), then
-  the VPS is deleted. Any failure → `stop_failed`: the VPS is **kept**, still counts towards
+  the VPS is deleted. When the save fails (`couldntSave()`, #6539/#6540): a run that **never came
+  online** (`ServerRun::cameUp()`) loses its VPS anyway and ends `failed` with one alert (Shay,
+  Dec 24: "always unprovision a VPS never keep it if a world fails to start up"); a run whose VPS
+  no longer exists at Hetzner ends `stopped` with reason `vps_gone` and an alert. Any other
+  failure → `stop_failed`: the VPS is **kept**, still counts towards
   the cap, one alert (`Alerter`: `MVM_ALERT_MAIL` or every admin, plus
   `MVM_ALERT_DISCORD_WEBHOOK`). Admin → Servers then offers Retry stop and "Delete without
   saving" (`force=1`, only for `stop_failed`). World upload (#5288) goes between the SSH

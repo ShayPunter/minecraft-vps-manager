@@ -234,6 +234,99 @@ class WatchdogTest extends TestCase
         $this->assertNotNull($this->cloud()->findServer((int) $run->provider_server_id));
     }
 
+    /**
+     * Set up (prepare.sh ran), but Minecraft never took a connection.
+     */
+    private function neverOnline(): ServerRun
+    {
+        $this->probe()->refuse();
+        $server = Server::factory()->create(['name' => 'Vanilla', 'slug' => 'vanilla']);
+        $run = $this->app->make(ServerLauncher::class)->start($server, null, null)->refresh();
+        $this->cloud()->setStatus((int) $run->provider_server_id, 'running');
+        $this->watch();
+
+        $run->refresh();
+        $this->assertSame(RunStatus::Starting, $run->status);
+        $this->assertNotNull($run->prepared_at);
+        $this->assertNull($run->online_at);
+
+        return $run;
+    }
+
+    public function test_a_server_that_never_came_online_is_deleted_when_it_cant_be_saved(): void
+    {
+        $run = $this->neverOnline();
+        $this->shell()->unreachable("203.0.113.9 didn't show the SSH host key made for this VPS: not logging in.");
+
+        $this->actingAs(User::factory()->admin()->create())
+            ->post(route('servers.stop', $run->server))
+            ->assertRedirect();
+
+        $run->refresh();
+        $this->assertSame(RunStatus::Failed, $run->status);
+        $this->assertNull($run->active_server_id);
+        $this->assertNull($this->cloud()->findServer((int) $run->provider_server_id));
+        $this->assertStringContainsString('It never came online, so the VPS was deleted without saving.', (string) $run->error);
+        $this->assertStringContainsString("didn't show the SSH host key", (string) $run->error);
+        $this->assertAlerted("Vanilla didn't start");
+        Notification::assertSentTimes(ServerAlert::class, 1);
+    }
+
+    public function test_a_server_that_never_came_online_is_deleted_when_the_upload_fails(): void
+    {
+        $run = $this->neverOnline();
+        $this->shell()->failMatching(WorldSync::SAVE_COMMAND, 1, 'no space left');
+
+        $this->app->make(ServerLauncher::class)->requestStop($run, 'admin');
+
+        $this->assertSame(RunStatus::Failed, $run->refresh()->status);
+        $this->assertNull($this->cloud()->findServer((int) $run->provider_server_id));
+        $this->assertNull($run->server->refresh()->current_world_archive_id);
+    }
+
+    public function test_the_sweep_clears_a_never_online_run_that_was_already_stuck(): void
+    {
+        $run = $this->neverOnline();
+        $this->shell()->unreachable();
+        // As the old rule left it.
+        $run->forceFill(['status' => RunStatus::StopFailed, 'stop_reason' => 'admin', 'error' => "Couldn't reach the VPS"])->save();
+
+        $this->sweep();
+
+        $this->assertSame(RunStatus::Failed, $run->refresh()->status);
+        $this->assertNull($this->cloud()->findServer((int) $run->provider_server_id));
+    }
+
+    public function test_a_stop_ends_when_the_vps_no_longer_exists(): void
+    {
+        $run = $this->online();
+        $this->cloud()->deleteServer((int) $run->provider_server_id);
+        $this->shell()->unreachable();
+
+        $this->app->make(ServerLauncher::class)->requestStop($run, 'admin');
+
+        $run->refresh();
+        $this->assertSame(RunStatus::Stopped, $run->status);
+        $this->assertSame('vps_gone', $run->stop_reason);
+        $this->assertNull($run->active_server_id);
+        $this->assertAlerted('Vanilla was stopped without saving');
+        $page = ServerPresenter::one($run->server->refresh(), User::factory()->admin()->create());
+        $this->assertSame('Stopped without saving', $page['error_label']);
+        $this->assertTrue($page['can_start']);
+    }
+
+    public function test_a_server_that_was_online_is_kept_even_if_it_crashed_since(): void
+    {
+        $run = $this->online();
+        $this->probe()->refuse();
+        $this->shell()->unreachable();
+
+        $this->app->make(ServerLauncher::class)->requestStop($run, 'admin');
+
+        $this->assertSame(RunStatus::StopFailed, $run->refresh()->status);
+        $this->assertNotNull($this->cloud()->findServer((int) $run->provider_server_id));
+    }
+
     public function test_alerts_go_to_the_configured_address_and_discord(): void
     {
         config([
