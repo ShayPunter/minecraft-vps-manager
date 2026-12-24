@@ -205,6 +205,14 @@ class E2ESeeder extends Seeder
             'email' => 'shell-player@example.com',
             'created_at' => now()->subYear(),
         ]);
+        // two-factor-setup.spec and password-hint.spec (#6760, #6759).
+        foreach (['setup', 'password'] as $name) {
+            User::factory()->create([
+                'name' => 'Shelly '.ucfirst($name),
+                'email' => "shell-{$name}@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
         foreach (['admin', 'contrast-light', 'contrast-dark'] as $name) {
             User::factory()->admin()->create([
                 'name' => 'Shelly '.ucfirst($name),
