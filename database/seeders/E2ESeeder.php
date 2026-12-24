@@ -198,6 +198,20 @@ class E2ESeeder extends Seeder
             'email' => 'alerts-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // mobile-menu.spec and contrast.spec (#6737, #6738).
+        User::factory()->create([
+            'name' => 'Shelly Player',
+            'email' => 'shell-player@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+        foreach (['admin', 'contrast-light', 'contrast-dark'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Shelly '.ucfirst($name),
+                'email' => "shell-{$name}@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */
