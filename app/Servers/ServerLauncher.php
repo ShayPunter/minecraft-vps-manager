@@ -1063,6 +1063,15 @@ class ServerLauncher
 
         if ($saved === null) {
             $this->abortUpload($run, $storage, $upload);
+
+            // Minecraft ran in that folder, so an empty or missing one means the app looked in the
+            // wrong place (#6730: a slug changed while it ran). The world may still be on the VPS.
+            if ($run->cameUp()) {
+                $this->couldntSave($run, "Minecraft was online, but its folder on the VPS (/opt/minecraft/{$server->slug}) is empty or missing, so no world was saved.");
+
+                return false;
+            }
+
             Log::info("Run {$run->id}: the server folder was empty, nothing to save.");
 
             return true;

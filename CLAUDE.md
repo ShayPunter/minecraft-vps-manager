@@ -244,6 +244,14 @@ a real paste would use the machine's clipboard.
   server's error page); it returns when the list was last right after 3 missed checks, for `StaleNote`, and reloads the list
   when the tab becomes visible. Start and Stop forms spread `serverActionErrors` (`lib/serverActions.ts`): toasts, or the page
   again on a 404/419 (the dashboard then goes to the login page). The `server-start` limiter answers Inertia with a toast.
+- Status on the pages (#6740, #6741): `ServerStatusBadge` + `ServerStatusLine` on the cards and in Admin → Servers. The presenter
+  sends `look` (online, moving, attention, off: colour and list order) and, for players and guests, plain words: `Starting` +
+  `progress` ("Step 2 of 3: …") and a next step (`nextStep()`) as `error`, with `error_label` null. Admins keep the exact label and
+  error. `last_stop` says why and when it stopped, never who. `useStableOrder` keeps the order the page was opened with.
+- `start_blocked` (#6742, `App\Servers\StartLimits`): why Start can't work now, the same limits in the same order as
+  `ServerLauncher::start()`. A new limit goes in both. One object per page, so a poll costs the same however many servers
+  there are. `/s/{token}/login` puts the share page in the session as the intended URL. Error toasts stay until closed
+  (`errorToast`).
 - Stop is `StopServerButton` everywhere (#6734). It asks first when `players_online` isn't 0 on an online server, so also right
   after it came online (no ping yet): E2E uses `pressStop(scope, name)` from `fixtures.ts`.
 - World storage (#5288, `App\WorldStorage`): one SFTP or FTP(S) server, set in Admin →
@@ -358,7 +366,9 @@ a real paste would use the machine's clipboard.
   refuses while the unit is active, removes symbolic links (each named in the output, #5527)
   and zips the folder (`-y`, so zip never follows one),
   uploads `<path>.part`, downloads it again and compares the SHA-256, renames, prints
-  `size=… sha256=…` (or `empty=1` for an empty folder: nothing saved, the stop goes on).
+  `size=… sha256=…` (or `empty=1` for an empty or missing folder: on a run that was online that's a failed
+  save, VPS kept; else nothing to save, the stop goes on). The unit and the folder carry the slug, so it can't change
+  while a run is active (#6730).
   The app then checks the size on storage with Flysystem and `Archives::record()`s it
   (`source=save`, `server_runs.saved_world_archive_id`, so a retried stop after a failed
   delete doesn't save twice). Any failure → `stop_failed`, VPS kept. SFTP uses OpenSSH's
