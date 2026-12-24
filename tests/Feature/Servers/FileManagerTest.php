@@ -362,7 +362,7 @@ class FileManagerTest extends TestCase
 
         // While it runs they can be seen but not changed.
         $answer = $this->send('DELETE', '/changes');
-        $this->assertStringContainsString('Stop Survival first', $answer['error']);
+        $this->assertStringContainsString('is busy right now', $answer['error']);
         $this->assertTrue($answer['pending']['applied']);
         $this->assertCount(3, $answer['pending']['list']);
 

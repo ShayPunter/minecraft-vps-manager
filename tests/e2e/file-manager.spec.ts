@@ -2,7 +2,7 @@ import { expect, logIn, openSection, test, uploadZip } from './fixtures';
 import { zip } from './zip';
 
 // The file manager (#6116): browse a stopped server's saved folder, change it, and find the
-// changes in the world the next stop saves. Its own admin (Fortify's 5 logins a minute).
+// changes in the world the next stop saves. Then the same on the running server (#6496). Its own admin (Fortify's 5 logins a minute).
 
 test('an admin edits, uploads and deletes files, and a start and stop save them', async ({
     page,
@@ -148,13 +148,63 @@ test('an admin edits, uploads and deletes files, and a start and stop save them'
     await card.getByRole('button', { name: 'Start Filing Cabinet' }).click();
     await expect(card).toContainText('Online', { timeout: 30_000 });
     await page.goto('/admin/servers/filing-cabinet/edit#manager');
-    await expect(manager.locator('[data-test="files-error"]')).toContainText(
-        'Stop Filing Cabinet first',
-    );
+    const live = manager.locator('[data-test="live-files"]');
+    await expect(live).toContainText("the running server's files");
     await expect(pending).toContainText('This run started with these changes');
     await expect(pending.getByRole('button', { name: /Discard/ })).toHaveCount(
         0,
     );
+
+    // The running server's folder (#6496): a change is there at once.
+    await manager.getByRole('button', { name: 'config', exact: true }).click();
+    await manager
+        .getByRole('button', { name: 'shop.yml', exact: true })
+        .click();
+    await expect(text).toHaveValue('price: 25\nname: Shop\n');
+    await text.fill('price: 30\nname: Shop\n');
+    await manager.getByRole('button', { name: 'Save file' }).click();
+    await expect(manager.locator('[data-test="files-status"]')).toContainText(
+        'Saved config/shop.yml on the server.',
+    );
+    await expect(live).toContainText('so it reads your changes');
+
+    // World files Minecraft has open stay as they are.
+    await manager.getByRole('button', { name: 'Server folder' }).click();
+    await manager.getByRole('button', { name: 'world', exact: true }).click();
+    await manager.getByRole('button', { name: 'Delete level.dat' }).click();
+    const confirmDelete = page.locator('[data-test="delete-dialog"]');
+    await confirmDelete
+        .getByRole('button', { name: 'Delete', exact: true })
+        .click();
+    await expect(manager.locator('[data-test="files-error"]')).toContainText(
+        'Minecraft is using',
+    );
+
+    // Deleting asks first, since it can't be taken back.
+    await manager.getByRole('button', { name: 'Server folder' }).click();
+    await manager.getByRole('button', { name: 'plugins', exact: true }).click();
+    await expect(files).toHaveCount(2);
+    await manager.getByRole('button', { name: 'Delete warps.jar' }).click();
+    await confirmDelete.getByRole('button', { name: 'Cancel' }).click();
+    await expect(confirmDelete).toHaveCount(0);
+    await expect(files).toHaveCount(2);
+    await manager.getByRole('button', { name: 'Delete warps.jar' }).click();
+    await confirmDelete
+        .getByRole('button', { name: 'Delete', exact: true })
+        .click();
+    await expect(files).toHaveCount(1);
+
+    await live.getByRole('button', { name: 'Restart Minecraft' }).click();
+    await page
+        .locator('[data-test="restart-dialog"]')
+        .getByRole('button', { name: 'Restart', exact: true })
+        .click();
+    await expect(manager.locator('[data-test="files-status"]')).toContainText(
+        'Minecraft is restarting',
+    );
+    await expect(
+        live.getByRole('button', { name: 'Restart Minecraft' }),
+    ).toBeDisabled();
 
     await page.goto('/dashboard');
     await card.getByRole('button', { name: 'Stop Filing Cabinet' }).click();
@@ -168,5 +218,5 @@ test('an admin edits, uploads and deletes files, and a start and stop save them'
     await manager
         .getByRole('button', { name: 'shop.yml', exact: true })
         .click();
-    await expect(text).toHaveValue('price: 25\nname: Shop\n');
+    await expect(text).toHaveValue('price: 30\nname: Shop\n');
 });

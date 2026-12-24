@@ -3,6 +3,7 @@
 namespace App\Servers;
 
 use App\Enums\FileAction;
+use App\Enums\RunStatus;
 use App\Models\Server;
 use App\Models\ServerFileChange;
 use App\Models\ServerRun;
@@ -23,7 +24,7 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * The file manager for a stopped server (#6116). Its folder is an archive on world storage, so
+ * The file manager for a stopped server (#6116; LiveFiles is the one for a running server). Its folder is an archive on world storage, so
  * it shows that archive's files and keeps every edit as a pending change (ServerFileChange).
  * The next start applies them to the unpacked world (FileChanges); the archive itself never
  * changes. A change is dropped once the stop after that start has saved the world with it in,
@@ -154,9 +155,7 @@ class FileManager
     {
         $path = self::cleanPath($path);
 
-        if (preg_match(self::BINARY, $path) === 1) {
-            throw new FileRefused(basename($path).' isn\'t a text file.');
-        }
+        self::assertTextName($path);
 
         $index = $this->index($server);
         $change = $this->latest($this->changes($server), $path);
@@ -190,13 +189,7 @@ class FileManager
     {
         $path = self::cleanPath($path);
 
-        if (strlen($contents) > self::MAX_TEXT_BYTES) {
-            throw new FileRefused('That\'s too long: files up to '.(self::MAX_TEXT_BYTES / 1024).' KB can be saved here. Upload it instead.');
-        }
-
-        if (! self::isText($contents)) {
-            throw new FileRefused('That isn\'t plain text.');
-        }
+        self::assertSavableText($contents);
 
         $this->change($server, function (ArchiveIndex $index, array $changes) use ($server, $by, $path, $contents): void {
             $this->assertFileFits($index, $changes, $path);
@@ -383,6 +376,30 @@ class FileManager
         $this->drop($this->changes($server), fn (): bool => true);
     }
 
+    /**
+     * @throws FileRefused
+     */
+    public static function assertTextName(string $path): void
+    {
+        if (preg_match(self::BINARY, $path) === 1) {
+            throw new FileRefused(basename($path).' isn\'t a text file.');
+        }
+    }
+
+    /**
+     * @throws FileRefused
+     */
+    public static function assertSavableText(string $contents): void
+    {
+        if (strlen($contents) > self::MAX_TEXT_BYTES) {
+            throw new FileRefused('That\'s too long: files up to '.(self::MAX_TEXT_BYTES / 1024).' KB can be saved here. Upload it instead.');
+        }
+
+        if (! self::isText($contents)) {
+            throw new FileRefused('That isn\'t plain text.');
+        }
+    }
+
     public static function isText(string $contents): bool
     {
         return ! str_contains($contents, "\0") && mb_check_encoding($contents, 'UTF-8');
@@ -391,7 +408,7 @@ class FileManager
     /**
      * Files the server page's own sections, or the start itself, write over (ServerFiles).
      */
-    private static function note(string $path): ?string
+    public static function note(string $path): ?string
     {
         return match ($path) {
             'server.properties' => 'Settings saved in the server.properties section win over the same lines here.',
@@ -402,7 +419,7 @@ class FileManager
         };
     }
 
-    private static function isClean(string $path): bool
+    public static function isClean(string $path): bool
     {
         try {
             self::cleanPath($path);
@@ -470,8 +487,12 @@ class FileManager
      */
     private function assertStopped(Server $server): void
     {
-        if ($server->activeRun()->exists()) {
-            throw new FileRefused("Stop {$server->name} first: this works on the saved world.");
+        $run = $server->activeRun()->first();
+
+        if ($run !== null) {
+            throw new FileRefused($run->status === RunStatus::Online && ! $run->maintenance && ! $run->isUnprovenUpdate()
+                ? "Stop {$server->name} first: this works on the saved world."
+                : "{$server->name} is busy right now. Its files show here once it's online or has stopped.");
         }
     }
 

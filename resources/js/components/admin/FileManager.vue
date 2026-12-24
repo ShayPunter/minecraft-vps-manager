@@ -3,11 +3,21 @@ import { File as FileIcon, Folder, Trash2 } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
 import ServerFileController from '@/actions/App/Http/Controllers/Admin/ServerFileController';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-// A stopped server's files (#6116). Nothing here changes the saved world: every edit is a
-// pending change that the next start puts on it. All calls are fetch() and answer 200 with
+// A server's files. Stopped (#6116): nothing here changes the saved world, every edit is a
+// pending change that the next start puts on it. Online (#6496): the folder on its VPS, changed
+// at once; the stop saves it with the world. Every answer says which one it is (`run`), and a
+// change says which one it was made on, so it's never put on the other. All calls are fetch() and answer 200 with
 // `error` when something can't be done.
 
 const props = defineProps<{ slug: string; maxUploadMb: number }>();
@@ -19,6 +29,7 @@ type Entry = {
     size: number | null;
     change: 'new' | 'changed' | null;
     usable: boolean;
+    link?: boolean;
 };
 type Pending = {
     list: {
@@ -40,6 +51,8 @@ type Answer = {
     path?: string;
     contents?: string;
     note?: string | null;
+    run?: number | null;
+    restarting?: boolean;
 };
 
 const folder = ref('');
@@ -49,6 +62,14 @@ const error = ref<string | null>(null);
 const status = ref<string | null>(null);
 const busy = ref(false);
 
+// The run whose folder is on screen, null = the saved world.
+const shownRun = ref<number | null>(null);
+const live = computed(() => shownRun.value !== null);
+const restarting = ref(false);
+const runField = (run: number | null) => (run === null ? '' : String(run));
+// Something changed on the running server since Minecraft last started.
+const needsRestart = ref(false);
+
 const editor = ref<{
     path: string;
     text: string;
@@ -56,6 +77,7 @@ const editor = ref<{
     // A textarea turns CRLF into LF: put them back on save.
     crlf: boolean;
     note: string | null;
+    run: number | null;
 } | null>(null);
 const changed = computed(
     () => editor.value !== null && editor.value.text !== editor.value.original,
@@ -118,6 +140,7 @@ async function call(
 
         const answer = (await response.json()) as Answer;
         pending.value = answer.pending ?? pending.value;
+        restarting.value = answer.restarting ?? false;
 
         if (answer.error !== undefined) {
             error.value = answer.error;
@@ -144,6 +167,11 @@ async function open(path: string): Promise<void> {
     if (answer?.entries) {
         folder.value = answer.folder ?? '';
         entries.value = answer.entries;
+
+        if (shownRun.value !== (answer.run ?? null)) {
+            shownRun.value = answer.run ?? null;
+            needsRestart.value = false;
+        }
     }
 }
 
@@ -174,6 +202,7 @@ async function edit(path: string): Promise<void> {
             original: text,
             crlf: text !== answer.contents,
             note: answer.note ?? null,
+            run: answer.run ?? null,
         };
     }
 }
@@ -188,11 +217,16 @@ async function save(): Promise<void> {
     const saved = await call(ServerFileController.update(props.slug), {
         path: file.path,
         contents: file.crlf ? file.text.replaceAll('\n', '\r\n') : file.text,
+        run: runField(file.run),
     });
 
     if (saved) {
         editor.value = null;
-        status.value = `Saved ${file.path}. It goes in on the next start.`;
+        changedOnServer(file.run);
+        status.value =
+            file.run === null
+                ? `Saved ${file.path}. It goes in on the next start.`
+                : `Saved ${file.path} on the server.`;
         await refresh();
     }
 }
@@ -214,6 +248,7 @@ async function upload(): Promise<void> {
         const form = new FormData();
         form.append('folder', folder.value);
         form.append('file', file);
+        form.append('run', runField(shownRun.value));
         uploading.value = file.name;
 
         if (!(await call(ServerFileController.upload(props.slug), form))) {
@@ -230,7 +265,8 @@ async function upload(): Promise<void> {
     }
 
     if (done > 0) {
-        status.value = `Uploaded ${done === 1 ? files[0].name : `${done} files`}. Goes in on the next start.`;
+        changedOnServer(shownRun.value);
+        status.value = `Uploaded ${done === 1 ? files[0].name : `${done} files`}${live.value ? ' to the server' : ''}.${live.value ? '' : ' Goes in on the next start.'}`;
         await refresh();
     }
 }
@@ -247,17 +283,58 @@ async function makeFolder(): Promise<void> {
 
     const path = folder.value === '' ? name : `${folder.value}/${name}`;
 
-    if (await call(ServerFileController.makeFolder(props.slug), { path })) {
+    if (
+        await call(ServerFileController.makeFolder(props.slug), {
+            path,
+            run: runField(shownRun.value),
+        })
+    ) {
         newFolder.value = '';
         await refresh();
     }
 }
 
+// On a running server a delete can't be taken back, so it asks first.
+const deleting = ref<Entry | null>(null);
+
+function askToRemove(entry: Entry): void {
+    if (live.value) {
+        deleting.value = entry;
+    } else {
+        void remove(entry.path);
+    }
+}
+
 async function remove(path: string): Promise<void> {
     status.value = null;
+    deleting.value = null;
+    const run = shownRun.value;
 
-    if (await call(ServerFileController.destroy(props.slug), { path })) {
+    if (
+        await call(ServerFileController.destroy(props.slug), {
+            path,
+            run: runField(run),
+        })
+    ) {
+        changedOnServer(run);
         await refresh();
+    }
+}
+
+function changedOnServer(run: number | null): void {
+    needsRestart.value ||= run !== null;
+}
+
+const askRestart = ref(false);
+
+async function restart(): Promise<void> {
+    askRestart.value = false;
+    status.value = null;
+
+    if (await call(ServerFileController.restart(props.slug))) {
+        needsRestart.value = false;
+        status.value =
+            'Minecraft is restarting. Players can join again once it has loaded.';
     }
 }
 
@@ -301,6 +378,33 @@ onMounted(() => open(''));
         <p v-if="status" class="text-sm" role="status" data-test="files-status">
             {{ status }}
         </p>
+
+        <div
+            v-if="live"
+            class="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3 py-2"
+            data-test="live-files"
+        >
+            <p class="min-w-0 flex-1 basis-64 text-sm">
+                <template v-if="restarting">Minecraft is restarting.</template>
+                <template v-else-if="needsRestart"
+                    >Restart Minecraft so it reads your changes.</template
+                >
+                <template v-else
+                    >These are the running server's files. A change is there at
+                    once, but most only count after Minecraft
+                    restarts.</template
+                >
+            </p>
+            <Button
+                type="button"
+                :variant="needsRestart ? 'default' : 'outline'"
+                size="sm"
+                :disabled="busy || restarting"
+                data-test="restart-minecraft"
+                @click="askRestart = true"
+                >Restart Minecraft</Button
+            >
+        </div>
 
         <form
             v-if="editor"
@@ -407,7 +511,9 @@ onMounted(() => open(''));
                         :title="
                             entry.usable
                                 ? undefined
-                                : 'This name has characters the file manager can\'t handle.'
+                                : entry.link
+                                  ? 'This is a link. The file manager doesn\'t follow links.'
+                                  : 'This name has characters the file manager can\'t handle.'
                         "
                         @click="
                             entry.folder ? open(entry.path) : edit(entry.path)
@@ -433,7 +539,7 @@ onMounted(() => open(''));
                         class="size-7 shrink-0"
                         :disabled="busy || !entry.usable"
                         :aria-label="`Delete ${entry.name}`"
-                        @click="remove(entry.path)"
+                        @click="askToRemove(entry)"
                     >
                         <Trash2 class="size-4" />
                     </Button>
@@ -489,7 +595,7 @@ onMounted(() => open(''));
             </p>
         </template>
         <p v-else-if="busy" class="text-sm text-muted-foreground">
-            Reading the saved world…
+            Reading the files…
         </p>
 
         <div
@@ -558,5 +664,60 @@ onMounted(() => open(''));
                 >Discard all</Button
             >
         </div>
+
+        <Dialog
+            :open="deleting !== null"
+            @update:open="(open) => !open && (deleting = null)"
+        >
+            <DialogContent data-test="delete-dialog">
+                <DialogHeader>
+                    <DialogTitle class="break-all"
+                        >Delete {{ deleting?.name }}?</DialogTitle
+                    >
+                    <DialogDescription
+                        >It's deleted from the running server at once{{
+                            deleting?.folder ? ', with everything in it' : ''
+                        }}. The last saved world still has it if it was there
+                        when the server last stopped.</DialogDescription
+                    >
+                </DialogHeader>
+                <DialogFooter>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        @click="deleting = null"
+                        >Cancel</Button
+                    >
+                    <Button
+                        type="button"
+                        variant="destructive"
+                        @click="deleting && remove(deleting.path)"
+                        >Delete</Button
+                    >
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+
+        <Dialog v-model:open="askRestart">
+            <DialogContent data-test="restart-dialog">
+                <DialogHeader>
+                    <DialogTitle>Restart Minecraft?</DialogTitle>
+                    <DialogDescription
+                        >It saves the world and starts again on the same VPS.
+                        Everyone who's playing is disconnected until it has
+                        loaded.</DialogDescription
+                    >
+                </DialogHeader>
+                <DialogFooter>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        @click="askRestart = false"
+                        >Cancel</Button
+                    >
+                    <Button type="button" @click="restart">Restart</Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
     </section>
 </template>

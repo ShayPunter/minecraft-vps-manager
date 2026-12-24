@@ -93,7 +93,8 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::get('servers/{server}/log', [ServerLogController::class, 'show'])->name('servers.log');
         Route::get('servers/{server}/log/lines', [ServerLogController::class, 'lines'])->name('servers.log.lines');
 
-        // A stopped server's files (#6116). Reading them asks world storage, so it's throttled.
+        // A server's files: the saved world (#6116), or its VPS while it's online (#6496). Both ask
+        // another machine, so it's throttled.
         Route::prefix('servers/{server}/files')->name('servers.files.')->middleware('throttle:240,1')->group(function () {
             Route::get('/', [ServerFileController::class, 'index'])->name('index');
             Route::get('content', [ServerFileController::class, 'show'])->name('show');
@@ -101,6 +102,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             Route::post('upload', [ServerFileController::class, 'upload'])->name('upload');
             Route::post('folder', [ServerFileController::class, 'makeFolder'])->name('folder');
             Route::delete('/', [ServerFileController::class, 'destroy'])->name('destroy');
+            Route::post('restart', [ServerFileController::class, 'restart'])->name('restart');
             Route::delete('changes/{change?}', [ServerFileController::class, 'discard'])
                 ->where('change', '[0-9]+')->name('discard');
         });

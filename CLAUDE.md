@@ -699,6 +699,19 @@ a real paste would use the machine's clipboard.
   `ubuntu:24.04` (`systemctl`/`cloud-init`/`java` stubbed). A real provider, a real VPS and a
   zip over 4 GB weren't tried (ZIP64 has a hand-built test).
   E2E: `file-manager.spec` (`files-admin@example.com`).
+- File manager on a running server (#6496, `App\Servers\LiveFiles`): same page part and routes. While a run is online
+  (not in "Update now" or an update that hasn't said "Done") they work on `/opt/minecraft/<slug>` on its VPS, at once,
+  and the stop saves it with the world. New contents go over SFTP into `/root/.mvm/live` (`putLocalFile()` streams
+  uploads); everything in the server folder is done by `LiveFiles::SCRIPT` with **`runuser -u minecraft`**, so files get
+  the right owner and a link planted by a plugin can't reach what root can. It enters the folder, checks no part of the
+  way is a link, and then works on names in it; a new file is written beside the old one and moved over it, so a jar
+  in use or a full disk does no harm. Exit 40 = refused, its output is shown. World files Minecraft writes itself
+  (`IN_USE`, and the same names in the script's `delete`) are refused. Every answer has `run`, and every change sends
+  the `run` its page showed: a mismatch (started or stopped since) changes nothing. "Restart Minecraft" is
+  `systemctl restart --no-block` and sets `restarting_since`; its log line must not start like CrashGuard's own, or it
+  counts as a crash. `LiveFilesScriptTest` runs the script with real sh (Linux only: GNU find/stat/base64).
+  Checked for real (Dec 24): `SshRemoteShell` from `php:8.4-cli` (128 MB limit, 45 MB peak) to sshd in `ubuntu:24.04`,
+  a 95 MB upload with the same SHA-256, links to `/etc` refused. `systemctl` was a stand-in, and no real VPS was tried.
 - Alert webhook (#6545, Admin → Alerts, `AlertController`, `AlertSetting` one row, `App\Servers\AlertWebhook`):
   `Alerter` posts to the saved address, else to `MVM_ALERT_DISCORD_WEBHOOK`. Discord addresses (and always the
   environment's) get `content`, any other a JSON body `{title, message, server, time}`. The address is a secret:
