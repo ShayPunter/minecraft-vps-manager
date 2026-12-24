@@ -271,7 +271,7 @@ class SoftwareInstallTest extends TestCase
         $this->assertSame([], $this->shell()->commands(), 'Nothing ran on the VPS.');
         $this->assertSame(
             ["Couldn't look up the Paper 26.3 download yet, trying again: Couldn't reach PaperMC's version list: timeout"],
-            ServerRunLog::query()->where('server_run_id', $run->id)->pluck('line')->all(),
+            ServerRunLog::query()->where('server_run_id', $run->id)->where('source', '!=', 'watchdog')->pluck('line')->all(),
         );
 
         $this->versions()->reset();

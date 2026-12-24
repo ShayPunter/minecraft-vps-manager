@@ -5,7 +5,9 @@ namespace App\Servers;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\ServerRunLog;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -13,10 +15,11 @@ use InvalidArgumentException;
  * A run's log (#5367): what the VPS did and what Minecraft printed, kept after the VPS is
  * deleted so a start that never came online can be understood.
  *
- *   - The log shipper on the VPS (a root systemd unit prepare.sh starts) posts the setup
- *     output once and then Minecraft's journal every few seconds to POST /runs/{id}/log,
- *     with a token that only appends to that run's log.
- *   - prepare.sh's own output is added by the app after each attempt.
+ *   - The log shipper on the VPS (a root systemd unit, the first thing prepare.sh starts) posts
+ *     every 2 seconds what's new in the setup output, prepare.sh's output and Minecraft's journal
+ *     to POST /runs/{id}/log, with a token that only appends to that run's log (#6574).
+ *   - What the shipper didn't get to of prepare.sh's output is added by the app (finishPrepare()).
+ *   - When the shipper isn't heard from, the app reads the journal over SSH itself (LogPuller).
  *   - Before a VPS that never came online is deleted, the app pulls the last journal lines
  *     over SSH (source "fallback"), in case the shipper never got going.
  *
@@ -41,6 +44,9 @@ class RunLog
 
     public const RETENTION_DAYS = 14;
 
+    /** Nothing from the shipper for this long (it says something every 10 s) and LogPuller steps in. */
+    public const SILENT_SECONDS = 30;
+
     public const DIR = '/root/.mvm-log';
 
     public const SHIPPER_UNIT = 'mvm-log-ship.service';
@@ -53,8 +59,63 @@ class RunLog
         $token = Str::random(48);
         $run->log_token_hash = hash('sha256', $token);
         $run->save();
+        $this->heardFrom($run);
 
         return $token;
+    }
+
+    /**
+     * The shipper posted something, a heartbeat included. A new token counts too: it gets
+     * SILENT_SECONDS to start.
+     */
+    public function heardFrom(ServerRun $run): void
+    {
+        Cache::put("mvm:log-seen:{$run->id}", true, self::SILENT_SECONDS);
+    }
+
+    public function isSilent(ServerRun $run): bool
+    {
+        return ! Cache::has("mvm:log-seen:{$run->id}");
+    }
+
+    /** One line from the app itself ("app" on the log page). */
+    public function note(ServerRun $run, string $line): void
+    {
+        $this->append($run, 'watchdog', $line);
+    }
+
+    /**
+     * prepare.sh has ended. The shipper sent its lines while it ran, in order: the app only adds
+     * the rest. After a failure the VPS is about to go, so its token stops working first and a
+     * late batch can't repeat them; after a success the shipper sends the last ones itself.
+     */
+    public function finishPrepare(ServerRun $run, CarbonInterface $since, string $output, bool $succeeded): void
+    {
+        $sent = ServerRunLog::query()->where('server_run_id', $run->id)->where('source', 'prepare')->where('created_at', '>=', $since)->count();
+
+        if ($succeeded && $sent > 0) {
+            return;
+        }
+
+        if ($sent > 0) {
+            $run->log_token_hash = null;
+            $run->save();
+            // Counted again now nothing can be added.
+            $sent = ServerRunLog::query()->where('server_run_id', $run->id)->where('source', 'prepare')->where('created_at', '>=', $since)->count();
+        }
+
+        $this->append($run, 'prepare', implode("\n", array_slice(self::lines($output), $sent)));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function lines(string $text): array
+    {
+        return array_values(array_filter(
+            array_map(fn (string $line): string => rtrim($line, "\r"), preg_split('/\n/', $text) ?: []),
+            fn (string $line): bool => trim($line) !== '',
+        ));
     }
 
     public function tokenMatches(ServerRun $run, string $token): bool
@@ -74,10 +135,7 @@ class RunLog
             throw new InvalidArgumentException("Unknown log source [{$source}].");
         }
 
-        $lines = array_values(array_filter(
-            array_map(fn (string $line): string => rtrim($line, "\r"), preg_split('/\n/', $text) ?: []),
-            fn (string $line): bool => trim($line) !== '',
-        ));
+        $lines = self::lines($text);
 
         if ($lines === []) {
             return 0;
@@ -242,6 +300,12 @@ class RunLog
 
         $url = rtrim((string) config('app.url'), '/').'/runs/'.$run->id.'/log';
 
+        // Forge's default APP_URL is http://, which answers a post with a redirect: every line
+        // would be lost (#6574).
+        if (app()->isProduction()) {
+            $url = (string) preg_replace('/^http:/', 'https:', $url);
+        }
+
         if (preg_match('/^https?:\/\/[A-Za-z0-9.:\[\]-]+\/runs\/\d+\/log$/', $url) !== 1) {
             throw new InvalidArgumentException('APP_URL must be a plain http(s) address for the log shipper.');
         }
@@ -253,27 +317,53 @@ class RunLog
 
         $script = <<<'SH'
             #!/bin/sh
-            # Minecraft VPS Manager (#5367): send the setup output once, then this server's
-            # journal to the app, oldest first, in batches that always fit the app's limit.
-            # Root only; stops when the app says the run is over (410) or the token is
-            # refused (403/404).
+            # Minecraft VPS Manager (#5367, #6574): send what's new in the setup output, prepare.sh's
+            # output and this server's journal to the app every 2 s, oldest first, in batches that
+            # always fit the app's limit. Root only; stops when the app says the run is over (410).
+            # Any other refusal is tried again: one bad answer must not end the log.
             set -u
             L=/root/.mvm-log
             SH
             ."\nUNIT='{$unit}'\nBATCH=".self::SHIP_BATCH_ENTRIES."\nMAXLEN=".self::MAX_LINE_LENGTH."\n"
             .<<<'SH'
+            idle=0
             post() {
-                curl --config "$L/curl.conf" --silent --show-error --max-time 30 -o /dev/null -w '%{http_code}' \
-                    -H "X-MVM-Source: $1" --data-binary "@$2" 2>/dev/null || echo 000
+                code=$(curl --config "$L/curl.conf" --silent --max-time 30 -o /dev/null -w '%{http_code}' \
+                    -H "X-MVM-Source: $1" --data-binary "@$2" 2>/dev/null)
+                # What the app reads over SSH to say why nothing arrived.
+                printf '%s' "${code:-000}" > "$L/last-code"
+                idle=0
+                case "$code" in 410) exit 0 ;; esac
             }
-            stop_if_done() { case "$1" in 410|403|404) exit 0 ;; esac; }
-            if [ ! -f "$L/setup-sent" ] && [ -f /var/log/cloud-init-output.log ]; then
-                tail -n 300 /var/log/cloud-init-output.log > "$L/setup.txt"
-                code=$(post setup "$L/setup.txt")
-                stop_if_done "$code"
-                case "$code" in 2*) touch "$L/setup-sent" ;; esac
-            fi
+            # ship_file <source> <file>: the whole lines past the last one sent.
+            ship_file() {
+                [ -f "$2" ] || return 0
+                pos=$(cat "$L/$1.pos" 2>/dev/null || echo 0)
+                size=$(stat -c %s "$2")
+                if [ "$size" -lt "$pos" ]; then pos=0; fi
+                [ "$size" -gt "$pos" ] || return 0
+                tail -c "+$((pos + 1))" "$2" | head -c 200000 > "$L/part"
+                # The last line may still be being written.
+                if [ "$(tail -c 1 "$L/part" | wc -l)" = 0 ] && [ "$(wc -l < "$L/part")" != 0 ]; then
+                    sed '$d' "$L/part" > "$L/whole" && mv "$L/whole" "$L/part"
+                elif [ "$(wc -l < "$L/part")" = 0 ] && [ "$(stat -c %s "$L/part")" -lt 200000 ]; then
+                    return 0
+                fi
+                next=$((pos + $(stat -c %s "$L/part")))
+                # The world's own files are for the app, not for the log.
+                grep -a -v '^mvmfile ' "$L/part" | cut -b "1-$MAXLEN" > "$L/batch"
+                code=204
+                if [ -s "$L/batch" ]; then post "$1" "$L/batch"; fi
+                case "$code" in
+                    2*|413) printf '%s' "$next" > "$L/$1.pos"
+                        if [ "$size" -gt "$next" ]; then more=1; fi ;;
+                esac
+            }
+            : > "$L/empty"
             while :; do
+                more=0
+                ship_file setup /var/log/cloud-init-output.log
+                ship_file prepare "$L/prepare.log"
                 # The oldest BATCH entries after the cursor (-n with --after-cursor reads
                 # forward; without a cursor, +BATCH is the unit's oldest).
                 if [ -s "$L/cursor" ]; then
@@ -284,10 +374,8 @@ class RunLog
                 cursor=$(sed -n 's/^-- cursor: //p' "$L/raw" | tail -n 1)
                 # Each line cut to MAXLEN bytes (the app keeps no more), so BATCH lines fit.
                 sed '/^-- cursor: /d' "$L/raw" | cut -b "1-$MAXLEN" > "$L/batch"
-                more=0
                 if [ -s "$L/batch" ]; then
-                    code=$(post minecraft "$L/batch")
-                    stop_if_done "$code"
+                    post minecraft "$L/batch"
                     case "$code" in
                         # 413 can only be a batch of multi-line entries: skip it rather than
                         # retry it for ever, which stopped every later line reaching the app.
@@ -297,7 +385,11 @@ class RunLog
                             [ "$(grep -c '' "$L/raw")" -gt "$BATCH" ] && more=1 ;;
                     esac
                 fi
-                [ "$more" = 1 ] || sleep 2
+                [ "$more" = 1 ] && continue
+                sleep 2
+                # Quiet is fine, but the app has to know it's still here.
+                idle=$((idle + 1))
+                if [ "$idle" -ge 5 ]; then post minecraft "$L/empty"; fi
             done
 
             SH;

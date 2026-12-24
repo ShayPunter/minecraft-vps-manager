@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ServerRun;
+use App\Servers\LogPuller;
 use App\Servers\RunLog;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -35,8 +36,14 @@ class RunLogIntakeController extends Controller
             return response('', 413);
         }
 
-        $source = $request->header('X-MVM-Source') === 'setup' ? 'setup' : 'minecraft';
-        $log->append($model, $source, $body);
+        $log->heardFrom($model);
+        $source = $request->header('X-MVM-Source');
+        $source = in_array($source, ['setup', 'prepare'], true) ? $source : 'minecraft';
+
+        // Once the app reads the journal itself, the same lines from here would be doubled.
+        if ($source !== 'minecraft' || ! LogPuller::hasTakenOver($model)) {
+            $log->append($model, $source, $body);
+        }
 
         return response('', 204);
     }

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\PullRunLog;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\ServerRunLog;
+use App\Servers\LogPuller;
 use App\Servers\RunLog;
 use App\Servers\ServerPresenter;
 use Illuminate\Http\JsonResponse;
@@ -64,15 +66,22 @@ class ServerLogController extends Controller
     /**
      * New lines since `after`, for the page's polling.
      */
-    public function lines(Request $request, Server $server, RunLog $log): JsonResponse
+    public function lines(Request $request, Server $server, RunLog $log, LogPuller $puller): JsonResponse
     {
         $run = $this->pickRun($request, $server, null);
+        // A start since the page was opened: it goes on to that run's log (#6574).
+        $latest = $server->runs()->max('id');
 
         if ($run === null) {
-            abort(404);
+            return response()->json(['lines' => [], 'active' => false, 'status_label' => '', 'error' => null, 'latest_run' => $latest]);
+        }
+
+        if ($puller->isNeededFor($run)) {
+            PullRunLog::dispatch($run->id);
         }
 
         return response()->json([
+            'latest_run' => $latest,
             'lines' => $log->after($run, max(0, $request->integer('after')))
                 ->map(fn (ServerRunLog $line): array => self::line($line))->all(),
             'active' => $run->ended_at === null,

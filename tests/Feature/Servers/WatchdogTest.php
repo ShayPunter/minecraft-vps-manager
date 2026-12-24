@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Notifications\ServerAlert;
 use App\Servers\FakeMinecraftProbe;
 use App\Servers\FakeRemoteShell;
+use App\Servers\LogPuller;
 use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
 use App\Servers\RunLog;
@@ -112,7 +113,7 @@ class WatchdogTest extends TestCase
         $this->watch();
         $this->assertSame(RunStatus::Online, $run->refresh()->status);
         $this->assertSame(0, $run->players_online);
-        $this->assertSame([], $this->shell()->commands());
+        $this->assertSame([], array_filter($this->shell()->commands(), fn (array $c): bool => ! str_contains($c['command'], LogPuller::MARK)));
 
         $this->travel(1)->minutes();
         $this->watch();
@@ -125,7 +126,7 @@ class WatchdogTest extends TestCase
 
         // Minecraft was stopped cleanly over SSH, then the world was uploaded (#5288), and
         // only then was the VPS deleted.
-        $commands = $this->shell()->commands();
+        $commands = array_values(array_filter($this->shell()->commands(), fn (array $c): bool => ! str_contains($c['command'], LogPuller::MARK)));
         $this->assertCount(2, $commands);
         $this->assertSame($run->ipv4, $commands[0]['host']);
         $this->assertStringStartsWith('systemctl stop minecraft-vanilla.service; ', $commands[0]['command']);

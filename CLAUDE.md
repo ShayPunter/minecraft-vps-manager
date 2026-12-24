@@ -451,6 +451,17 @@ a real paste would use the machine's clipboard.
   while the run is active (the shipper sends every 2 s; Shay, Nov 29: a live log), a text
   filter, "Errors and warnings only", error/warning lines coloured, following stops when you
   scroll up. Admins get a "Live log" link on the online card (`can_view_log`).
+- Live log from the first seconds (#6574, Shay: "I don't see the logs at all"; replaces parts of the above): prepare.sh starts
+  the shipper **before** it waits for cloud-init, and `ship.sh` sends what's new in cloud-init-output.log, in
+  `/root/.mvm-log/prepare.log` (prepare.sh writes there; `PREPARE_COMMAND` prints it for the app at the end) and in the
+  journal, every 2 s. It says it's there every 10 s and stops only on a 410. `RunLog::finishPrepare()` adds what the
+  shipper didn't get to. In production the address is always https (an http APP_URL answers a post with a 301).
+  When it isn't heard from for 30 s, `LogPuller` reads the journal over SSH (`servers:watch`, and `PullRunLog` for an open
+  log page), writes the reason in the log ("app" line, from `last-code`) and keeps going for that run; the shipper's
+  journal lines are dropped from then on. The log page follows the next start (`latest_run`).
+  Checked for real (Dec 24) in `ubuntu:24.04` + systemd with the app's own scripts: setup lines arrived while cloud-init
+  (a stand-in) still ran, and an app that was away or answered 404 for a while lost no line and doubled none. Why
+  nothing arrived on Shay's real VPS isn't known: the "app" line will say.
 - Crashes while online (`App\Servers\CrashGuard`, Shay, Nov 29: "it still reports as it being
   online when its not"): the unit is `Restart=always`. `Watchdog::stopIdleServers()` hands
   each ping to `afterPing()`: `server_runs.unresponsive_since` from the first missed ping

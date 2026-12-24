@@ -49,6 +49,11 @@ test('an admin accepts the EULA, starts a server and reads its log', async ({
     await expect(page).toHaveURL(/\/admin\/servers\/paper-logs\/log$/);
     await expect(page.locator('[data-test="no-runs"]')).toBeVisible();
 
+    // This page stays open while the server is started somewhere else (#6574).
+    const waiting = await page.context().newPage();
+    await waiting.goto('/admin/servers/paper-logs/log');
+    await expect(waiting.locator('[data-test="no-runs"]')).toBeVisible();
+
     // Start it; the fake VPS boots and prepare.sh's output lands in the log.
     await page.goto('/dashboard');
     const card = page.locator('[data-test="server-paper-logs"]');
@@ -57,6 +62,16 @@ test('an admin accepts the EULA, starts a server and reads its log', async ({
         'Online',
         { timeout: 30_000 },
     );
+
+    await waiting.bringToFront();
+    await expect(waiting.locator('[data-test="log-lines"]')).toContainText(
+        '[prepare] prepared',
+        { timeout: 15_000 },
+    );
+    await expect(waiting.locator('[data-test="log-lines"]')).toContainText(
+        'Waiting for it to boot.',
+    );
+    await waiting.close();
 
     // Admins get a link to the live log on the card (Shay, Nov 29).
     await card.locator('[data-test="server-log-link"]').click();

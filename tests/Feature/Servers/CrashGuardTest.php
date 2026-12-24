@@ -98,7 +98,9 @@ class CrashGuardTest extends TestCase
      */
     private function notes(ServerRun $run): array
     {
-        return ServerRunLog::query()->where('server_run_id', $run->id)->where('source', 'watchdog')->orderBy('id')->pluck('line')->all();
+        return ServerRunLog::query()->where('server_run_id', $run->id)->where('source', 'watchdog')
+            // Not the notes about the VPS every start has (#6574).
+            ->whereNotLike('line', 'Made a %')->whereNotLike('line', 'The VPS has booted.%')->whereNotLike('line', '%reads it over SSH.')->orderBy('id')->pluck('line')->all();
     }
 
     /**

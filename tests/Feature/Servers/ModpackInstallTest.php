@@ -271,7 +271,7 @@ class ModpackInstallTest extends TestCase
         $this->assertSame([], $this->shell()->commands());
         $this->assertSame(
             ["Couldn't read the Modrinth pack yet, trying again: Couldn't reach Modrinth: timeout"],
-            ServerRunLog::query()->where('server_run_id', $run->id)->pluck('line')->all(),
+            ServerRunLog::query()->where('server_run_id', $run->id)->where('source', '!=', 'watchdog')->pluck('line')->all(),
         );
 
         $this->modrinth()->failWith('The pack can\'t be installed: Refusing pack file path [../../etc/cron.d/x].', permanent: true);
