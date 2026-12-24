@@ -8,6 +8,7 @@ import { create, index } from '@/routes/admin/users';
 
 defineProps<{
     roles: { value: string; label: string }[];
+    passwordHint: string;
 }>();
 
 defineOptions({
@@ -34,7 +35,11 @@ defineOptions({
             class="space-y-6"
             v-slot="{ errors, processing }"
         >
-            <UserFields :errors="errors" :roles="roles" />
+            <UserFields
+                :errors="errors"
+                :roles="roles"
+                :password-hint="passwordHint"
+            />
 
             <div class="flex items-center gap-4">
                 <Button :disabled="processing" data-test="save-user"
