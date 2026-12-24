@@ -352,7 +352,9 @@ a real paste would use the machine's clipboard.
   refuses while the unit is active, removes symbolic links (each named in the output, #5527)
   and zips the folder (`-y`, so zip never follows one),
   uploads `<path>.part`, downloads it again and compares the SHA-256, renames, prints
-  `size=… sha256=…` (or `empty=1` for an empty folder: nothing saved, the stop goes on).
+  `size=… sha256=…` (or `empty=1` for an empty or missing folder: on a run that was online that's a failed
+  save, VPS kept; else nothing to save, the stop goes on). The unit and the folder carry the slug, so it can't change
+  while a run is active (#6730).
   The app then checks the size on storage with Flysystem and `Archives::record()`s it
   (`source=save`, `server_runs.saved_world_archive_id`, so a retried stop after a failed
   delete doesn't save twice). Any failure → `stop_failed`, VPS kept. SFTP uses OpenSSH's

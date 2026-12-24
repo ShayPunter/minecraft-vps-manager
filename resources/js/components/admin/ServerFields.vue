@@ -308,8 +308,19 @@ const currentTypeRetired = computed(
                 required
                 autocomplete="off"
                 placeholder="all-the-mods-9"
+                :readonly="running"
+                :class="running && 'bg-muted text-muted-foreground'"
+                aria-describedby="slug-help"
             />
-            <p class="text-sm text-muted-foreground">
+            <p
+                v-if="running"
+                id="slug-help"
+                class="text-sm text-muted-foreground"
+                data-test="slug-locked"
+            >
+                Can't change while the server is running. Stop it first.
+            </p>
+            <p v-else id="slug-help" class="text-sm text-muted-foreground">
                 Lowercase letters, digits and dashes. Names the VPS and its
                 service.
             </p>
