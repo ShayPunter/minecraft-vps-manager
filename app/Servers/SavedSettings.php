@@ -22,9 +22,8 @@ class SavedSettings
         'boot_timeout_minutes' => 'start limit',
     ];
 
-    /** Read by the next start. */
+    /** Read by the next start. (The slug can't change while it runs, #6730.) */
     private const NEXT_START = [
-        'slug' => 'slug',
         'location' => 'location',
         'fallback_locations' => 'fallback locations',
         'server_type' => 'server type',

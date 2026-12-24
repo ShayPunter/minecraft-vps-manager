@@ -345,6 +345,17 @@ test('the player who started a server stops it from the dashboard', async ({
         { timeout: 20_000 },
     );
 
+    // While it runs the slug is fixed (its stop looks for the world under it, #6730), and the
+    // rest of the form still saves.
+    await page.goto('/admin/servers/weekend-survival/edit');
+    await expect(page.getByLabel('Slug')).not.toBeEditable();
+    await expect(page.locator('[data-test="slug-locked"]')).toHaveText(
+        "Can't change while the server is running. Stop it first.",
+    );
+    await page.getByLabel('Description').fill('Saved while running');
+    await page.locator('[data-test="save-server"]').click();
+    await expect(page.getByText('Saved Weekend Survival.')).toBeVisible();
+
     await card.getByRole('button', { name: 'Stop Weekend Survival' }).click();
     await expect(
         player.getByText(

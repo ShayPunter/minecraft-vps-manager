@@ -57,6 +57,11 @@ class ServerRequest extends FormRequest
         ]);
     }
 
+    public static function slugInUse(Server $server): string
+    {
+        return "Stop {$server->name} first: its slug can't change while it's running.";
+    }
+
     /**
      * "Start over" ticked for a server with a saved world (#6571): its files go, so nothing about
      * the old ones limits what can be picked.
@@ -304,6 +309,12 @@ class ServerRequest extends FormRequest
             },
             function (Validator $validator): void {
                 $server = $this->route('server');
+
+                // The slug names the service and the folder on the VPS, so its stop would look for
+                // the world in the wrong place (#6730).
+                if ($server instanceof Server && $this->input('slug') !== $server->slug && $server->activeRun()->exists()) {
+                    $validator->errors()->add('slug', self::slugInUse($server));
+                }
 
                 if ($this->startsOver() && $server instanceof Server) {
                     if ($server->activeRun()->exists()) {
