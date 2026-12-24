@@ -109,6 +109,9 @@ class FileManagerTest extends TestCase
      */
     private function send(string $method, string $uri, array $data = []): array
     {
+        // A save names the version it replaces (#6753): "not there yet" unless a test says.
+        $data = $uri === '/content' && $method === 'PUT' ? ['version' => '', ...$data] : $data;
+
         return $this->json($method, "/admin/servers/survival/files{$uri}", $data)->assertOk()->json();
     }
 
@@ -214,8 +217,8 @@ class FileManagerTest extends TestCase
         $before = $this->disk()->get($archive->path);
 
         // Exactly what was typed: leading spaces and the last newline stay.
-        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 2\r\n\n"]);
-        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 3\r\n\n"]);
+        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 2\r\n\n", 'version' => hash('sha256', "price: 1\n")]);
+        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 3\r\n\n", 'version' => hash('sha256', "  price: 2\r\n\n")]);
         $this->upload('shop.jar', "PK\x03\x04jar", 'plugins');
         $this->send('POST', '/folder', ['path' => 'datapacks']);
         $answer = $this->send('DELETE', '', ['path' => 'world']);
@@ -235,6 +238,61 @@ class FileManagerTest extends TestCase
         $this->assertSame($before, $this->disk()->get($archive->path));
 
         $this->get('/admin/servers/survival/edit')->assertInertia(fn ($page) => $page->where('world.fileChanges', 4));
+    }
+
+    public function test_a_save_is_refused_when_someone_else_changed_the_file_since(): void
+    {
+        $server = $this->server();
+        $opened = $this->content('config/shop.yml')['version'];
+        $this->assertSame(hash('sha256', "price: 1\n"), $opened);
+
+        // Bea saves first. This page still has the version from before.
+        $bea = User::factory()->admin()->create(['name' => 'Bea']);
+        $this->actingAs($bea)->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "price: 2\n", 'version' => $opened]);
+        $this->actingAs($this->admin);
+        $mine = ['path' => 'config/shop.yml', 'contents' => "price: 3\n"];
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+
+        $this->assertStringContainsString('was changed since it was opened', $answer['error']);
+        $this->assertSame(hash('sha256', "price: 2\n"), $answer['conflict']['version']);
+        $this->assertSame('Bea', $answer['conflict']['by']);
+        $this->assertNotNull($answer['conflict']['at']);
+        $this->assertSame("price: 2\n", $this->content('config/shop.yml')['contents']);
+
+        // Overwrite names Bea's version. It only counts while that's still what is there.
+        $this->upload('shop.yml', "price: 4\n", 'config');
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $answer['conflict']['version']]);
+        $this->assertSame($this->admin->name, $answer['conflict']['by']);
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => $answer['conflict']['version']]));
+        $this->assertSame("price: 3\n", $this->content('config/shop.yml')['contents']);
+
+        // The same save sent twice (its answer got lost) isn't a conflict.
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => $opened]));
+
+        // Deleted since: it says so, and '' puts it back.
+        $this->send('DELETE', '', ['path' => 'config/shop.yml']);
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => hash('sha256', "price: 3\n")]);
+        $this->assertStringContainsString("isn't there any more", $answer['error']);
+        $this->assertSame('', $answer['conflict']['version']);
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => '']));
+
+        // Another saved world: nobody to name.
+        $this->send('DELETE', '/changes');
+        $this->addWorld($server, $this->zip(['config/shop.yml' => "price: 9\n", 'a.txt' => 'a']), 'upload.zip');
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+        $this->assertSame(['path' => 'config/shop.yml', 'version' => hash('sha256', "price: 9\n"), 'by' => null, 'at' => null], $answer['conflict']);
+    }
+
+    public function test_a_save_has_to_name_the_version_it_replaces(): void
+    {
+        $this->server();
+
+        foreach ([null, 'x', str_repeat('A', 64), str_repeat('a', 64)."\n"] as $version) {
+            $answer = $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => 'x', 'version' => $version]);
+            $this->assertStringContainsString("didn't arrive whole", $answer['error']);
+        }
+
+        $this->assertSame([], $this->pending());
     }
 
     public function test_discarding_puts_things_back(): void

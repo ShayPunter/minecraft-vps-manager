@@ -29,12 +29,23 @@ class LiveFiles
     /** SCRIPT's exit code when it won't do something: its output is the reason. */
     public const EXIT_REFUSED = 40;
 
+    /** SCRIPT's exit code when the file isn't the version it was told to replace (#6753). */
+    public const EXIT_CONFLICT = 41;
+
+    /** The version of a file that isn't there, and the one that matches whatever is. */
+    private const NO_FILE = 'none';
+
+    private const ANY = 'any';
+
     /** Files Minecraft holds open or writes again by itself: a change is lost or breaks the world. */
     private const IN_USE = '/(?:\.(?:mca|mcr|mcc)|(?:^|\/)(?:level\.dat(?:_old)?|session\.lock)|(?:^|\/)(?:playerdata|data)\/[^\/]+\.dat(?:_old)?)$/i';
 
     /**
-     * sh -c SCRIPT mvm-files <what> <server folder> <path> <bytes>, new contents on stdin.
-     * No single quotes in it: it's one quoted argument.
+     * sh -c SCRIPT mvm-files <what> <server folder> <path> <bytes> <version>, new contents on
+     * stdin. No single quotes in it: it's one quoted argument.
+     *
+     * put replaces only the version it was given (a SHA-256, "none" for no file, "any" for no
+     * check), looked at right before the new file is moved over it.
      *
      * place() goes into the folder the path is in, and only if no part of the way there is a
      * link. From then on it works on names in that folder, so nothing can be swapped under it.
@@ -46,6 +57,7 @@ class LiveFiles
         D=$(pwd -P)
         P=$3
         N=$4
+        V=$5
         b=${P##*/}
         into() {
             cd -P -- "$1" 2>/dev/null || refuse "There is no folder ${1#"$D"/} on the server."
@@ -78,6 +90,19 @@ class LiveFiles
                 cat > "$t" || refuse "Could not write $b: the disk may be full."
                 [ "$(stat -c %s -- "$t")" = "$N" ] || refuse "$b did not arrive whole. Nothing was changed."
                 if [ -e "./$b" ]; then chmod --reference="./$b" -- "$t"; else chmod 644 -- "$t"; fi
+                if [ "$V" != any ]; then
+                    no_link
+                    h=none
+                    if [ -f "./$b" ]; then
+                        h=$(sha256sum < "./$b") || refuse "Could not read $b."
+                        h=${h%% *}
+                    elif [ -e "./$b" ]; then
+                        refuse "$b is not an ordinary file."
+                    fi
+                    n=$(sha256sum < "$t")
+                    # The same contents are no conflict: a save that got through, sent again.
+                    if [ "$h" != "$V" ] && [ "$h" != "${n%% *}" ]; then echo "conflict:$h"; exit 41; fi
+                fi
                 mv -fT -- "$t" "./$b" || refuse "Could not write $b."
                 echo "ok:"
                 ;;
@@ -156,7 +181,7 @@ class LiveFiles
     }
 
     /**
-     * @return array{path: string, contents: string, note: string|null}
+     * @return array{path: string, contents: string, version: string, note: string|null}
      *
      * @throws FileRefused
      */
@@ -170,22 +195,26 @@ class LiveFiles
             throw new FileRefused(basename($path).' isn\'t a text file.');
         }
 
-        return ['path' => $path, 'contents' => $contents, 'note' => FileManager::note($path)];
+        return ['path' => $path, 'contents' => $contents, 'version' => hash('sha256', $contents), 'note' => FileManager::note($path)];
     }
 
     /**
+     * @param  string  $version  SHA-256 of the file as the page opened it, '' for one that wasn't there
+     *
+     * @throws FileConflict when it has changed since (#6753), by Minecraft itself too
      * @throws FileRefused
      */
-    public function write(ServerRun $run, User $by, string $path, string $contents): void
+    public function write(ServerRun $run, User $by, string $path, string $contents, string $version): void
     {
         $path = FileManager::cleanPath($path);
         FileManager::assertSavableText($contents);
         self::assertNotInUse($path);
 
-        $this->change($run, $by, 'put', $path, function () use ($run, $path, $contents): void {
+        $this->change($run, $by, 'put', $path, function () use ($run, $by, $path, $contents, $version): void {
             $stage = self::newStage();
             $this->remote(fn () => $this->shell->putFiles((string) $run->ipv4, [$stage => [$contents, 0600]], $run->ssh_private_key, $run->ssh_host_key));
-            $this->run($run, 'put', $path, strlen($contents), $stage);
+            $this->run($run, 'put', $path, strlen($contents), $stage, $version === '' ? self::NO_FILE : $version);
+            $this->remember($run, $by, $path, hash('sha256', $contents));
         });
     }
 
@@ -202,10 +231,11 @@ class LiveFiles
             throw new FileRefused('The upload didn\'t arrive.');
         }
 
-        $this->change($run, $by, 'put', $path, function () use ($run, $path, $local): void {
+        $this->change($run, $by, 'put', $path, function () use ($run, $by, $path, $local): void {
             $stage = self::newStage();
             $this->remote(fn () => $this->shell->putLocalFile((string) $run->ipv4, $local, $stage, $run->ssh_private_key, $run->ssh_host_key));
             $this->run($run, 'put', $path, (int) filesize($local), $stage);
+            $this->remember($run, $by, $path, (string) hash_file('sha256', $local));
         });
     }
 
@@ -225,7 +255,10 @@ class LiveFiles
     {
         $path = FileManager::cleanPath($path);
         self::assertNotInUse($path);
-        $this->change($run, $by, 'delete', $path, fn () => $this->run($run, 'delete', $path));
+        $this->change($run, $by, 'delete', $path, function () use ($run, $by, $path): void {
+            $this->run($run, 'delete', $path);
+            $this->remember($run, $by, $path, '');
+        });
     }
 
     /**
@@ -301,6 +334,28 @@ class LiveFiles
         }
     }
 
+    /**
+     * Who made this version of the file, so a conflict can name them (#6753). Only a hint: a
+     * change by Minecraft or a plugin has another version, and then nobody is named.
+     */
+    private function remember(ServerRun $run, User $by, string $path, string $version): void
+    {
+        Cache::put(self::authorKey($run, $path), ['version' => $version, 'by' => $by->name, 'at' => now()->toIso8601String()], now()->addDays(2));
+    }
+
+    private static function authorKey(ServerRun $run, string $path): string
+    {
+        return "mvm:live-file:{$run->id}:".sha1($path);
+    }
+
+    private static function conflict(ServerRun $run, string $path, string $version): FileConflict
+    {
+        $last = Cache::get(self::authorKey($run, $path));
+        $known = is_array($last) && $last['version'] === $version;
+
+        return new FileConflict($path, $version, $known ? $last['by'] : null, $known ? $last['at'] : null);
+    }
+
     private static function newStage(): string
     {
         return self::STAGE_DIR.'/'.Str::lower(Str::random(20));
@@ -311,7 +366,7 @@ class LiveFiles
      *
      * @throws FileRefused
      */
-    private function run(ServerRun $run, string $what, string $path, int $bytes = 0, ?string $stage = null): string
+    private function run(ServerRun $run, string $what, string $path, int $bytes = 0, ?string $stage = null, string $version = self::ANY): string
     {
         $slug = $run->server->slug;
 
@@ -320,7 +375,7 @@ class LiveFiles
         }
 
         $command = 'runuser -u minecraft -- sh -c '.WorldSync::quote(self::SCRIPT).' mvm-files '.$what.' '
-            .WorldSync::quote(CloudInit::BASE_DIR.'/'.$slug).' '.WorldSync::quote($path).' '.$bytes;
+            .WorldSync::quote(CloudInit::BASE_DIR.'/'.$slug).' '.WorldSync::quote($path).' '.$bytes.' '.WorldSync::quote($version);
 
         // Root's shell opens the new contents; the minecraft user only gets to read them.
         $command .= $stage === null ? ' < /dev/null' : " < {$stage}; c=\$?; rm -f {$stage}; exit \$c";
@@ -329,6 +384,10 @@ class LiveFiles
 
         if ($result->exitCode === self::EXIT_REFUSED) {
             throw new FileRefused(mb_substr(mb_scrub(trim($result->output), 'UTF-8'), -500));
+        }
+
+        if ($result->exitCode === self::EXIT_CONFLICT && preg_match('/^conflict:(none|[0-9a-f]{64})$/m', $result->output, $m) === 1) {
+            throw self::conflict($run, $path, $m[1] === self::NO_FILE ? '' : $m[1]);
         }
 
         if (! $result->succeeded() || preg_match('/^ok:([A-Za-z0-9+\/=]*)$/m', $result->output, $m) !== 1) {

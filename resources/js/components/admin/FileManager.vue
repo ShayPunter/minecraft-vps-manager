@@ -2,6 +2,7 @@
 import { File as FileIcon, Folder, Trash2 } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
 import ServerFileController from '@/actions/App/Http/Controllers/Admin/ServerFileController';
+import CopyText from '@/components/CopyText.vue';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -43,15 +44,25 @@ type Pending = {
     applied: boolean;
     other_world: boolean;
 };
+// The file isn't the one that was opened any more (#6753). `version` is '' when it's gone.
+type Conflict = {
+    path: string;
+    version: string;
+    by: string | null;
+    at: string | null;
+};
 type Answer = {
     error?: string;
+    conflict?: Conflict;
     pending?: Pending;
     folder?: string;
     entries?: Entry[];
     path?: string;
     contents?: string;
+    version?: string;
     note?: string | null;
     run?: number | null;
+    busy?: boolean;
     restarting?: boolean;
 };
 
@@ -64,7 +75,12 @@ const busy = ref(false);
 
 // The run whose folder is on screen, null = the saved world.
 const shownRun = ref<number | null>(null);
-const live = computed(() => shownRun.value !== null);
+// The run the last answer named, and whether the server is between the two (starting, stopping).
+const serverRun = ref<number | null>(null);
+const serverBusy = ref(false);
+const live = computed(
+    () => (editor.value ? serverRun.value : shownRun.value) !== null,
+);
 const restarting = ref(false);
 const runField = (run: number | null) => (run === null ? '' : String(run));
 // Something changed on the running server since Minecraft last started.
@@ -78,7 +94,17 @@ const editor = ref<{
     crlf: boolean;
     note: string | null;
     run: number | null;
+    // What the file was when it was opened: a save only replaces that (#6753).
+    version: string;
 } | null>(null);
+const conflict = ref<Conflict | null>(null);
+// The server started or stopped while the file was open, so it can't be saved where it was.
+const moved = computed(
+    () =>
+        editor.value !== null &&
+        !serverBusy.value &&
+        serverRun.value !== editor.value.run,
+);
 const changed = computed(
     () => editor.value !== null && editor.value.text !== editor.value.original,
 );
@@ -141,6 +167,14 @@ async function call(
         const answer = (await response.json()) as Answer;
         pending.value = answer.pending ?? pending.value;
         restarting.value = answer.restarting ?? false;
+        serverBusy.value = answer.busy ?? false;
+
+        if (serverRun.value !== (answer.run ?? null)) {
+            serverRun.value = answer.run ?? null;
+            needsRestart.value = false;
+        }
+
+        conflict.value = answer.conflict ?? null;
 
         if (answer.error !== undefined) {
             error.value = answer.error;
@@ -167,12 +201,22 @@ async function open(path: string): Promise<void> {
     if (answer?.entries) {
         folder.value = answer.folder ?? '';
         entries.value = answer.entries;
-
-        if (shownRun.value !== (answer.run ?? null)) {
-            shownRun.value = answer.run ?? null;
-            needsRestart.value = false;
-        }
+        shownRun.value = answer.run ?? null;
     }
+}
+
+/** A change to the shown folder. When the server started or stopped since, show what's there now. */
+async function change(
+    route: { url: string; method: string },
+    body: FormData | Record<string, string>,
+): Promise<Answer | null> {
+    const answer = await call(route, body);
+
+    if (!answer && serverRun.value !== shownRun.value) {
+        await refresh();
+    }
+
+    return answer;
 }
 
 /** After a change: show the folder again, keeping an error the change left. */
@@ -203,6 +247,7 @@ async function edit(path: string): Promise<void> {
             crlf: text !== answer.contents,
             note: answer.note ?? null,
             run: answer.run ?? null,
+            version: answer.version ?? '',
         };
     }
 }
@@ -218,7 +263,13 @@ async function save(): Promise<void> {
         path: file.path,
         contents: file.crlf ? file.text.replaceAll('\n', '\r\n') : file.text,
         run: runField(file.run),
+        version: file.version,
     });
+
+    // These say it themselves, next to what can be done about it.
+    if (conflict.value || moved.value || serverBusy.value) {
+        error.value = null;
+    }
 
     if (saved) {
         editor.value = null;
@@ -230,6 +281,64 @@ async function save(): Promise<void> {
         await refresh();
     }
 }
+
+/** The other folder has to hold the version that was opened, or the save is a conflict there. */
+async function saveWhereItIsNow(): Promise<void> {
+    if (editor.value) {
+        editor.value.run = serverRun.value;
+        await save();
+    }
+}
+
+/** Replaces the version the conflict named; one that came after it is a conflict again. */
+async function overwrite(): Promise<void> {
+    if (editor.value && conflict.value) {
+        editor.value.version = conflict.value.version;
+        await save();
+    }
+}
+
+async function closeEditor(): Promise<void> {
+    editor.value = null;
+    conflict.value = null;
+    error.value = null;
+
+    if (serverRun.value !== shownRun.value) {
+        await refresh();
+    }
+}
+
+/** The time today, else the date with it. */
+function when(iso: string): string {
+    const date = new Date(iso);
+    const time = date.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+
+    return date.toDateString() === new Date().toDateString()
+        ? time
+        : `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+const conflictText = computed(() => {
+    const c = conflict.value;
+
+    if (!c) {
+        return '';
+    }
+
+    const gone = c.version === '';
+    const at = c.at ? ` at ${when(c.at)}` : '';
+
+    if (c.by) {
+        return `${c.by} ${gone ? 'deleted' : 'changed'} this file${at}, after you opened it.`;
+    }
+
+    return gone
+        ? "This file isn't there any more."
+        : `This file has changed since you opened it.${serverRun.value === null ? '' : ' Minecraft or a plugin may have written it.'}`;
+});
 
 const picker = ref<HTMLInputElement | null>(null);
 const uploading = ref<string | null>(null);
@@ -251,7 +360,7 @@ async function upload(): Promise<void> {
         form.append('run', runField(shownRun.value));
         uploading.value = file.name;
 
-        if (!(await call(ServerFileController.upload(props.slug), form))) {
+        if (!(await change(ServerFileController.upload(props.slug), form))) {
             break;
         }
 
@@ -284,7 +393,7 @@ async function makeFolder(): Promise<void> {
     const path = folder.value === '' ? name : `${folder.value}/${name}`;
 
     if (
-        await call(ServerFileController.makeFolder(props.slug), {
+        await change(ServerFileController.makeFolder(props.slug), {
             path,
             run: runField(shownRun.value),
         })
@@ -311,7 +420,7 @@ async function remove(path: string): Promise<void> {
     const run = shownRun.value;
 
     if (
-        await call(ServerFileController.destroy(props.slug), {
+        await change(ServerFileController.destroy(props.slug), {
             path,
             run: runField(run),
         })
@@ -431,15 +540,103 @@ onMounted(() => open(''));
                 autocapitalize="off"
                 class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30"
             />
+            <div
+                v-if="moved"
+                class="space-y-3 rounded-xl border px-3 py-2"
+                role="alert"
+                data-test="file-moved"
+            >
+                <p class="text-sm">
+                    <template v-if="serverRun === null"
+                        >The server has stopped. Save this to the saved world
+                        instead? It goes in on the next start.</template
+                    >
+                    <template v-else
+                        >The server has started. Save this on the running server
+                        instead?</template
+                    >
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <Button
+                        type="button"
+                        size="sm"
+                        :disabled="busy"
+                        @click="saveWhereItIsNow"
+                        >{{
+                            serverRun === null
+                                ? 'Save to the saved world'
+                                : 'Save on the running server'
+                        }}</Button
+                    >
+                    <CopyText
+                        label="Copy my text"
+                        :text="() => editor?.text ?? ''"
+                    />
+                </div>
+            </div>
+            <div
+                v-else-if="conflict"
+                class="space-y-3 rounded-xl border px-3 py-2"
+                role="alert"
+                data-test="file-conflict"
+            >
+                <p class="text-sm">
+                    {{ conflictText }} Your text isn't saved yet.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <Button
+                        v-if="conflict.version !== ''"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        :disabled="busy"
+                        @click="edit(editor.path)"
+                        >Load theirs</Button
+                    >
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        :disabled="busy"
+                        @click="overwrite"
+                        >{{
+                            conflict.version === '' ? 'Save anyway' : 'Overwrite'
+                        }}</Button
+                    >
+                    <CopyText
+                        label="Copy my text"
+                        :text="() => editor?.text ?? ''"
+                    />
+                </div>
+            </div>
+            <div
+                v-else-if="serverBusy"
+                class="flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2"
+                role="alert"
+                data-test="file-busy"
+            >
+                <p class="min-w-0 flex-1 basis-64 text-sm">
+                    The server is starting, stopping or updating. Your text
+                    stays here: save it again in a moment.
+                </p>
+                <CopyText
+                    label="Copy my text"
+                    :text="() => editor?.text ?? ''"
+                />
+            </div>
             <div class="flex gap-2">
-                <Button type="submit" :disabled="busy || !changed"
+                <Button
+                    type="submit"
+                    :disabled="
+                        busy || !changed || moved || conflict !== null
+                    "
                     >Save file</Button
                 >
                 <Button
                     type="button"
                     variant="ghost"
                     :disabled="busy"
-                    @click="editor = null"
+                    @click="closeEditor"
                     >{{ changed ? 'Close without saving' : 'Close' }}</Button
                 >
             </div>
@@ -638,9 +835,24 @@ onMounted(() => open(''));
                     <span class="shrink-0 text-muted-foreground">{{
                         verbs[change.action]
                     }}</span>
-                    <span class="min-w-0 font-mono text-xs break-all">{{
-                        change.path
-                    }}</span>
+                    <span class="min-w-0"
+                        ><span class="font-mono text-xs break-all">{{
+                            change.path
+                        }}</span>
+                        <span
+                            v-if="change.by || change.at"
+                            class="block text-xs text-muted-foreground"
+                            data-test="change-author"
+                            >{{
+                                [
+                                    change.by && `by ${change.by}`,
+                                    change.at && when(change.at),
+                                ]
+                                    .filter(Boolean)
+                                    .join(', ')
+                            }}</span
+                        ></span
+                    >
                     <Button
                         v-if="!pending.applied"
                         type="button"

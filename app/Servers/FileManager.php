@@ -147,7 +147,7 @@ class FileManager
     /**
      * A text file as the next start will leave it.
      *
-     * @return array{path: string, contents: string, note: string|null}
+     * @return array{path: string, contents: string, version: string, note: string|null}
      *
      * @throws FileRefused
      */
@@ -179,20 +179,26 @@ class FileManager
             throw new FileRefused(basename($path).' isn\'t a text file.');
         }
 
-        return ['path' => $path, 'contents' => $contents, 'note' => self::note($path)];
+        return ['path' => $path, 'contents' => $contents, 'version' => hash('sha256', $contents), 'note' => self::note($path)];
     }
 
     /**
+     * @param  string  $version  SHA-256 of the file as the page opened it, '' for one that wasn't there
+     *
+     * @throws FileConflict when it has changed since (#6753)
      * @throws FileRefused
      */
-    public function write(Server $server, User $by, string $path, string $contents): void
+    public function write(Server $server, User $by, string $path, string $contents, string $version): void
     {
         $path = self::cleanPath($path);
 
         self::assertSavableText($contents);
+        // Read outside the lock, like the index: it's a download.
+        $saved = $this->latest($this->changes($server), $path) === null ? $this->savedVersion($server, $path) : null;
 
-        $this->change($server, function (ArchiveIndex $index, array $changes) use ($server, $by, $path, $contents): void {
+        $this->change($server, function (ArchiveIndex $index, array $changes) use ($server, $by, $path, $contents, $version, $saved): void {
             $this->assertFileFits($index, $changes, $path);
+            $this->assertUnchanged($server, $this->latest($changes, $path), $saved, $path, $contents, $version);
             $this->drop($changes, fn (ServerFileChange $c): bool => $c->path === $path);
 
             $change = $this->newChange($server, $by, FileAction::Write, $path);
@@ -400,6 +406,18 @@ class FileManager
         }
     }
 
+    /**
+     * What a page may send back as the version it opened.
+     *
+     * @throws FileRefused
+     */
+    public static function assertVersion(string $version): void
+    {
+        if (preg_match('/^(?:[0-9a-f]{64})?$/D', $version) !== 1) {
+            throw new FileRefused('The request didn\'t arrive whole. Try again.');
+        }
+    }
+
     public static function isText(string $contents): bool
     {
         return ! str_contains($contents, "\0") && mb_check_encoding($contents, 'UTF-8');
@@ -457,6 +475,53 @@ class FileManager
         $archive = $this->archive($server);
 
         return $this->fromStorage(fn (): ArchiveIndex => ArchiveIndex::of($archive, $this->storage, $this->ranges, $this->cache));
+    }
+
+    /**
+     * SHA-256 of a file as the saved world has it, '' when it isn't in there.
+     *
+     * @throws FileRefused
+     */
+    private function savedVersion(Server $server, string $path): string
+    {
+        $index = $this->index($server);
+        $size = $index->size($path);
+
+        if ($size === null) {
+            return '';
+        }
+
+        if ($size > self::MAX_TEXT_BYTES) {
+            throw new FileRefused(basename($path).' has become too big to change here (the limit is '.(self::MAX_TEXT_BYTES / 1024).' KB).');
+        }
+
+        return hash('sha256', $this->fromStorage(fn (): string => $index->read($path, $this->archive($server), $this->storage, $this->ranges)));
+    }
+
+    /**
+     * Under the lock: the file is still what the page opened, or already what's being saved.
+     *
+     * @param  string|null  $saved  savedVersion(), null when a pending change stood in for it
+     *
+     * @throws FileRefused
+     */
+    private function assertUnchanged(Server $server, ?ServerFileChange $latest, ?string $saved, string $path, string $contents, string $version): void
+    {
+        if (Server::query()->whereKey($server->id)->value('current_world_archive_id') !== $server->current_world_archive_id
+            || ($latest === null && $saved === null)) {
+            throw new FileRefused('These files were changed just now. Nothing was saved: try again.');
+        }
+
+        $now = match ($latest?->action) {
+            null => (string) $saved,
+            FileAction::Write => hash('sha256', (string) $latest->contents),
+            FileAction::Upload => (string) $latest->sha256,
+            default => '',
+        };
+
+        if ($now !== $version && $now !== hash('sha256', $contents)) {
+            throw new FileConflict($path, $now, $latest?->author?->name, $latest?->created_at?->toIso8601String());
+        }
     }
 
     /**

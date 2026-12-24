@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
+use App\Servers\FileConflict;
 use App\Servers\FileManager;
 use App\Servers\FileRefused;
 use App\Servers\LiveFiles;
@@ -51,10 +52,12 @@ class ServerFileController extends Controller
         return $this->answer($server, function () use ($request, $server): array {
             $path = $this->raw($request, 'path');
             $contents = $this->raw($request, 'contents');
+            $version = $this->raw($request, 'version');
+            FileManager::assertVersion($version);
             $run = $this->runShown($request, $server);
             $run === null
-                ? $this->files->write($server, $this->user($request), $path, $contents)
-                : $this->live->write($run, $this->user($request), $path, $contents);
+                ? $this->files->write($server, $this->user($request), $path, $contents, $version)
+                : $this->live->write($run, $this->user($request), $path, $contents, $version);
 
             return [];
         });
@@ -158,6 +161,8 @@ class ServerFileController extends Controller
     {
         try {
             $answer = $do();
+        } catch (FileConflict $e) {
+            $answer = ['error' => $e->getMessage(), 'conflict' => $e->toArray()];
         } catch (FileRefused $e) {
             $answer = ['error' => $e->getMessage()];
         }
@@ -169,6 +174,8 @@ class ServerFileController extends Controller
             'pending' => $this->files->pending($server),
             // The run whose folder this is, null = the saved world.
             'run' => $run?->id,
+            // Starting, stopping or updating: neither can be changed now.
+            'busy' => $run === null && $server->activeRun()->exists(),
             'restarting' => $run?->restarting_since !== null,
         ]);
     }

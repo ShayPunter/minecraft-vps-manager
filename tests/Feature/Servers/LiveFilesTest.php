@@ -73,6 +73,9 @@ class LiveFilesTest extends TestCase
      */
     private function send(string $method, string $uri, array $data = []): array
     {
+        // A save names the version it replaces (#6753): "not there yet" unless a test says.
+        $data = $uri === '/content' && $method === 'PUT' ? ['version' => '', ...$data] : $data;
+
         return $this->json($method, "/admin/servers/survival/files{$uri}", $method === 'GET' ? $data : ['run' => (string) $this->run->id, ...$data])->assertOk()->json();
     }
 
@@ -129,7 +132,7 @@ class LiveFilesTest extends TestCase
 
         $command = $this->shell()->commands()[0]['command'];
         $this->assertStringStartsWith("runuser -u minecraft -- sh -c '", $command);
-        $this->assertStringContainsString(" mvm-files put '/opt/minecraft/survival' 'a'\\''; id; '\\''.yml' 9 < ".LiveFiles::STAGE_DIR.'/', $command);
+        $this->assertStringContainsString(" mvm-files put '/opt/minecraft/survival' 'a'\\''; id; '\\''.yml' 9 'none' < ".LiveFiles::STAGE_DIR.'/', $command);
         $this->assertStringNotContainsString('secret', $command);
         // The script is one quoted argument.
         $this->assertStringNotContainsString("'", LiveFiles::SCRIPT);
@@ -198,6 +201,52 @@ class LiveFilesTest extends TestCase
         $this->app->make(ServerLauncher::class)->requestStop($this->run, 'admin');
         $this->assertStringContainsString('started or stopped since', $this->send('DELETE', '', ['path' => 'server.properties'])['error']);
         $this->assertSame(0, ServerFileChange::query()->count());
+    }
+
+    public function test_a_save_is_refused_when_the_file_changed_since(): void
+    {
+        $this->send('PUT', '/content', ['path' => 'shop.yml', 'contents' => "price: 1\n"]);
+        $opened = $this->send('GET', '/content?path=shop.yml')['version'];
+        $this->assertSame(hash('sha256', "price: 1\n"), $opened);
+
+        $bea = User::factory()->admin()->create(['name' => 'Bea']);
+        $this->actingAs($bea)->send('PUT', '/content', ['path' => 'shop.yml', 'contents' => "price: 2\n", 'version' => $opened]);
+        $this->actingAs($this->admin);
+        $mine = ['path' => 'shop.yml', 'contents' => "price: 3\n"];
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+
+        $this->assertStringContainsString('was changed since it was opened', $answer['error']);
+        $this->assertSame([hash('sha256', "price: 2\n"), 'Bea'], [$answer['conflict']['version'], $answer['conflict']['by']]);
+        $this->assertSame("price: 2\n", $this->send('GET', '/content?path=shop.yml')['contents']);
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => $answer['conflict']['version']]));
+
+        // Minecraft wrote it again by itself: nobody is named.
+        $theirs = hash('sha256', 'written by a plugin');
+        $this->shell()->failMatching('mvm-files put', LiveFiles::EXIT_CONFLICT, "conflict:{$theirs}\n");
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+        $this->assertSame(['path' => 'shop.yml', 'version' => $theirs, 'by' => null, 'at' => null], $answer['conflict']);
+    }
+
+    public function test_text_typed_on_the_running_server_can_go_to_the_saved_world(): void
+    {
+        $this->send('PUT', '/content', ['path' => 'shop.yml', 'contents' => "price: 1\n"]);
+        $opened = $this->send('GET', '/content?path=shop.yml')['version'];
+        $mine = ['path' => 'shop.yml', 'contents' => "price: 2\n", 'version' => $opened];
+        $this->run->status = RunStatus::Stopping;
+        $this->run->save();
+        $this->assertTrue($this->send('PUT', '/content', $mine)['busy']);
+
+        $this->run->status = RunStatus::Online;
+        $this->run->save();
+        $this->app->make(ServerLauncher::class)->requestStop($this->run, 'admin');
+        $answer = $this->send('PUT', '/content', $mine);
+        $this->assertStringContainsString('started or stopped since', $answer['error']);
+        $this->assertSame([null, false], [$answer['run'], $answer['busy']]);
+
+        // The stop saved the file as it was opened, so the same version fits there.
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'run' => '']));
+        $this->assertSame("price: 2\n", $this->send('GET', '/content?path=shop.yml')['contents']);
+        $this->assertSame(1, ServerFileChange::query()->count());
     }
 
     public function test_only_while_it_is_really_online(): void

@@ -77,8 +77,8 @@ class FakeRemoteShell implements RemoteShell
             return new ShellResult(0, $state['pull']);
         }
 
-        if (preg_match("/ mvm-files (\\w+) '[^']*' '((?:[^']|'\\\\'')*)' (\\d+) < (\\S+?)(?:;|$)/", $command, $m) === 1) {
-            return $this->liveFiles($host, $m[1], str_replace("'\\''", "'", $m[2]), $m[4]);
+        if (preg_match("/ mvm-files (\\w+) '[^']*' '((?:[^']|'\\\\'')*)' (\\d+) '(\\w+)' < (\\S+?)(?:;|$)/", $command, $m) === 1) {
+            return $this->liveFiles($host, $m[1], str_replace("'\\''", "'", $m[2]), $m[5], $m[4]);
         }
 
         if ($command === WorldSync::PREPARE_COMMAND) {
@@ -336,7 +336,7 @@ class FakeRemoteShell implements RemoteShell
      * The file manager on a running server (#6496, LiveFiles): the folder prepare.sh left, with
      * what was changed since. LiveFiles::SCRIPT itself is tested with a real sh.
      */
-    private function liveFiles(string $host, string $what, string $path, string $stage): ShellResult
+    private function liveFiles(string $host, string $what, string $path, string $stage, string $version): ShellResult
     {
         $state = $this->state();
         $live = $state['live'][$host] ?? [];
@@ -371,7 +371,14 @@ class FakeRemoteShell implements RemoteShell
         }
 
         if ($what === 'put') {
-            $live[$path] = array_column($state['files'], 'contents', 'path')[$stage] ?? '';
+            $new = array_column($state['files'], 'contents', 'path')[$stage] ?? '';
+            $now = isset($files[$path]) ? hash('sha256', (string) $files[$path]) : 'none';
+
+            if ($version !== 'any' && $now !== $version && $now !== hash('sha256', $new)) {
+                return new ShellResult(LiveFiles::EXIT_CONFLICT, "conflict:{$now}\n");
+            }
+
+            $live[$path] = $new;
         } elseif ($what === 'folder') {
             $live[$path.'/'] = '';
         } else {
