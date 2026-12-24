@@ -32,11 +32,14 @@ defineProps<{
         <TextLink :href="home()">public servers</TextLink>.
     </p>
 
-    <div
-        v-if="status"
-        class="mb-4 text-center text-sm font-medium text-green-600"
-    >
-        {{ status }}
+    <!-- Always there: a screen reader announces a status line whose text changes. -->
+    <div role="status">
+        <p
+            v-if="status"
+            class="mb-4 text-center text-sm font-medium text-green-700 dark:text-green-400"
+        >
+            {{ status }}
+        </p>
     </div>
 
     <Form
@@ -54,7 +57,6 @@ defineProps<{
                     name="email"
                     required
                     v-focus
-                    :tabindex="1"
                     autocomplete="email"
                     placeholder="email@example.com"
                 />
@@ -62,22 +64,11 @@ defineProps<{
             </div>
 
             <div class="grid gap-2">
-                <div class="flex items-center justify-between">
-                    <Label for="password">Password</Label>
-                    <TextLink
-                        v-if="canResetPassword"
-                        :href="request()"
-                        class="text-sm"
-                        :tabindex="5"
-                    >
-                        Forgot your password?
-                    </TextLink>
-                </div>
+                <Label for="password">Password</Label>
                 <PasswordInput
                     id="password"
                     name="password"
                     required
-                    :tabindex="2"
                     autocomplete="current-password"
                     placeholder="Password"
                 />
@@ -86,15 +77,22 @@ defineProps<{
 
             <div class="flex items-center justify-between">
                 <Label for="remember" class="flex items-center space-x-3">
-                    <Checkbox id="remember" name="remember" :tabindex="3" />
+                    <Checkbox id="remember" name="remember" />
                     <span>Remember me</span>
                 </Label>
+                <!-- After the password, so Tab goes from the email to the password. -->
+                <TextLink
+                    v-if="canResetPassword"
+                    :href="request()"
+                    class="text-sm"
+                >
+                    Forgot your password?
+                </TextLink>
             </div>
 
             <Button
                 type="submit"
                 class="mt-4 w-full"
-                :tabindex="4"
                 :disabled="processing"
                 data-test="login-button"
             >

@@ -239,10 +239,13 @@ watch(
                                     <input
                                         type="text"
                                         readonly
+                                        aria-label="Setup key"
                                         :value="manualSetupKey"
                                         class="h-full w-full bg-background p-3 text-foreground"
                                     />
                                     <button
+                                        type="button"
+                                        aria-label="Copy the setup key"
                                         @click="copy(manualSetupKey || '')"
                                         class="relative block h-auto border-l border-border px-3 hover:bg-muted"
                                     >
@@ -252,6 +255,9 @@ watch(
                                         />
                                         <Copy v-else class="w-4" />
                                     </button>
+                                    <span role="status" class="sr-only">{{
+                                        copied ? 'Copied' : ''
+                                    }}</span>
                                 </template>
                             </div>
                         </div>
@@ -281,6 +287,7 @@ watch(
                                     :maxlength="6"
                                     :disabled="processing"
                                     autofocus
+                                    aria-label="Authentication code"
                                 >
                                     <InputOTPGroup>
                                         <InputOTPSlot
