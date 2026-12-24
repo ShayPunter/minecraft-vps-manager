@@ -53,9 +53,13 @@ class ServerStopController extends Controller
         $run->refresh();
 
         Inertia::flash('toast', match ($run->status) {
-            RunStatus::Stopped => ['type' => 'success', 'message' => $force
-                ? "Deleted the VPS of {$server->name} without saving the world."
-                : "Stopped {$server->name}. The world is saved and the VPS is deleted."],
+            RunStatus::Stopped => ['type' => 'success', 'message' => match (true) {
+                $force => "Deleted the VPS of {$server->name} without saving the world.",
+                $run->stop_reason === 'vps_gone' => "Stopped {$server->name}. Its VPS was already gone, so nothing was saved from this run.",
+                default => "Stopped {$server->name}. The world is saved and the VPS is deleted.",
+            }],
+            // It never came online and couldn't be saved (#6540).
+            RunStatus::Failed => ['type' => 'success', 'message' => "Stopped {$server->name}. It never came online, so the VPS is deleted without saving."],
             RunStatus::StopFailed => ['type' => 'error', 'message' => "{$server->name} couldn't be stopped. ".ServerPresenter::errorFor($run->error, self::viewer())],
             default => ['type' => 'success', 'message' => "Stopping {$server->name}. The world is saved first, then the VPS is deleted."],
         });

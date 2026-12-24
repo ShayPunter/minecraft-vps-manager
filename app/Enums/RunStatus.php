@@ -17,7 +17,7 @@ enum RunStatus: string
     case Online = 'online';
     /** Saving the world (graceful stop over SSH), then deleting the VPS. */
     case Stopping = 'stopping';
-    /** The save or the delete failed: the VPS is kept (still costs money) and an admin is alerted. */
+    /** The save of a run that was online, or the delete, failed: the VPS is kept (still costs money) and an admin is alerted. */
     case StopFailed = 'stop_failed';
     case Stopped = 'stopped';
     case Failed = 'failed';

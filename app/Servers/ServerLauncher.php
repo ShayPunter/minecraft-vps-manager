@@ -47,7 +47,8 @@ use Throwable;
  *   advance()   → starting once the VPS runs, online once Minecraft takes connections
  *   requestStop() → stopping (and queues StopServerRun)
  *   stop()      → saves the world over SSH, deletes the VPS → stopped;
- *                 stop_failed (VPS kept, alert sent) when either step fails
+ *                 stop_failed (VPS kept, alert sent) when either step fails, except a run that
+ *                 never came online: that VPS is deleted without a save (#6540)
  *   abandon()   → failed, VPS deleted (never came online: nothing to save)
  *
  * A server with an update queued (#6115, VersionUpdates) gets it on its next run: prepare()
@@ -621,6 +622,8 @@ class ServerLauncher
      * Runs in StopServerRun. A run that was online gets a clean Minecraft stop over SSH first
      * (`systemctl stop`, which saves the world). If that or the delete fails, the VPS is kept
      * and the run is marked stop_failed with an alert: a world is never lost to save money.
+     * A run that never came online has no played world, so there the VPS goes anyway
+     * (couldntSave(), #6540).
      * The exception is an update (#6115) stopped before it proved itself: a half-upgraded world
      * must not replace the good one, which is still the server's current archive.
      */
@@ -638,14 +641,14 @@ class ServerLauncher
             try {
                 $result = $this->shell->run($run->ipv4, CloudInit::stopCommand($server, acceptUnclean: $run->stop_reason === 'crash_loop'), 360, $run->ssh_private_key, $run->ssh_host_key);
             } catch (RemoteShellException $e) {
-                $this->stopFailed($run, "Couldn't reach the VPS to save the world: {$e->getMessage()}");
+                $this->couldntSave($run, "Couldn't reach the VPS to save the world: {$e->getMessage()}");
 
                 return;
             }
 
             if (! $result->succeeded()) {
                 $output = trim($result->output);
-                $this->stopFailed($run, "Minecraft didn't stop cleanly (exit {$result->exitCode}".($output !== '' ? ": {$output}" : '').').');
+                $this->couldntSave($run, "Minecraft didn't stop cleanly (exit {$result->exitCode}".($output !== '' ? ": {$output}" : '').').');
 
                 return;
             }
@@ -660,13 +663,72 @@ class ServerLauncher
             try {
                 $this->cloud->deleteServer($run->provider_server_id);
             } catch (CloudException $e) {
-                $this->stopFailed($run, "The world was saved, but the VPS couldn't be deleted: {$e->getMessage()}");
+                $run->saved_world_archive_id !== null
+                    ? $this->stopFailed($run, "The world was saved, but the VPS couldn't be deleted: {$e->getMessage()}")
+                    : $this->stopFailed($run, "The VPS couldn't be deleted: {$e->getMessage()}", 'There was no world to save from it.');
 
                 return;
             }
         }
 
         $this->end($run, RunStatus::Stopped);
+    }
+
+    /**
+     * A stop couldn't save the world. Keeping the VPS only makes sense while there's a played
+     * world on it to save (#6539, #6540):
+     *
+     * - the VPS no longer exists (deleted by hand, say): the run ends, nothing is left to retry;
+     * - the run never came online: nobody played on it, the server's saved world is still the
+     *   current one, and a VPS that won't let the app in would cost money for ever. Deleted;
+     * - it was online: kept (stopFailed()).
+     */
+    private function couldntSave(ServerRun $run, string $error): void
+    {
+        if ($this->vpsIsGone($run)) {
+            $message = "The VPS no longer exists at the provider, so nothing could be saved from this run. The last saved world is still there. ({$error})";
+            $run->error = mb_substr($message, 0, 1000);
+            $run->stop_reason = 'vps_gone';
+            $this->end($run, RunStatus::Stopped);
+            $this->alerter->send("{$run->server->name} was stopped without saving", $message);
+
+            return;
+        }
+
+        if ($run->cameUp()) {
+            $this->stopFailed($run, $error);
+
+            return;
+        }
+
+        $this->pullFallbackLog($run);
+
+        try {
+            $this->cloud->deleteServer((int) $run->provider_server_id);
+        } catch (CloudException $e) {
+            $this->stopFailed($run, "It never came online, and the VPS couldn't be deleted: {$e->getMessage()}", 'There was no played world to save from it.');
+
+            return;
+        }
+
+        $message = "It never came online, so the VPS was deleted without saving. The last saved world, if there is one, is unchanged. ({$error})";
+        $cause = $this->log->diagnose($run);
+        $this->fail($run, $cause !== null && ! str_contains($message, $cause) ? "{$message} Likely cause: {$cause}" : $message);
+        $this->alerter->send("{$run->server->name} didn't start", (string) $run->error);
+    }
+
+    /**
+     * Only a clear "not found" counts: when the provider can't be asked, the VPS may well exist.
+     */
+    private function vpsIsGone(ServerRun $run): bool
+    {
+        try {
+            return $run->provider_server_id !== null && $this->cloud->findServer($run->provider_server_id) === null;
+        } catch (CloudException $e) {
+            Log::warning("Run {$run->id}: couldn't ask the provider about its VPS: {$e->getMessage()}");
+
+            return false;
+        }
     }
 
     /**
@@ -709,8 +771,10 @@ class ServerLauncher
     /**
      * The stop didn't finish. The VPS is kept and still counts towards the cap; an admin is
      * told once. The sweep tries again every 10 minutes, and an admin can retry or delete it.
+     *
+     * @param  string  $why  what the alert says about the world on the VPS
      */
-    public function stopFailed(ServerRun $run, string $error): void
+    public function stopFailed(ServerRun $run, string $error, string $why = "It's kept so the world isn't lost."): void
     {
         // A retry keeps the first failure's error until it succeeds: alert once, not every 10 minutes.
         $alreadyFailed = $run->error !== null;
@@ -721,7 +785,7 @@ class ServerLauncher
         if (! $alreadyFailed) {
             $this->alerter->send(
                 "{$run->server->name} couldn't be stopped",
-                "{$error} The VPS is still running (and costing money) so the world isn't lost. "
+                "{$error} The VPS is still running (and costing money). {$why} "
                 .'The watchdog tries again every 10 minutes. In Admin → Servers you can retry the stop, '
                 .'or delete the VPS without saving.',
             );
@@ -922,8 +986,8 @@ class ServerLauncher
     /**
      * After the clean stop: save.sh zips the server folder, uploads it, reads it back and
      * compares the SHA-256. The app then checks the size on storage itself before the archive
-     * becomes the server's current one. Any failure → stop_failed: the VPS (and the world on
-     * it) is kept, and the next try saves again.
+     * becomes the server's current one. Any failure → couldntSave(): the VPS (and the world on
+     * it) is kept and the next try saves again, unless the run never came online.
      */
     private function saveWorld(ServerRun $run): bool
     {
@@ -933,7 +997,7 @@ class ServerLauncher
         try {
             $storage = $this->storage->settings();
         } catch (StorageUnavailable $e) {
-            $this->stopFailed($run, "Minecraft stopped, but the world couldn't be saved: {$e->getMessage()}");
+            $this->couldntSave($run, "Minecraft stopped, but the world couldn't be saved: {$e->getMessage()}");
 
             return false;
         }
@@ -953,7 +1017,7 @@ class ServerLauncher
                     $this->s3MaxParts(),
                 );
             } catch (Throwable $e) {
-                $this->stopFailed($run, "Minecraft stopped, but world storage wouldn't start the upload: {$e->getMessage()}");
+                $this->couldntSave($run, "Minecraft stopped, but world storage wouldn't start the upload: {$e->getMessage()}");
 
                 return false;
             }
@@ -964,7 +1028,7 @@ class ServerLauncher
             $result = $this->shell->run($host, WorldSync::saveCommand($server, $path), $server->saveTimeoutSeconds(), $run->ssh_private_key, $run->ssh_host_key);
         } catch (RemoteShellException $e) {
             $this->abortUpload($run, $storage, $upload);
-            $this->stopFailed($run, "Minecraft stopped, but uploading the world failed: {$e->getMessage()}");
+            $this->couldntSave($run, "Minecraft stopped, but uploading the world failed: {$e->getMessage()}");
 
             return false;
         }
@@ -972,7 +1036,7 @@ class ServerLauncher
         if (! $result->succeeded()) {
             $this->abortUpload($run, $storage, $upload);
             $output = mb_substr(trim($result->output), -500);
-            $this->stopFailed($run, "Minecraft stopped, but uploading the world failed (exit {$result->exitCode}".($output !== '' ? ": {$output}" : '').').');
+            $this->couldntSave($run, "Minecraft stopped, but uploading the world failed (exit {$result->exitCode}".($output !== '' ? ": {$output}" : '').').');
 
             return false;
         }
@@ -981,7 +1045,7 @@ class ServerLauncher
             $saved = WorldSync::parseSaveOutput($result->output);
         } catch (InvalidArgumentException $e) {
             $this->abortUpload($run, $storage, $upload);
-            $this->stopFailed($run, "Minecraft stopped, but the upload didn't finish: {$e->getMessage()}");
+            $this->couldntSave($run, "Minecraft stopped, but the upload didn't finish: {$e->getMessage()}");
 
             return false;
         }
@@ -997,14 +1061,14 @@ class ServerLauncher
             $stored = $this->storage->disk($storage)->size($path);
         } catch (Throwable $e) {
             $this->abortUpload($run, $storage, $upload);
-            $this->stopFailed($run, "The world was uploaded, but the app couldn't check it on world storage: {$e->getMessage()}");
+            $this->couldntSave($run, "The world was uploaded, but the app couldn't check it on world storage: {$e->getMessage()}");
 
             return false;
         }
 
         if ($stored !== $saved['size']) {
             $this->abortUpload($run, $storage, $upload);
-            $this->stopFailed($run, "World storage has {$stored} bytes of the {$saved['size']} uploaded.");
+            $this->couldntSave($run, "World storage has {$stored} bytes of the {$saved['size']} uploaded.");
 
             return false;
         }
