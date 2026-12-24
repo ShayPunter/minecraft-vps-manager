@@ -104,6 +104,83 @@ class SwitchWorldTest extends WorldStorageTestCase
         $this->assertTrue($played->refresh()->wasReplaced());
     }
 
+    /** What an admin does before giving it the next world: another pack or version in the form. */
+    private function editForNextWorld(Server $server): void
+    {
+        $server->refresh()->forceFill(['minecraft_version' => '26.4', 'pack_url' => 'https://example.com/other-pack.zip'])->save();
+    }
+
+    private function assertPlayedOn263(WorldArchive $world): void
+    {
+        $settings = $world->refresh()->settings;
+        $this->assertSame(['26.3', null, 'Vanilla 26.3'], [$settings['minecraft_version'] ?? null, $settings['pack_url'] ?? null, $settings['label'] ?? null]);
+    }
+
+    public function test_a_replaced_world_keeps_what_its_own_stop_noted(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $this->editForNextWorld($server);
+
+        $this->upload();
+
+        $this->assertTrue($played->refresh()->wasReplaced());
+        $this->assertPlayedOn263($played);
+    }
+
+    public function test_an_old_copy_of_the_server_never_ends_up_in_a_note(): void
+    {
+        $server = $this->server();
+        $old = Server::query()->findOrFail($server->id);
+        // No note of its own, as a world from before this: the server as it is now counts.
+        $played = $this->saved($server);
+        $played->forceFill(['settings' => null])->save();
+        $server->forceFill(['minecraft_version' => '26.4'])->save();
+
+        app(Archives::class)->record($old, 'survival/slow.zip', 1, null, 'import');
+        $this->assertSame('26.4', $played->refresh()->settings['minecraft_version'] ?? null);
+
+        // A stop with an old copy, too.
+        $save = app(Archives::class)->record($old, 'survival/save.zip', 1, 'x', 'save');
+        $this->assertSame('26.4', $save->settings['minecraft_version'] ?? null);
+    }
+
+    public function test_the_version_an_update_moves_to_is_noted_with_its_save(): void
+    {
+        $server = $this->server();
+        $server->minecraft_version = '26.4';
+
+        $this->assertSame('26.4', $this->saved($server)->settings['minecraft_version'] ?? null);
+    }
+
+    public function test_a_switch_leaves_a_world_with_its_own_note(): void
+    {
+        $server = $this->server();
+        $older = $this->saved($server);
+        $played = $this->saved($server, 'newer');
+        $this->editForNextWorld($server);
+
+        $this->useWorld($older)->assertSessionHasNoErrors();
+
+        $this->assertTrue($played->refresh()->wasReplaced());
+        $this->assertPlayedOn263($played);
+        $this->assertNull($server->refresh()->pack_url);
+    }
+
+    public function test_the_note_stays_with_a_world_that_is_current_again(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $this->upload();
+        $this->useWorld($played)->assertSessionHasNoErrors();
+        $this->assertSame(['save', null], [$played->refresh()->settings['reason'] ?? null, $played->pinned_at]);
+
+        $this->editForNextWorld($server);
+        $this->upload();
+
+        $this->assertPlayedOn263($played);
+    }
+
     public function test_an_import_keeps_the_world_it_replaces(): void
     {
         $server = $this->server();

@@ -303,14 +303,15 @@ class Archives
             $archive->server_run_id = $run?->id;
             $archive->uploaded_by = $by?->id;
 
+            // As the database has it: the caller's copy can be as old as the upload is long. An
+            // update's new version isn't saved yet, and comes along.
+            $now = Server::query()->findOrFail($server->id)
+                ->forceFill(array_intersect_key($server->getDirty(), array_flip(WorldArchive::SOFTWARE_SETTINGS)));
+
             if ($source === 'save') {
-                $archive->noteSoftware($server, 'save');
+                $archive->noteSoftware($now, 'save');
             } else {
-                // As the database has it: the caller's copy can be as old as the upload is long.
-                WorldArchive::query()
-                    ->whereKey(Server::query()->whereKey($server->id)->value('current_world_archive_id'))
-                    ->first()
-                    ?->keepReplaced($server);
+                $now->currentWorldArchive?->keepReplaced($now);
             }
 
             $archive->save();

@@ -131,6 +131,11 @@ class DeletedWorlds
                 $archive->path = $world->path;
                 $archive->size = $world->size;
                 $archive->created_at = $world->saved_at;
+
+                if ($archive->source === 'save') {
+                    $archive->noteSoftware($server, 'save');
+                }
+
                 $archive->save();
 
                 $server->current_world_archive_id = $archive->id;
