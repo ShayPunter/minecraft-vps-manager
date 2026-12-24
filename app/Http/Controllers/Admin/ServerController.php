@@ -28,8 +28,10 @@ use App\WorldStorage\DirectUploads;
 use App\WorldStorage\LinkImports;
 use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\WorldStorage;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -166,7 +168,7 @@ class ServerController extends Controller
                 $server->minecraft_build = null;
             }
 
-            $server->save();
+            $server->isDirty('slug') ? $this->saveNewSlug($server) : $server->save();
         }
 
         $this->recordEula($request, $server);
@@ -194,6 +196,25 @@ class ServerController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 
         return to_route('admin.servers.index');
+    }
+
+    /**
+     * Under the lock every start takes, so none can begin with the old slug between the form's
+     * check and the save (#6730).
+     */
+    private function saveNewSlug(Server $server): void
+    {
+        try {
+            Cache::lock('mvm:start', 15)->block(5, function () use ($server): void {
+                if ($server->activeRun()->exists()) {
+                    throw ValidationException::withMessages(['slug' => ServerRequest::slugInUse($server)]);
+                }
+
+                $server->save();
+            });
+        } catch (LockTimeoutException) {
+            throw ValidationException::withMessages(['slug' => 'Another server is being started right now. Try again in a moment.']);
+        }
     }
 
     /**

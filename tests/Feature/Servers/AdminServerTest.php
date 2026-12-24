@@ -216,6 +216,32 @@ class AdminServerTest extends TestCase
             ->assertInertiaFlash('toast.message', 'Saved Vanilla.');
     }
 
+    public function test_a_running_servers_slug_cant_change_but_the_rest_can(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $server = Server::factory()->create(['name' => 'Vanilla', 'slug' => 'vanilla']);
+        $launcher = $this->app->make(ServerLauncher::class);
+        $run = $launcher->start($server, $admin, null)->refresh();
+
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'renamed']))
+            ->assertSessionHasErrors(['slug' => "Stop Vanilla first: its slug can't change while it's running."]);
+        $this->assertSame('vanilla', $server->refresh()->slug);
+
+        // A stop that failed still has its world on the VPS under the old name.
+        $run->status = RunStatus::StopFailed;
+        $run->save();
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'renamed']))->assertSessionHasErrors('slug');
+
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'vanilla', 'name' => 'New name']))
+            ->assertSessionHasNoErrors()->assertRedirect('/admin/servers');
+        $this->assertSame('New name', $server->refresh()->name);
+
+        $launcher->requestStop($run, 'admin');
+        $this->assertSame(RunStatus::Stopped, $run->refresh()->status);
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'renamed']))->assertRedirect('/admin/servers');
+        $this->assertSame('renamed', $server->refresh()->slug);
+    }
+
     public function test_the_boot_timeout_is_optional_and_kept_within_limits(): void
     {
         $admin = User::factory()->admin()->create();

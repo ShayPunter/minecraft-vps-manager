@@ -184,14 +184,15 @@ class S3WorldSyncTest extends TestCase
         $this->assertSame(['started', 'aborted', 'started'], array_column($this->s3()->fakeLog(), 'action'));
     }
 
-    public function test_an_empty_world_aborts_the_unused_upload(): void
+    public function test_an_empty_world_after_being_online_aborts_the_upload_and_keeps_the_vps(): void
     {
         $run = $this->startAndBoot();
         $this->shell()->emptyWorld();
 
         $this->launcher()->requestStop($run, 'idle');
 
-        $this->assertSame(RunStatus::Stopped, $run->refresh()->status);
+        $this->assertSame(RunStatus::StopFailed, $run->refresh()->status);
+        $this->assertNotNull($this->app->make(CloudProvider::class)->findServer((int) $run->provider_server_id));
         $this->assertNull($run->saved_world_archive_id);
         $this->assertSame(['started', 'aborted'], array_column($this->s3()->fakeLog(), 'action'));
     }
