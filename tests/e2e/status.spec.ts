@@ -122,6 +122,9 @@ test('Start says what went wrong: no connection, too many tries, signed out', as
     await page.goto('/dashboard');
     const start = page.getByRole('button', { name: 'Start Shaky Line' });
 
+    // The whole page first, its script chunks included.
+    await expect(start).toBeVisible();
+    await page.waitForLoadState('networkidle');
     await context.setOffline(true);
     await start.click();
     await expect(

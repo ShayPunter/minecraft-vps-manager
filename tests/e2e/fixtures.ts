@@ -52,6 +52,10 @@ export async function pressStop(scope: Locator, name: string): Promise<void> {
 
 /** Make the page check the statuses now, like coming back to its tab does (#6733). */
 export async function checkNow(page: Page): Promise<void> {
+    // Not before the page is there to hear it.
+    await expect(
+        page.locator('[data-test="server-status"], table').first(),
+    ).toBeVisible();
     await page.evaluate(() =>
         document.dispatchEvent(new Event('visibilitychange')),
     );
