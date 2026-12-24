@@ -16,7 +16,7 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
 </script>
 
 <template>
-    <Head title="Welcome" />
+    <Head title="Minecraft servers" />
 
     <div
         class="flex min-h-screen flex-col items-center bg-background p-6 text-foreground lg:p-8"
@@ -42,10 +42,10 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                     Minecraft servers, on when you play
                 </h1>
                 <p class="text-muted-foreground">
-                    Start a server below (or log in for the private ones). It
-                    runs on its own cloud machine and shuts down after 15
-                    minutes with nobody online, so it only costs money while
-                    people play.
+                    Start a server below<template v-if="!$page.props.auth.user"
+                        >, or log in for the private ones</template
+                    >. It runs on its own cloud machine. It stops by itself when
+                    nobody is playing, so it only costs money while people play.
                 </p>
             </div>
 
@@ -66,6 +66,9 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                     data-test="no-public-servers"
                 >
                     No public servers yet.
+                    <template v-if="!$page.props.auth.user"
+                        >Log in if you have an account.</template
+                    >
                 </p>
             </section>
         </main>

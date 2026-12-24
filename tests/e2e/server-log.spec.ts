@@ -99,6 +99,11 @@ test('an admin accepts the EULA, starts a server and reads its log', async ({
     await expect(page.locator('[data-test="run-picker"] option')).toHaveCount(
         1,
     );
+    // "24 Dec, 21:43", not "12/24/2026, 9:43:15 PM" (#6763).
+    await expect(page.locator('[data-test="run-picker"] option')).toHaveText(
+        /^\s*\d{1,2} \p{L}+, \d{2}:\d{2}\s·/u,
+    );
+    await expect(page.locator('[data-test="log-clock"]')).toContainText('UTC');
 
     // The VPS's endpoint: no session or CSRF (a 419 would mean it never reached the
     // controller), and the same 404 for a wrong token as for an unknown run.
