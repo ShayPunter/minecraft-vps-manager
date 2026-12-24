@@ -79,7 +79,7 @@ class VersionUpdateController extends Controller
             throw ValidationException::withMessages(['rollback' => $e->getMessage()]);
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => "{$server->name} is back on {$archive->minecraft_version}, with the world from before the update."]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => "{$server->name} is back on {$server->software->label()} {$archive->minecraft_version}, with the world from before the update."]);
 
         return back();
     }

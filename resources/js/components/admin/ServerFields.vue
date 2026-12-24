@@ -42,9 +42,42 @@ const chosen = ref<SoftwareValue>(
             ? 'vanilla'
             : 'custom'),
 );
-const versionsHere = computed(
-    () => props.software.versions[chosen.value] ?? [],
+// Other software on a saved world (#6553) is an update for the next start, never to an older
+// version than the world's. App\Servers\VersionUpdates checks the same.
+const softwareChange = computed(
+    () =>
+        props.server?.version_locked === true &&
+        props.server.software !== chosen.value &&
+        ['vanilla', 'paper', 'fabric'].includes(chosen.value),
 );
+const versionsHere = computed(() => {
+    const all = props.software.versions[chosen.value] ?? [];
+    const world = props.server?.minecraft_version;
+
+    return softwareChange.value && world
+        ? all.filter((version) => compareVersions(version, world) >= 0)
+        : all;
+});
+const chosenLabel = computed(
+    () =>
+        props.software.options.find((o) => o.value === chosen.value)?.label ??
+        '',
+);
+
+function compareVersions(a: string, b: string): number {
+    const [left, right] = [a, b].map((v) => v.split('.').map(Number));
+
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+        const diff = (left[i] ?? 0) - (right[i] ?? 0);
+
+        if (diff !== 0) {
+            return diff;
+        }
+    }
+
+    return 0;
+}
+
 const minecraftVersion = ref(
     props.server?.minecraft_version ?? versionsHere.value[0] ?? '',
 );
@@ -70,6 +103,14 @@ function chooseSoftware(value: SoftwareValue): void {
 
     if (!versionsHere.value.includes(minecraftVersion.value)) {
         minecraftVersion.value = versionsHere.value[0] ?? '';
+    }
+
+    // The smallest step: the world's own version, when the new software has it.
+    if (
+        softwareChange.value &&
+        versionsHere.value.includes(props.server?.minecraft_version ?? '')
+    ) {
+        minecraftVersion.value = props.server?.minecraft_version ?? '';
     }
 }
 
@@ -595,6 +636,15 @@ const currentTypeRetired = computed(
                     {{ version }}{{ i === 0 ? ' (latest)' : '' }}
                 </option>
             </select>
+            <p
+                v-else-if="softwareChange && !props.software.error"
+                class="text-sm text-destructive"
+                data-test="no-version-for-world"
+            >
+                {{ chosenLabel }} has no release for
+                {{ server?.minecraft_version }} or newer yet, so it can't take
+                over this world.
+            </p>
             <Input
                 v-else
                 id="minecraft_version"
@@ -606,6 +656,15 @@ const currentTypeRetired = computed(
             <p class="text-sm text-muted-foreground" data-test="install-hint">
                 <template v-if="versionLocked">
                     The version of its saved world. Use Update below to move it.
+                </template>
+                <template v-else-if="softwareChange">
+                    The next start puts {{ chosenLabel }} on the saved world.
+                    The world from before is kept, and nothing is saved unless
+                    it starts properly. The world is on
+                    {{ server?.minecraft_version }}, and Minecraft can't open a
+                    world in an older version, so older ones aren't listed.
+                    Plugins and mods stay in the folder, but only run on the
+                    software they were made for.
                 </template>
                 <template v-else-if="hasSavedWorld">
                     This server has a saved world, so starts use that. Set the

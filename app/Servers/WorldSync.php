@@ -105,11 +105,13 @@ class WorldSync
     /**
      * The files StopServerRun puts on the VPS before SAVE_COMMAND.
      *
+     * @param  Software|null  $running  what the run changed the server to (#6553), null = its own software
      * @return array<string, array{0: string, 1: int}>
      */
-    public static function saveFiles(Server $server, StorageSettings $storage, ?S3Upload $upload = null): array
+    public static function saveFiles(Server $server, StorageSettings $storage, ?S3Upload $upload = null, ?Software $running = null): array
     {
         self::checkSlug($server);
+        $running ??= $server->software;
 
         if ($storage->isS3()) {
             if ($upload === null || $upload->partUrls === []) {
@@ -119,7 +121,7 @@ class WorldSync
             self::checkStorage($storage);
 
             return [
-                self::DIR.'/save.sh' => [self::s3SaveScript($server, $upload), 0700],
+                self::DIR.'/save.sh' => [self::s3SaveScript($server, $upload, $running), 0700],
                 // One curl config line per part, so the script copies line n into a file.
                 self::DIR.'/parts' => [implode('', array_map(self::curlUrl(...), $upload->partUrls)), 0600],
                 self::DIR.'/complete.conf' => [self::curlUrl($upload->completeUrl), 0600],
@@ -127,7 +129,7 @@ class WorldSync
             ];
         }
 
-        return [self::DIR.'/save.sh' => [self::saveScript($server, $storage), 0700]] + self::loginFiles($storage);
+        return [self::DIR.'/save.sh' => [self::saveScript($server, $storage, $running), 0700]] + self::loginFiles($storage);
     }
 
     /**
@@ -532,7 +534,8 @@ class WorldSync
     private static function prepareScript(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, InstallPlan|PackPlan|null $install = null, bool $closed = false, array $changes = []): string
     {
         $fetch = match (true) {
-            $install instanceof InstallPlan => self::installScript($install, upgrade: $archive !== null),
+            $install instanceof InstallPlan => self::installScript($install, upgrade: $archive !== null)
+                .($archive !== null && $server->software === Software::Paper && $install->software !== Software::Paper ? self::leavePaperScript() : ''),
             $install instanceof PackPlan => self::packScript($install),
             default => '',
         };
@@ -674,9 +677,9 @@ class WorldSync
      * save.sh for a Fabric server (#6115): each mod's SHA-512, so the app can ask Modrinth which
      * ones have a build for a newer version before an update.
      */
-    private static function modsStep(Server $server): string
+    private static function modsStep(Software $running): string
     {
-        return $server->software !== Software::Fabric ? '' : <<<'SH'
+        return $running !== Software::Fabric ? '' : <<<'SH'
             echo mvmmods
             if [ -d "$DIR/mods" ] && [ ! -L "$DIR/mods" ]; then
                 find "$DIR/mods" -maxdepth 1 -type f -name '*.jar' | sort | head -n 500 | while IFS= read -r mod; do
@@ -687,7 +690,64 @@ class WorldSync
             SH;
     }
 
-    private static function saveScript(Server $server, StorageSettings $storage): string
+    /** $level: the world's folder, level-name in server.properties. */
+    private static function levelName(): string
+    {
+        return <<<'SH'
+            level=$(sed -n 's/^level-name=//p' "$DIR/server.properties" 2>/dev/null | head -n 1 | tr -d '\r' || true)
+            case "$level" in ''|/*|*..*) level=world ;; esac
+
+            SH;
+    }
+
+    /**
+     * A server that leaves Paper (#6553): Vanilla and Fabric look for some of the world elsewhere.
+     * Up to 1.21 Paper keeps the Nether and the End in folders of their own, and without this
+     * they'd start over. From 26.1 it keeps world settings with the overworld, and Vanilla
+     * refuses to start ("Overworld settings missing"). Paper moves them itself the other way.
+     */
+    private static function leavePaperScript(): string
+    {
+        return "# Paper's world folders as Vanilla and Fabric have them (#6553).\n".self::levelName().<<<'SH'
+            W="$DIR/$level"
+            for move in nether:DIM-1 the_end:DIM1; do
+                from="${W}_${move%%:*}/${move#*:}"
+                if [ -d "$from" ]; then
+                    if [ -e "$W/${move#*:}" ]; then
+                        echo "Left ${level}_${move%%:*} where it is: the world has a ${move#*:} folder already."
+                    else
+                        mv "$from" "$W/${move#*:}"
+                        echo "Moved ${level}_${move%%:*}/${move#*:} into $level."
+                    fi
+                fi
+            done
+            for name in world_gen_settings game_rules weather scheduled_events world_clocks; do
+                from="$W/dimensions/minecraft/overworld/data/minecraft/$name.dat"
+                if [ -f "$from" ]; then
+                    mkdir -p "$W/data/minecraft"
+                    mv -f "$from" "$W/data/minecraft/$name.dat"
+                    echo "Moved $name.dat to where Vanilla keeps it."
+                fi
+            done
+
+            SH;
+    }
+
+    /**
+     * save.sh for Vanilla, Paper and Fabric (#6553): the world's level.dat, which names the
+     * version that saved it (WorldVersion). Links are gone from the folder by then.
+     */
+    private static function levelStep(Software $running): string
+    {
+        return ! in_array($running, Software::versioned(), true) ? '' : 'MAX_LEVEL='.WorldVersion::MAX_BYTES."\n".self::levelName().<<<'SH'
+            if [ -f "$DIR/$level/level.dat" ] && [ "$(stat -c %s "$DIR/$level/level.dat")" -le "$MAX_LEVEL" ]; then
+                echo "mvmlevel $(base64 -w 0 "$DIR/$level/level.dat")"
+            fi
+
+            SH;
+    }
+
+    private static function saveScript(Server $server, StorageSettings $storage, Software $running): string
     {
         return self::header($server, 'zip the server folder and upload it to world storage')
             .self::transferFunctions($storage)
@@ -725,7 +785,8 @@ class WorldSync
             done
 
             SH
-            .self::modsStep($server)
+            .self::levelStep($running)
+            .self::modsStep($running)
             .<<<'SH'
             echo "size=$size sha256=$sum"
 
@@ -875,7 +936,7 @@ class WorldSync
      * Nothing is renamed: an unfinished multipart upload is invisible, and the app deletes
      * the object if the check (or its own size check) fails.
      */
-    private static function s3SaveScript(Server $server, S3Upload $upload): string
+    private static function s3SaveScript(Server $server, S3Upload $upload, Software $running): string
     {
         if ($upload->partBytes % (1024 * 1024) !== 0) {
             throw new InvalidArgumentException('S3 part sizes are whole MB.');
@@ -947,7 +1008,8 @@ class WorldSync
             done
 
             SH
-            .self::modsStep($server)
+            .self::levelStep($running)
+            .self::modsStep($running)
             .<<<'SH'
             echo "size=$size sha256=$sum"
 

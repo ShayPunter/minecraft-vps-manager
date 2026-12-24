@@ -34,6 +34,7 @@ use Illuminate\Support\Str;
  * @property string|null $minecraft_version the version it installs (null for custom and pack URLs)
  * @property int|null $minecraft_build the Paper build it runs, null when unknown (#6115)
  * @property string|null $updating_to the version the next start updates it to (#6115, VersionUpdates)
+ * @property Software|null $updating_software the software that start changes it to, null = stays the same (#6553)
  * @property int|null $update_java_version the Java that version needs
  * @property string|null $pack_url a server-pack zip (#5352)
  * @property string|null $modrinth_project_id a Modrinth modpack (#5352)
@@ -288,6 +289,16 @@ class Server extends Model
             && $this->currentWorldArchive?->source === 'save';
     }
 
+    /**
+     * The queued update as people read it: "26.3", or "Paper 26.3" when the software changes too.
+     */
+    public function updatingLabel(): ?string
+    {
+        return $this->updating_to !== null && $this->updating_software !== null
+            ? "{$this->updating_software->label()} {$this->updating_to}"
+            : $this->updating_to;
+    }
+
     public function getRouteKeyName(): string
     {
         return 'slug';
@@ -302,6 +313,7 @@ class Server extends Model
             'visibility' => Visibility::class,
             'share_token' => 'encrypted',
             'software' => Software::class,
+            'updating_software' => Software::class,
             'properties' => 'array',
             'whitelist' => 'array',
             'ops' => 'array',

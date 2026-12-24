@@ -633,6 +633,21 @@ a real paste would use the machine's clipboard.
   the port while loopback could, the plugin's config stayed, and the pinned archive started
   1.21.11 again. Fabric and Vanilla updates and systemd itself weren't tried for real.
   E2E: `version-update.spec` (slug `broken-update` fails every update in the fake shell).
+- Software changes (#6553): other software (Vanilla/Paper/Fabric) on a server whose world a stop has saved is an
+  update too. `ServerRequest::softwareChange()` → `VersionUpdates::queue($server, $version, $to)`; the
+  server keeps its own software, version, Java and command until `saveWorld()`. `servers.updating_software` and
+  `server_runs.update_software` are null when it stays the same (`updatingLabel()` / `updateLabel()`: "Paper 26.3").
+  Same version or newer only; a pack is refused. Before this the form just stored the new values: the page said Paper
+  26.2 while the world ran Vanilla 26.4.1, and the check against going back compared with the wrong number.
+  Leaving Paper needs `WorldSync::leavePaperScript()`: up to 1.21 its Nether and End are in `<world>_nether` and
+  `<world>_the_end`; from 26.1 it keeps world_gen_settings etc. under the overworld's `data/`, and Vanilla stops with
+  "Overworld settings missing". Paper converts a Vanilla world itself (it waits 30 s first).
+  `App\Servers\WorldVersion` keeps the version true to the world: save.sh prints `mvmlevel <base64 level.dat>`, and
+  `servers:sweep` reads level.dat once from current saves without `version_checked_at`. `LevelInfo` reads the NBT.
+  `ServerBrands` only grows, so it corrects the software only when it holds one brand.
+  Checked for real (Dec 24) with Mojang's and PaperMC's jars in `eclipse-temurin:25-jre`, running the generated step:
+  Vanilla 26.3 → Paper, Paper 26.3 → Vanilla → Paper, and Paper 1.21.11 → Vanilla 26.3 with its End regions kept.
+  Fabric and a real VPS weren't tried. E2E: `software-change.spec` (helpers in `tests/e2e/updates.ts`).
 - File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
   server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
   `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged

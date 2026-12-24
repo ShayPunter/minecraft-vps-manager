@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\RunStatus;
 use App\Enums\UpdateState;
+use App\Minecraft\Software;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -47,6 +48,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $dns_error why the name couldn't be set (the IP still works)
  * @property string|null $log_token_hash SHA-256 of the token this run's log shipper posts with (#5367)
  * @property string|null $update_to the version this run updates the server to (#6115), copied from the server at Start
+ * @property Software|null $update_software the software it changes to, null = stays the same (#6553)
  * @property int|null $update_java_version the Java its VPS gets for that
  * @property int|null $install_build the Paper build this run installed
  * @property UpdateState|null $update_state how far that update is
@@ -87,6 +89,16 @@ class ServerRun extends Model
     public function starter(): BelongsTo
     {
         return $this->belongsTo(User::class, 'started_by');
+    }
+
+    /**
+     * The update as people read it: "26.3", or "Paper 26.3" when the software changes too (#6553).
+     */
+    public function updateLabel(): ?string
+    {
+        return $this->update_to !== null && $this->update_software !== null
+            ? "{$this->update_software->label()} {$this->update_to}"
+            : $this->update_to;
     }
 
     /**
@@ -166,6 +178,7 @@ class ServerRun extends Model
             'update_java_version' => 'integer',
             'install_build' => 'integer',
             'update_state' => UpdateState::class,
+            'update_software' => Software::class,
             'maintenance' => 'boolean',
         ];
     }

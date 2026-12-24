@@ -23,8 +23,9 @@ class CloudInit
      *                                    (#5527) so the first login can check it; sshd gets
      *                                    only this one (no other types generated)
      * @param  int|null  $javaVersion  another Java than the server's own, for a run that updates it (#6115)
+     * @param  string|null  $startCommand  another start command, for a run that changes the software (#6553)
      */
-    public static function for(Server $server, ?SshKeyPair $hostKey = null, ?int $javaVersion = null): string
+    public static function for(Server $server, ?SshKeyPair $hostKey = null, ?int $javaVersion = null, ?string $startCommand = null): string
     {
         $java = $javaVersion ?? $server->java_version;
 
@@ -49,7 +50,7 @@ class CloudInit
                     'path' => '/usr/local/bin/mvm-start',
                     'permissions' => '0755',
                     'encoding' => 'b64',
-                    'content' => base64_encode(self::startScript($dir, $server->start_command)),
+                    'content' => base64_encode(self::startScript($dir, $startCommand ?? $server->start_command)),
                 ],
                 [
                     'path' => "/etc/systemd/system/{$unit}",
