@@ -264,7 +264,7 @@ class VersionUpdates
      *
      * @param  array<string, mixed>  $settings
      */
-    private function putBack(Server $server, array $settings): void
+    public function putBack(Server $server, array $settings): void
     {
         $server->forceFill(array_intersect_key($settings, array_flip(self::FOLDER_SETTINGS)));
 

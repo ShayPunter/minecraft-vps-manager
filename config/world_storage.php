@@ -39,6 +39,9 @@ return [
     // How many archives each server keeps (the current one is always among them).
     'keep' => 3,
 
+    // Days a deleted server's newest world stays in storage (#6559).
+    'keep_deleted_days' => 30,
+
     // Largest world or modpack zip an admin may upload, in MB. PHP's upload_max_filesize and
     // post_max_size (and nginx's client_max_body_size) must allow it too.
     'upload_max_mb' => (int) (env('MVM_WORLD_UPLOAD_MAX_MB') ?: 4096),

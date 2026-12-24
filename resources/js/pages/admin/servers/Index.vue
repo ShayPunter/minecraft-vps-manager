@@ -24,6 +24,8 @@ import type { ServerSummary } from '@/types/servers';
 const props = defineProps<{
     servers: ServerSummary[];
     maxRunning: number;
+    /** Days a deleted server's newest world stays in storage (#6559). */
+    keepDeletedDays: number;
 }>();
 
 defineOptions({
@@ -261,23 +263,34 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                                     unless you tick the box.
                                                 </DialogDescription>
                                             </DialogHeader>
-                                            <div
-                                                class="flex items-center gap-2"
-                                            >
+                                            <div class="flex items-start gap-2">
                                                 <input
                                                     :id="`delete_archives_${server.slug}`"
                                                     type="checkbox"
                                                     name="delete_archives"
                                                     value="1"
-                                                    class="size-4"
+                                                    class="mt-0.5 size-4"
+                                                    :aria-describedby="`delete_archives_note_${server.slug}`"
                                                 />
-                                                <label
-                                                    :for="`delete_archives_${server.slug}`"
-                                                    class="text-sm"
-                                                    >Also delete its saved
-                                                    worlds from storage (can't
-                                                    be undone)</label
-                                                >
+                                                <div class="space-y-1 text-sm">
+                                                    <label
+                                                        :for="`delete_archives_${server.slug}`"
+                                                        >Also delete its saved
+                                                        worlds from
+                                                        storage</label
+                                                    >
+                                                    <p
+                                                        :id="`delete_archives_note_${server.slug}`"
+                                                        class="text-muted-foreground"
+                                                    >
+                                                        The newest one stays for
+                                                        {{ keepDeletedDays }}
+                                                        days, in Admin → World
+                                                        storage, where you can
+                                                        restore it. Older ones
+                                                        go now, for good.
+                                                    </p>
+                                                </div>
                                             </div>
                                             <DialogFooter class="gap-2">
                                                 <DialogClose as-child>

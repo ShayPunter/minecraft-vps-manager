@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\DeletedWorld;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\WorldArchive;
@@ -56,11 +57,23 @@ class WorldHistory extends Command
             $this->newLine();
         }
 
+        $this->line('## worlds of deleted servers, kept for a while');
+        $deleted = DeletedWorld::query()->orderBy('id')->get();
+
+        foreach ($deleted as $world) {
+            $this->line("{$world->server_slug} (deleted ".self::time($world->created_at).'), saved '.self::time($world->saved_at).', '.self::megabytes($world->size).", {$world->path}, goes ".self::time($world->delete_after));
+        }
+
+        if ($deleted->isEmpty()) {
+            $this->line('none');
+        }
+
+        $this->newLine();
         $this->line('## zips in world storage no server knows');
 
         try {
             $disk = $storage->disk();
-            $known = WorldArchive::query()->pluck('path')->all();
+            $known = [...WorldArchive::query()->pluck('path')->all(), ...$deleted->pluck('path')->all()];
             $unknown = array_values(array_filter(
                 array_diff($disk->allFiles(), $known),
                 fn (string $path): bool => str_ends_with($path, '.zip') || str_ends_with($path, '.part'),

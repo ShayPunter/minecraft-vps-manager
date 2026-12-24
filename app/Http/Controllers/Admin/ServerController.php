@@ -22,6 +22,7 @@ use App\Servers\ServerPresenter;
 use App\Servers\UpdateRefused;
 use App\Servers\VersionUpdates;
 use App\WorldStorage\Archives;
+use App\WorldStorage\DeletedWorlds;
 use App\WorldStorage\DirectUploads;
 use App\WorldStorage\LinkImports;
 use App\WorldStorage\StorageUnavailable;
@@ -44,6 +45,7 @@ class ServerController extends Controller
         return Inertia::render('admin/servers/Index', [
             'servers' => ServerPresenter::list(Server::query(), $request->user()),
             'maxRunning' => (int) config('minecraft.max_running'),
+            'keepDeletedDays' => DeletedWorlds::days(),
         ]);
     }
 
@@ -287,9 +289,11 @@ class ServerController extends Controller
     }
 
     /**
-     * The saved worlds stay on the storage server unless `delete_archives` is ticked (#5288).
+     * The saved worlds stay on the storage server unless `delete_archives` is ticked (#5288):
+     * then the older ones go now, and the one it would have started with next is kept for
+     * DeletedWorlds::days() (#6559).
      */
-    public function destroy(Request $request, Server $server, Archives $archives, FileManager $files): RedirectResponse
+    public function destroy(Request $request, Server $server, Archives $archives, DeletedWorlds $worlds, FileManager $files): RedirectResponse
     {
         if ($server->activeRun()->exists()) {
             Inertia::flash('toast', ['type' => 'error', 'message' => "Stop {$server->name} before deleting it."]);
@@ -299,30 +303,26 @@ class ServerController extends Controller
 
         $name = $server->name;
         $message = "Deleted {$name}.";
+        $kept = collect();
 
         if ($request->boolean('delete_archives') && $server->worldArchives()->exists()) {
-            try {
-                $failed = $archives->deleteAll($server);
-            } catch (StorageUnavailable $e) {
-                Inertia::flash('toast', ['type' => 'error', 'message' => "Nothing was deleted: the saved worlds couldn't be removed. {$e->getMessage()}"]);
-
-                return back();
-            }
+            $kept = $worlds->worthKeeping($server);
+            $failed = $archives->deleteAllBut($server, array_values($kept->pluck('id')->all()));
 
             if ($failed !== []) {
-                Inertia::flash('toast', ['type' => 'error', 'message' => 'Nothing was deleted: '.count($failed).' saved world(s) couldn\'t be removed from storage. Try again, or delete the server without them.']);
+                Inertia::flash('toast', ['type' => 'error', 'message' => "{$name} wasn't deleted: ".count($failed).' saved world(s) couldn\'t be removed from storage. Try again, or delete the server without them.']);
 
                 return back();
             }
 
-            $message = "Deleted {$name} and its saved worlds.";
+            $message = "Deleted {$name}. Its newest world stays in Admin → World storage for ".DeletedWorlds::days().' days.';
         } elseif ($server->worldArchives()->exists()) {
             $message = "Deleted {$name}. Its saved worlds are still in storage, under {$server->slug}/.";
         }
 
         Log::info('Server deleted', ['server' => $server->slug, 'archives_deleted' => $request->boolean('delete_archives'), 'by' => $request->user()?->id]);
         $files->forget($server);
-        $server->delete();
+        $worlds->deleteServer($server, $kept);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 

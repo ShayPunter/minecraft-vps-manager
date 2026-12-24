@@ -2,12 +2,14 @@
 import { Head, useForm } from '@inertiajs/vue3';
 import { computed, watch } from 'vue';
 import WorldStorageController from '@/actions/App/Http/Controllers/Admin/WorldStorageController';
+import DeletedWorlds from '@/components/admin/DeletedWorlds.vue';
 import Heading from '@/components/Heading.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { edit } from '@/routes/admin/world-storage';
+import type { DeletedWorld } from '@/types/servers';
 
 type StorageSettings = {
     source: 'database' | 'env' | null;
@@ -32,6 +34,7 @@ const props = defineProps<{
     problem: string | null;
     fake: boolean;
     corsRule: string;
+    deletedWorlds: DeletedWorld[];
 }>();
 
 defineOptions({
@@ -430,5 +433,7 @@ const sourceLabel = computed(() => {
                 The password and key are stored encrypted and never shown again.
             </p>
         </form>
+
+        <DeletedWorlds :worlds="deletedWorlds" />
     </div>
 </template>
