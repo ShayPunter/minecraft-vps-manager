@@ -22,6 +22,8 @@ use Illuminate\Support\Facades\Log;
  *              (ServerLauncher): it keeps the current archive as the rollback point, puts the
  *              new jar on top of the world and waits for "Done". The stop after that saves the
  *              upgraded folder, and only then does the server move to the new version.
+ *              Changing the software in the form (#6553) queues one too: Vanilla → Paper,
+ *              on the same version or a newer one.
  *   now()      the same on a maintenance boot: nobody can join, and it stops by itself.
  *   cancel()   drops a queued update.
  *   rollback() points the server back at the archive from before the last update.
@@ -37,15 +39,33 @@ class VersionUpdates
     ) {}
 
     /**
+     * @param  Software|null  $to  other software than it runs now (#6553)
+     *
      * @throws UpdateRefused
      */
-    public function queue(Server $server, string $version): void
+    public function queue(Server $server, string $version, ?Software $to = null): void
+    {
+        $server->update_java_version = $this->check($server, $version, $to);
+        $server->updating_to = $version;
+        $server->updating_software = $to === $server->software ? null : $to;
+        $server->save();
+
+        Log::info('Version update queued', ['server' => $server->slug, 'from' => $server->minecraft_version, 'to' => $server->updatingLabel()]);
+    }
+
+    /**
+     * Whether queue() would take it. Returns the Java it needs.
+     *
+     * @throws UpdateRefused
+     */
+    public function check(Server $server, string $version, ?Software $to = null): int
     {
         $this->assertUpdatable($server);
         $this->assertNoUpdateRunning($server);
 
-        $software = $server->software;
-        $current = (string) $server->minecraft_version;
+        $software = $to ?? $server->software;
+        $switches = $software !== $server->software;
+        $current = $this->worldVersion($server);
 
         try {
             if (! in_array($version, $this->versions->versions($software), true)) {
@@ -56,7 +76,7 @@ class VersionUpdates
                 throw new UpdateRefused("{$server->name} is on {$current}. Minecraft can't open a world in an older version once a newer one has loaded it.");
             }
 
-            if ($version === $current && $software !== Software::Paper) {
+            if ($version === $current && $software !== Software::Paper && ! $switches) {
                 throw new UpdateRefused("{$server->name} is already on {$current}.");
             }
 
@@ -68,7 +88,7 @@ class VersionUpdates
             throw new UpdateRefused($e->getMessage());
         }
 
-        if ($version === $current && $plan->build !== null && $server->minecraft_build !== null && $plan->build <= $server->minecraft_build) {
+        if (! $switches && $version === $current && $plan->build !== null && $server->minecraft_build !== null && $plan->build <= $server->minecraft_build) {
             throw new UpdateRefused("{$server->name} already has the newest stable build of {$current} ({$server->minecraft_build}).");
         }
 
@@ -78,11 +98,19 @@ class VersionUpdates
             throw new UpdateRefused("Minecraft {$version} needs Java {$required}, which this app can't install yet.");
         }
 
-        $server->updating_to = $version;
-        $server->update_java_version = $java;
-        $server->save();
+        return $java;
+    }
 
-        Log::info('Version update queued', ['server' => $server->slug, 'from' => $current, 'to' => $version]);
+    /**
+     * The version its world is on: the newer of what the server says and what the world's own
+     * level.dat says (#6553), so a wrong record never lets a world go back.
+     */
+    private function worldVersion(Server $server): string
+    {
+        $says = (string) $server->minecraft_version;
+        $world = $server->currentWorldArchive?->world_version;
+
+        return $world !== null && version_compare($world, $says, '>') ? $world : $says;
     }
 
     /**
@@ -134,11 +162,19 @@ class VersionUpdates
             throw new UpdateRefused("{$server->name} has no saved world from before an update to go back to.");
         }
 
+        $software = Software::tryFrom((string) $archive->software) ?? $server->software;
+
+        if ($software !== $server->software) {
+            $server->software = $software;
+            $server->start_command = Installer::commandFor($server->start_command, $software);
+        }
+
         $server->current_world_archive_id = $archive->id;
         $server->minecraft_version = $archive->minecraft_version;
         $server->minecraft_build = $archive->minecraft_build;
         $server->java_version = $archive->java_version ?? $server->java_version;
         $server->updating_to = null;
+        $server->updating_software = null;
         $server->update_java_version = null;
         $server->save();
 
@@ -152,14 +188,18 @@ class VersionUpdates
 
     /**
      * The archive "Roll back" goes to: the pinned one, unless it's the current world (an
-     * update is running) or the server runs other software by now.
+     * update is running) or the server is a custom one or a pack by now.
      */
     public function rollbackPoint(Server $server): ?WorldArchive
     {
+        if (! in_array($server->software, Software::versioned(), true)) {
+            return null;
+        }
+
         return $server->worldArchives()
             ->whereNotNull('pinned_at')
             ->whereNotNull('minecraft_version')
-            ->where('software', $server->software->value)
+            ->whereIn('software', Software::versioned())
             ->when($server->current_world_archive_id !== null, fn ($query) => $query->whereKeyNot($server->current_world_archive_id))
             ->orderByDesc('pinned_at')
             ->orderByDesc('id')
@@ -205,17 +245,27 @@ class VersionUpdates
             'newest_build' => $build,
             'build_available' => $build !== null && ($server->minecraft_build === null || $build > $server->minecraft_build),
             'error' => $error,
-            'queued' => $server->updating_to,
+            'queued' => $server->updatingLabel(),
             'running' => $run?->update_to !== null && $run->update_state !== null
-                ? ['to' => $run->update_to, 'state' => $run->update_state->value, 'maintenance' => $run->maintenance]
+                ? ['to' => (string) $run->updateLabel(), 'state' => $run->update_state->value, 'maintenance' => $run->maintenance]
                 : null,
             'last' => $last?->update_to !== null && $last->update_state !== null
-                ? ['to' => $last->update_to, 'state' => $last->update_state->value, 'error' => $last->error, 'at' => $last->ended_at?->toIso8601String()]
+                ? ['to' => (string) $last->updateLabel(), 'state' => $last->update_state->value, 'error' => $last->error, 'at' => $last->ended_at?->toIso8601String()]
                 : null,
             'rollback' => $rollback?->minecraft_version !== null
-                ? ['version' => $rollback->minecraft_version, 'update_to' => $rollback->pinned_for, 'saved_at' => $rollback->created_at?->toIso8601String()]
+                ? ['version' => $this->rollbackLabel($server, $rollback), 'update_to' => $rollback->pinned_for, 'saved_at' => $rollback->created_at?->toIso8601String()]
                 : null,
         ];
+    }
+
+    /** "26.2", or "Vanilla 26.2" when it brings back other software than the server runs now. */
+    public function rollbackLabel(Server $server, WorldArchive $archive): string
+    {
+        $software = Software::tryFrom((string) $archive->software);
+
+        return $software !== null && $software !== $server->software
+            ? "{$software->label()} {$archive->minecraft_version}"
+            : (string) $archive->minecraft_version;
     }
 
     /**
@@ -282,6 +332,7 @@ class VersionUpdates
     private function clear(Server $server): void
     {
         $server->updating_to = null;
+        $server->updating_software = null;
         $server->update_java_version = null;
         $server->save();
     }

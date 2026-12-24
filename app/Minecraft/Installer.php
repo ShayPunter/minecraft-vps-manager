@@ -36,6 +36,16 @@ class Installer
     }
 
     /**
+     * The same start command for other software (#6553): only the jar's name differs.
+     */
+    public static function commandFor(string $command, Software $software): string
+    {
+        $jar = $software === Software::Fabric ? 'fabric-server-launch.jar' : 'server.jar';
+
+        return (string) preg_replace('/ -jar (?:server|fabric-server-launch)\.jar /', " -jar {$jar} ", $command, 1);
+    }
+
+    /**
      * The Java this app installs for a version that needs at least $required: the oldest
      * offered one that's new enough, or null if none is.
      */

@@ -177,6 +177,13 @@ class E2ESeeder extends Seeder
             'email' => 'files-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // software-change.spec (#6553).
+        User::factory()->admin()->create([
+            'name' => 'Sol Switch',
+            'email' => 'switch-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

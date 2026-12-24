@@ -17,6 +17,8 @@ use App\Minecraft\VersionSourceException;
 use App\Models\Server;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
+use App\Servers\UpdateRefused;
+use App\Servers\VersionUpdates;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -151,6 +153,20 @@ class ServerRequest extends FormRequest
     /** @var array<string, mixed>|null the start command, Java and pack fields worked out for an install */
     private ?array $installSettings = null;
 
+    /**
+     * Other software for a server with a saved world (#6553): an update for the next start
+     * (VersionUpdates::queue()), so until then the server stays what its world runs.
+     *
+     * @var array{software: Software, version: string}|null
+     */
+    private ?array $softwareChange = null;
+
+    /** @return array{software: Software, version: string}|null */
+    public function softwareChange(): ?array
+    {
+        return $this->softwareChange;
+    }
+
     /** @var array<string, mixed>|null what ServerConfigForm worked out (#5377) */
     private ?array $config = null;
 
@@ -278,7 +294,11 @@ class ServerRequest extends FormRequest
                 $server = $this->route('server');
 
                 if ($server instanceof Server && $server->updating_to !== null && $this->input('software') !== $server->software->value) {
-                    $validator->errors()->add('software', "An update to {$server->updating_to} is waiting. Cancel it before changing the software.");
+                    $validator->errors()->add('software', "An update to {$server->updatingLabel()} is waiting. Cancel it before changing the software.");
+                } elseif ($server instanceof Server && $server->versionIsLocked()
+                    && Software::tryFrom((string) $this->input('software'))?->isPack() === true) {
+                    // Its start would look for a launcher that was never installed (#6553).
+                    $validator->errors()->add('software', "{$server->name} has a saved world, and a modpack is only installed on a server without one. Make a new server for the pack.");
                 }
             },
             function (Validator $validator): void {
@@ -310,6 +330,14 @@ class ServerRequest extends FormRequest
         }
 
         $version = (string) $this->input('minecraft_version');
+        $server = $this->route('server');
+
+        if ($server instanceof Server && $server->versionIsLocked() && $software !== $server->software) {
+            $this->resolveSoftwareChange($validator, $server, $software, $version);
+
+            return;
+        }
+
         $source = app(VersionSource::class);
 
         try {
@@ -334,24 +362,65 @@ class ServerRequest extends FormRequest
             return;
         }
 
+        $memory = $this->memoryGb($validator);
+
+        if ($memory !== null) {
+            $this->installSettings = ['java_version' => $java, 'start_command' => Installer::startCommand($software, $memory)];
+        }
+    }
+
+    /**
+     * Checked like any update; the saved server keeps its own software, version and Java, with
+     * the memory of the type picked now.
+     */
+    private function resolveSoftwareChange(Validator $validator, Server $server, Software $software, string $version): void
+    {
+        // A waiting update or a pack was refused above, on the software field.
+        if ($validator->errors()->has('software')) {
+            return;
+        }
+
+        try {
+            app(VersionUpdates::class)->check($server, $version, $software);
+        } catch (UpdateRefused $e) {
+            $validator->errors()->add('minecraft_version', $e->getMessage());
+
+            return;
+        }
+
+        $memory = $this->memoryGb($validator);
+
+        if ($memory === null) {
+            return;
+        }
+
+        $this->softwareChange = ['software' => $software, 'version' => $version];
+        $this->installSettings = [
+            'software' => $server->software->value,
+            'minecraft_version' => $server->minecraft_version,
+            'java_version' => $server->java_version,
+            'start_command' => Installer::startCommand($server->software, $memory),
+        ];
+    }
+
+    /** The picked server type's RAM, or null with an error on the form. */
+    private function memoryGb(Validator $validator): ?float
+    {
         try {
             $type = app(ServerCatalog::class)->findType((string) $this->input('server_type'));
         } catch (CloudException $e) {
             $validator->errors()->add('server_type', "Couldn't read the server types to size Java's memory: {$e->getMessage()} Try again in a minute.");
 
-            return;
+            return null;
         }
 
         if ($type === null) {
             $validator->errors()->add('server_type', 'Pick a server type from the list.');
 
-            return;
+            return null;
         }
 
-        $this->installSettings = [
-            'java_version' => $java,
-            'start_command' => Installer::startCommand($software, $type->memoryGb),
-        ];
+        return $type->memoryGb;
     }
 
     /**
@@ -365,21 +434,13 @@ class ServerRequest extends FormRequest
             return;
         }
 
-        try {
-            $type = app(ServerCatalog::class)->findType((string) $this->input('server_type'));
-        } catch (CloudException $e) {
-            $validator->errors()->add('server_type', "Couldn't read the server types to size Java's memory: {$e->getMessage()} Try again in a minute.");
+        $memory = $this->memoryGb($validator);
 
+        if ($memory === null) {
             return;
         }
 
-        if ($type === null) {
-            $validator->errors()->add('server_type', 'Pick a server type from the list.');
-
-            return;
-        }
-
-        $settings = ['start_command' => Installer::PACK_START_COMMAND, 'heap_mb' => Installer::heapMb($type->memoryGb)];
+        $settings = ['start_command' => Installer::PACK_START_COMMAND, 'heap_mb' => Installer::heapMb($memory)];
 
         if ($software === Software::Modrinth) {
             try {

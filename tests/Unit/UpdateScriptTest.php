@@ -177,6 +177,62 @@ class UpdateScriptTest extends TestCase
         $this->prepare(Software::Vanilla, new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(str_repeat('0', 40))]), upgrade: false);
     }
 
+    public function test_a_world_that_leaves_paper_gets_vanillas_folders(): void
+    {
+        $dir = "{$this->root}/dir";
+        file_put_contents("{$dir}/server.properties", "level-name=my world\r\nmotd=mine\n");
+        $overworld = 'my world/dimensions/minecraft/overworld/data/minecraft';
+
+        foreach (['my world_nether/DIM-1/region', 'my world_the_end/DIM1/region', $overworld] as $folder) {
+            mkdir("{$dir}/{$folder}", 0777, true);
+        }
+
+        file_put_contents("{$dir}/my world_nether/DIM-1/region/r.0.0.mca", 'nether');
+        file_put_contents("{$dir}/my world_the_end/DIM1/region/r.0.0.mca", 'end');
+        file_put_contents("{$dir}/{$overworld}/world_gen_settings.dat", 'seed');
+        file_put_contents("{$dir}/{$overworld}/raids.dat", 'raids');
+        $plan = new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(sha1('new jar'))]);
+        $script = $this->prepare(Software::Paper, $plan);
+
+        [$exit, $output] = $this->runPart($script, "# Paper's world folders", '# No symbolic links');
+
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringEqualsFile("{$dir}/my world/DIM-1/region/r.0.0.mca", 'nether');
+        $this->assertStringEqualsFile("{$dir}/my world/DIM1/region/r.0.0.mca", 'end');
+        $this->assertStringEqualsFile("{$dir}/my world/data/minecraft/world_gen_settings.dat", 'seed');
+        $this->assertStringEqualsFile("{$dir}/{$overworld}/raids.dat", 'raids');
+
+        // A folder that's there already is never written over.
+        mkdir("{$dir}/my world_nether/DIM-1", 0777, true);
+        [$exit, $output] = $this->runPart($script, "# Paper's world folders", '# No symbolic links');
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('Left my world_nether where it is', $output);
+        $this->assertStringEqualsFile("{$dir}/my world/DIM-1/region/r.0.0.mca", 'nether');
+
+        $this->assertStringNotContainsString("Paper's world folders", $this->prepare(Software::Vanilla, $plan));
+        $paper = new InstallPlan(Software::Paper, '26.3', 'Paper 26.3', [$this->jar(sha1('new jar'))]);
+        $this->assertStringNotContainsString("Paper's world folders", $this->prepare(Software::Paper, $paper));
+    }
+
+    public function test_a_save_reports_the_worlds_level_dat(): void
+    {
+        $this->bin('base64', 'openssl base64 -A -in "$3"');
+        $this->bin('stat', 'wc -c < "$3" | tr -d " "');
+        $script = WorldSync::saveFiles($this->server(Software::Vanilla), $this->storage())['/root/.mvm/save.sh'][0];
+
+        [$exit, $output] = $this->runPart($script, 'MAX_LEVEL=', 'echo "size=');
+        $this->assertSame([0, 'mvmlevel '.base64_encode('the world')], [$exit, $output]);
+
+        // No properties file, no world, or one too big: nothing, and the save goes on.
+        unlink("{$this->root}/dir/server.properties");
+        file_put_contents("{$this->root}/dir/world/level.dat", str_repeat('x', 262145));
+        $this->assertSame([0, ''], $this->runPart($script, 'MAX_LEVEL=', 'echo "size='));
+        unlink("{$this->root}/dir/world/level.dat");
+        $this->assertSame([0, ''], $this->runPart($script, 'MAX_LEVEL=', 'echo "size='));
+
+        $this->assertStringNotContainsString('mvmlevel', WorldSync::saveFiles($this->server(Software::Custom), $this->storage())['/root/.mvm/save.sh'][0]);
+    }
+
     public function test_a_fabric_save_lists_its_mods(): void
     {
         file_put_contents("{$this->root}/dir/mods/Bob's mod 1.0.jar", 'one');

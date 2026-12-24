@@ -86,7 +86,7 @@ class FakeRemoteShell implements RemoteShell
         }
 
         if (preg_match('#^'.preg_quote(WorldSync::SAVE_COMMAND, '#')." '([^']+)'$#", $command, $m) === 1) {
-            return $this->save($m[1], $state['empty_world'], $state['mods'], $this->changedFiles($host, $state['files']));
+            return $this->save($m[1], $state['empty_world'], $state['mods'], $this->changedFiles($host, $state['files']), $state['level']);
         }
 
         return new ShellResult(0, "result=success\n");
@@ -164,6 +164,14 @@ class FakeRemoteShell implements RemoteShell
     public function mods(array $mods): void
     {
         $this->cache->forever(self::KEY, [...$this->state(), 'mods' => $mods]);
+    }
+
+    /**
+     * The level.dat a save reports (#6553). Default: none.
+     */
+    public function level(string $contents): void
+    {
+        $this->cache->forever(self::KEY, [...$this->state(), 'level' => base64_encode($contents)]);
     }
 
     public function forget(): void
@@ -303,7 +311,7 @@ class FakeRemoteShell implements RemoteShell
      * @param  array<string, string>|null  $mods
      * @param  array<string, string|false>  $changed
      */
-    private function save(string $path, bool $empty, ?array $mods, array $changed): ShellResult
+    private function save(string $path, bool $empty, ?array $mods, array $changed, ?string $level): ShellResult
     {
         if ($empty) {
             return new ShellResult(0, "empty=1\n");
@@ -314,6 +322,7 @@ class FakeRemoteShell implements RemoteShell
 
         // Like save.sh, it reports the world's server.properties as saved (#5377).
         return new ShellResult(0, 'mvmfile server.properties '.base64_encode(self::SAVED_PROPERTIES)."\n"
+            .($level === null ? '' : "mvmlevel {$level}\n")
             .($mods === null ? '' : "mvmmods\n".implode('', array_map(fn (string $name, string $sha512): string => "mvmmod {$sha512} ".base64_encode($name)."\n", array_keys($mods), $mods)))
             .'size='.strlen($bytes).' sha256='.hash('sha256', $bytes)."\n");
     }
@@ -347,14 +356,14 @@ class FakeRemoteShell implements RemoteShell
     }
 
     /**
-     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
+     * @return array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}}
      */
     private function state(): array
     {
         $state = $this->cache->get(self::KEY);
-        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'journal' => self::DONE, 'mods' => null, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
+        $default = ['commands' => [], 'keys' => [], 'host_keys' => [], 'timeouts' => [], 'files' => [], 'exit' => 0, 'output' => '', 'unreachable' => null, 'fail_matching' => [], 'empty_world' => false, 'journal' => self::DONE, 'mods' => null, 'level' => null, 'unit' => ['active' => 'active', 'sub' => 'running', 'uptime' => 3600, 'listening' => true, 'result' => 'success', 'exit' => '0']];
 
-        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
+        /** @var array{commands: list<array{host: string, command: string}>, keys: list<string|null>, host_keys: list<string|null>, timeouts: list<int>, files: list<array{host: string, path: string, contents: string, mode: int}>, exit: int, output: string, unreachable: string|null, fail_matching: list<array{0: string, 1: int, 2: string}>, empty_world: bool, journal: string, mods: array<string, string>|null, level: string|null, unit: array{active: string, sub: string, uptime: int, listening: bool, result: string, exit: string}} */
         return is_array($state) ? [...$default, ...$state] : $default;
     }
 }

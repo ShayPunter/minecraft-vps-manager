@@ -25,6 +25,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $minecraft_version
  * @property int|null $minecraft_build
  * @property int|null $java_version
+ * @property string|null $world_version the version its level.dat names (#6553), null = not known
+ * @property CarbonImmutable|null $version_checked_at when that was looked at (WorldVersion)
  * @property list<array{name: string, sha512: string}>|null $mods a Fabric server's mods/*.jar as saved (#6115); null = not listed
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
@@ -95,6 +97,7 @@ class WorldArchive extends Model
             'files' => 'array',
             'mods' => 'array',
             'pinned_at' => 'datetime',
+            'version_checked_at' => 'datetime',
             'minecraft_build' => 'integer',
             'java_version' => 'integer',
         ];

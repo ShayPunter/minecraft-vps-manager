@@ -12,6 +12,7 @@ use App\Jobs\AdvanceActiveRuns;
 use App\Jobs\PrepareServerRun;
 use App\Jobs\ProvisionServerRun;
 use App\Jobs\StopServerRun;
+use App\Minecraft\Installer;
 use App\Minecraft\InstallPlan;
 use App\Minecraft\Modrinth\ModrinthException;
 use App\Minecraft\Modrinth\ModrinthSource;
@@ -71,6 +72,7 @@ class ServerLauncher
         private readonly VersionSource $versions,
         private readonly ModrinthSource $modrinth,
         private readonly FileManager $files,
+        private readonly WorldVersion $worldVersion,
     ) {}
 
     /**
@@ -125,6 +127,7 @@ class ServerLauncher
 
                 if ($queued?->updating_to !== null) {
                     $run->update_to = $queued->updating_to;
+                    $run->update_software = $queued->updating_software;
                     $run->update_java_version = $queued->update_java_version;
                     $run->update_state = UpdateState::Waiting;
                 }
@@ -191,7 +194,9 @@ class ServerLauncher
         $madeIn = $server->location;
         $full = [];
         $lastError = '';
-        $userData = CloudInit::for($server, $hostKey, $run->update_java_version);
+        $userData = CloudInit::for($server, $hostKey, $run->update_java_version, $run->update_software !== null
+            ? Installer::commandFor($server->start_command, $run->update_software)
+            : null);
 
         foreach ($this->locationsFor($server) as $location) {
             try {
@@ -506,7 +511,7 @@ class ServerLauncher
 
         if ($cause !== null) {
             try {
-                $this->abandon($run, "Minecraft {$run->update_to} started, but its log shows a problem: {$cause}", 'update_failed');
+                $this->abandon($run, "Minecraft {$run->updateLabel()} started, but its log shows a problem: {$cause}", 'update_failed');
             } catch (CloudException $e) {
                 // The next check finds the same and tries again.
                 Log::warning("Run {$run->id}: couldn't delete the VPS of a failed update: {$e->getMessage()}");
@@ -523,7 +528,7 @@ class ServerLauncher
         }
 
         $run->save();
-        $this->log->append($run, 'prepare', "Minecraft {$run->update_to} loaded the world. The next stop saves it.");
+        $this->log->append($run, 'prepare', "Minecraft {$run->updateLabel()} loaded the world. The next stop saves it.");
 
         if ($run->maintenance) {
             $this->requestStop($run, 'update');
@@ -822,7 +827,7 @@ class ServerLauncher
             }
 
             if ($archive->pinned_at === null) {
-                $archive->pin($server, $run->update_to);
+                $archive->pin($server, (string) $run->updateLabel());
             }
         }
 
@@ -884,13 +889,14 @@ class ServerLauncher
                 return;
             }
         } elseif (($archive === null || $run->update_to !== null) && in_array($server->software, Software::versioned(), true) && $server->minecraft_version !== null) {
+            $software = $run->update_software ?? $server->software;
             $version = $run->update_to ?? $server->minecraft_version;
 
             try {
-                $install = $this->versions->plan($server->software, $version);
+                $install = $this->versions->plan($software, $version);
             } catch (VersionSourceException $e) {
                 Log::info("Run {$run->id}: couldn't look up the install, trying again: {$e->getMessage()}");
-                $this->log->append($run, 'prepare', "Couldn't look up the {$server->software->label()} {$version} download yet, trying again: {$e->getMessage()}");
+                $this->log->append($run, 'prepare', "Couldn't look up the {$software->label()} {$version} download yet, trying again: {$e->getMessage()}");
                 $this->retryPrepare($run);
 
                 return;
@@ -1024,7 +1030,7 @@ class ServerLauncher
         }
 
         try {
-            $this->shell->putFiles($host, WorldSync::saveFiles($server, $storage, $upload), $run->ssh_private_key, $run->ssh_host_key);
+            $this->shell->putFiles($host, WorldSync::saveFiles($server, $storage, $upload, $run->update_software), $run->ssh_private_key, $run->ssh_host_key);
             $result = $this->shell->run($host, WorldSync::saveCommand($server, $path), $server->saveTimeoutSeconds(), $run->ssh_private_key, $run->ssh_host_key);
         } catch (RemoteShellException $e) {
             $this->abortUpload($run, $storage, $upload);
@@ -1082,6 +1088,13 @@ class ServerLauncher
             $server->minecraft_build = $run->install_build;
             $server->java_version = $run->update_java_version ?? $server->java_version;
             $server->updating_to = null;
+            $server->updating_software = null;
+
+            if ($run->update_software !== null) {
+                $server->software = $run->update_software;
+                $server->start_command = Installer::commandFor($server->start_command, $run->update_software);
+            }
+
             $server->update_java_version = null;
 
             $server->worldArchives()->whereNotNull('pinned_at')->whereKeyNot($run->world_archive_id)->get()
@@ -1093,6 +1106,7 @@ class ServerLauncher
         $run->saved_world_archive_id = $archive->id;
         $run->save();
         $this->files->settle($run);
+        $this->worldVersion->fromSave($server, $archive, $result->output);
 
         Log::info('World saved', ['server' => $server->slug, 'run' => $run->id, 'archive' => $archive->id, 'size' => $saved['size']]);
 
@@ -1171,18 +1185,20 @@ class ServerLauncher
 
         if ($run->update_state === UpdateState::Waiting && ! $run->maintenance) {
             $run->update_to = null;
+            $run->update_software = null;
             $run->update_state = null;
 
             return null;
         }
 
         $run->error ??= $run->update_state === UpdateState::Started
-            ? "The world wasn't saved after the update to {$run->update_to}."
-            : "Stopped before the update to {$run->update_to} finished.";
+            ? "The world wasn't saved after the update to {$run->updateLabel()}."
+            : "Stopped before the update to {$run->updateLabel()} finished.";
         $run->update_state = UpdateState::Failed;
 
         $server = $run->server->refresh();
         $server->updating_to = null;
+        $server->updating_software = null;
         $server->update_java_version = null;
         $server->save();
 
@@ -1194,7 +1210,7 @@ class ServerLauncher
         // Whoever stopped it by hand knows.
         return in_array($run->stop_reason, ['admin', 'starter'], true)
             ? null
-            : "The update to {$run->update_to} didn't work: {$run->error} The server is still on {$server->minecraft_version} with the world from before the update, and nothing from the update was saved. Start it as usual, or try the update again on its page.";
+            : "The update to {$run->updateLabel()} didn't work: {$run->error} The server is still on {$server->software->label()} {$server->minecraft_version} with the world from before the update, and nothing from the update was saved. Start it as usual, or try the update again on its page.";
     }
 
     /**

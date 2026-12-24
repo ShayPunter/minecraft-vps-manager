@@ -124,7 +124,7 @@ export type ServerDefinition = {
     version_locked?: boolean;
 };
 
-/** App\Servers\VersionUpdates::props() (#6115). */
+/** App\Servers\VersionUpdates::props() (#6115). Versions to and from other software are "Paper 26.3" (#6553). */
 export type ServerUpdate = {
     current: string;
     /** Paper's build; null when unknown or for other software. */

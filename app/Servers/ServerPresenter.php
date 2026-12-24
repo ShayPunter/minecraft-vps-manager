@@ -69,7 +69,7 @@ class ServerPresenter
             'status' => $status->value,
             'status_label' => self::healthLabel($health)
                 // A start that updates it (#6115) takes longer, so say so.
-                ?? ($run?->update_to !== null && in_array($status, self::STARTING, true) ? "Updating to {$run->update_to}" : $status->label()),
+                ?? ($run?->update_to !== null && in_array($status, self::STARTING, true) ? "Updating to {$run->updateLabel()}" : $status->label()),
             // Online, but Minecraft isn't answering (CrashGuard): not_responding, restarting.
             'health' => $health,
             // The server's name once its record points at this VPS (#5338), else the IP.

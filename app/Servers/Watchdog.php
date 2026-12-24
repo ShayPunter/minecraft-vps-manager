@@ -20,7 +20,8 @@ use Throwable;
  *           and stops online servers nobody has played on for the server's idle minutes.
  *   sweep() every 10 minutes: deletes VPSes with the app's label that no active run knows,
  *           retries failed stops, deletes the app's DNS records no active run owns (#5338),
- *           fixes the waker's records and icons (#5620), and alerts once on runs older than
+ *           fixes the waker's records and icons (#5620), checks versions against the saved
+ *           worlds (#6553), and alerts once on runs older than
  *           max_run_hours.
  */
 class Watchdog
@@ -33,6 +34,7 @@ class Watchdog
         private readonly Dns $dns,
         private readonly Favicons $favicons,
         private readonly CrashGuard $crashGuard,
+        private readonly WorldVersion $worldVersion,
     ) {}
 
     public function watch(): void
@@ -51,6 +53,7 @@ class Watchdog
         $this->dns->deleteOrphans();
         $this->dns->syncParked();
         $this->warmWakerIcons();
+        $this->worldVersion->checkSaved();
         $this->alertLongRuns();
     }
 

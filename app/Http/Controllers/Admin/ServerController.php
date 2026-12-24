@@ -19,6 +19,7 @@ use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
 use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
+use App\Servers\UpdateRefused;
 use App\Servers\VersionUpdates;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DirectUploads;
@@ -28,6 +29,7 @@ use App\WorldStorage\WorldStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Throwable;
@@ -137,7 +139,7 @@ class ServerController extends Controller
         ]);
     }
 
-    public function update(ServerRequest $request, Server $server): RedirectResponse
+    public function update(ServerRequest $request, Server $server, VersionUpdates $updates): RedirectResponse
     {
         $server->fill($request->serverAttributes());
 
@@ -149,7 +151,22 @@ class ServerController extends Controller
         $this->recordEula($request, $server);
         $this->syncWakerRecord($server);
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => "Saved {$server->name}. Changes apply from the next start."]);
+        $message = "Saved {$server->name}. Changes apply from the next start.";
+        $change = $request->softwareChange();
+
+        if ($change !== null) {
+            $from = "{$server->software->label()} {$server->minecraft_version}";
+
+            try {
+                $updates->queue($server, $change['version'], $change['software']);
+            } catch (UpdateRefused $e) {
+                throw ValidationException::withMessages(['minecraft_version' => $e->getMessage()]);
+            }
+
+            $message = "Saved {$server->name}. The next start changes it from {$from} to {$server->updatingLabel()}, and keeps the world from before.";
+        }
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 
         return to_route('admin.servers.index');
     }
