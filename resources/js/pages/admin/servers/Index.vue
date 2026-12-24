@@ -4,10 +4,10 @@ import ServerController from '@/actions/App/Http/Controllers/Admin/ServerControl
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import CopyAddress from '@/components/CopyAddress.vue';
 import Heading from '@/components/Heading.vue';
-import IdleStopNote from '@/components/IdleStopNote.vue';
+import ServerStatusBadge from '@/components/ServerStatusBadge.vue';
+import ServerStatusLine from '@/components/ServerStatusLine.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import StopServerButton from '@/components/StopServerButton.vue';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -19,6 +19,7 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '@/components/ui/dialog';
+import { useStableOrder } from '@/composables/useStableOrder';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { create, edit, index } from '@/routes/admin/servers';
 import type { ServerSummary } from '@/types/servers';
@@ -36,6 +37,7 @@ defineOptions({
     },
 });
 
+const ordered = useStableOrder(() => props.servers);
 const staleSince = useStatusPoll(
     () => props.servers.map((server) => server.status),
     ['servers'],
@@ -82,7 +84,7 @@ const staleSince = useStatusPoll(
                 </thead>
                 <tbody>
                     <tr
-                        v-for="server in servers"
+                        v-for="server in ordered"
                         :key="server.id"
                         class="border-b last:border-0"
                         :data-test="`server-row-${server.slug}`"
@@ -103,14 +105,7 @@ const staleSince = useStatusPoll(
                             }}
                         </td>
                         <td class="px-4 py-2">
-                            <Badge
-                                :variant="
-                                    server.status === 'online'
-                                        ? 'default'
-                                        : 'secondary'
-                                "
-                                >{{ server.status_label }}</Badge
-                            >
+                            <ServerStatusBadge :server="server" />
                             <span
                                 v-if="server.address"
                                 class="ml-2 font-mono text-xs"
@@ -122,20 +117,10 @@ const staleSince = useStatusPoll(
                                 :server-name="server.name"
                                 class="ml-1"
                             />
-                            <p
-                                v-if="server.status === 'online'"
-                                class="mt-1 text-xs text-muted-foreground"
-                                data-test="server-idle"
-                            >
-                                <IdleStopNote :server="server" />
-                            </p>
-                            <p
-                                v-if="server.error"
-                                class="mt-1 max-w-md text-xs text-destructive"
-                                data-test="server-error"
-                            >
-                                {{ server.error_label }}: {{ server.error }}
-                            </p>
+                            <ServerStatusLine
+                                :server="server"
+                                class="mt-1 max-w-md"
+                            />
                         </td>
                         <td class="px-4 py-2">
                             <div class="flex justify-end gap-2">

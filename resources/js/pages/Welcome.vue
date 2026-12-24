@@ -4,6 +4,7 @@ import AppLogoIcon from '@/components/AppLogoIcon.vue';
 import ServerCard from '@/components/ServerCard.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import { Button } from '@/components/ui/button';
+import { useStableOrder } from '@/composables/useStableOrder';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { Toaster } from '@/components/ui/sonner';
 import { dashboard, login } from '@/routes';
@@ -13,6 +14,7 @@ const props = defineProps<{
     servers: ServerSummary[];
 }>();
 
+const ordered = useStableOrder(() => props.servers);
 const staleSince = useStatusPoll(
     () => props.servers.map((server) => server.status),
     ['servers'],
@@ -60,7 +62,7 @@ const staleSince = useStatusPoll(
                 <StaleNote :since="staleSince" />
                 <ul v-if="servers.length > 0" class="grid gap-3 sm:grid-cols-2">
                     <ServerCard
-                        v-for="server in servers"
+                        v-for="server in ordered"
                         :key="server.id"
                         :server="server"
                     />

@@ -43,6 +43,18 @@ class SharedServerController extends Controller
         return ServerStartController::launch($request, $this->find($token), $launcher);
     }
 
+    /**
+     * "Log in" on the share page (#6742): the login page, which then comes back to this server.
+     * The link stays in the session, not in the login page's address.
+     */
+    public function login(string $token): RedirectResponse
+    {
+        $this->find($token);
+        redirect()->setIntendedUrl(route('share.show', $token));
+
+        return to_route('login')->withHeaders(['Referrer-Policy' => 'no-referrer']);
+    }
+
     private function find(string $token): Server
     {
         return Server::findByShareToken($token) ?? abort(404);

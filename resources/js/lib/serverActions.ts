@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/vue3';
-import { toast } from 'vue-sonner';
+import { errorToast } from '@/lib/flashToast';
 
 /**
  * What Start and Stop do when the answer isn't a page (#6733). Without these, Inertia covers
@@ -9,7 +9,7 @@ import { toast } from 'vue-sonner';
 export const serverActionErrors = {
     onHttpException(response: { status: number }): boolean {
         if (response.status === 429) {
-            toast.error('Too many tries. Wait a minute, then try again.');
+            errorToast('Too many tries. Wait a minute, then try again.');
         } else if ([401, 403, 404, 419].includes(response.status)) {
             // Signed out meanwhile, or the server is gone: the page itself knows. The dashboard
             // sends people to the login page and back, the others show what's there now.
@@ -18,12 +18,12 @@ export const serverActionErrors = {
                 preserveScroll: true,
                 onSuccess: (page) => {
                     if (!page.component.startsWith('auth/')) {
-                        toast.error("That didn't work. Try again.");
+                        errorToast("That didn't work. Try again.");
                     }
                 },
             });
         } else {
-            toast.error(
+            errorToast(
                 'Something went wrong on the site. Try again in a minute.',
             );
         }
@@ -32,7 +32,7 @@ export const serverActionErrors = {
     },
 
     onNetworkError(): boolean {
-        toast.error(
+        errorToast(
             "Couldn't reach the site. Check your connection and try again.",
         );
 

@@ -218,3 +218,136 @@ test('Stop asks first while people are playing, and when nobody knows', async ({
     await pressStop(card, 'Busy Server');
     await expect(status(card)).toHaveText('Stopped', { timeout: 20_000 });
 });
+
+test('a start in three steps, a reason after the stop, and a Start that says why not', async ({
+    page,
+    browser,
+}) => {
+    test.setTimeout(90_000);
+    await logIn(page, 'status-words-admin@example.com');
+    await ensureWorldStorage(page);
+    await createServer(page, 'Aardvark Hall', 'aardvark-hall', 'public');
+
+    const guestContext = await browser.newContext();
+    const guest = await guestContext.newPage();
+    await guest.goto('/');
+    const card = guest.locator('[data-test="server-aardvark-hall"]');
+    await expect(status(card)).toHaveText('Stopped');
+    await expect(status(card)).toHaveAttribute('data-look', 'off');
+
+    // One guest page through a start, held at the middle step.
+    const hold = async (changes: Record<string, unknown> | null) => {
+        await guest.unroute((url) => url.pathname === '/');
+        if (changes !== null) {
+            await guest.route(
+                (url) => url.pathname === '/',
+                async (route) => {
+                    if (!isPoll(route.request())) {
+                        return route.continue();
+                    }
+                    const response = await route.fetch();
+                    const body = await response.json();
+                    Object.assign(
+                        body.props.servers.find(
+                            (server: { slug: string }) =>
+                                server.slug === 'aardvark-hall',
+                        ),
+                        changes,
+                    );
+                    await route.fulfill({ response, json: body });
+                },
+            );
+        }
+        await checkNow(guest);
+    };
+    await hold({
+        status: 'booting',
+        status_label: 'Starting',
+        look: 'moving',
+        progress: 'Step 2 of 3: setting it up.',
+        can_start: false,
+        last_stop: null,
+    });
+    await expect(status(card)).toHaveText('Starting');
+    await expect(status(card)).toHaveAttribute('data-look', 'moving');
+    await expect(card.locator('[data-test="server-progress"]')).toContainText(
+        'Step 2 of 3: setting it up.',
+    );
+
+    // Every slot in use: the reason is there before anyone presses, and Start waits.
+    await hold({
+        start_blocked: {
+            reason: 'All 2 server slots are in use. You can start it when another server has stopped.',
+            login: false,
+        },
+    });
+    const start = card.getByRole('button', { name: 'Start Aardvark Hall' });
+    await expect(card.locator('[data-test="start-blocked"]')).toHaveText(
+        /^\s*All 2 server slots are in use\. You can start it when another server has stopped\.\s*$/,
+    );
+    await expect(start).toBeDisabled();
+
+    // A guest limit: Log in is right there.
+    await hold({
+        start_blocked: {
+            reason: 'Guests have started it 3 times today, the most allowed.',
+            login: true,
+        },
+    });
+    await expect(card.locator('[data-test="start-blocked"]')).toContainText(
+        'Log in to start it, or ask an admin.',
+    );
+    await expect(card.getByRole('link', { name: 'Log in' })).toHaveAttribute(
+        'href',
+        /\/login$/,
+    );
+    await hold(null);
+    await expect(start).toBeEnabled();
+
+    // The admin's own start and stop: the guest reads why it's off, without a name.
+    await page.goto('/dashboard');
+    const own = page.locator('[data-test="server-aardvark-hall"]');
+    await own.getByRole('button', { name: 'Start Aardvark Hall' }).click();
+    await expect(status(own)).toHaveText('Online', { timeout: 20_000 });
+    await expect(status(own)).toHaveAttribute('data-look', 'online');
+    // The card stays where it was, though what's on goes first from the next page load.
+    const names = async () =>
+        page.locator('li[data-test^="server-"] p.font-medium').allInnerTexts();
+    const before = await names();
+    await pressStop(own, 'Aardvark Hall');
+    await expect(status(own)).toHaveText('Stopped', { timeout: 20_000 });
+    expect(await names()).toEqual(before);
+
+    await checkNow(guest);
+    await expect(card.locator('[data-test="server-stopped"]')).toHaveText(
+        /^\s*Stopped by an admin at \d\d:\d\d\. The world is saved\.\s*$/,
+    );
+    await guestContext.close();
+});
+
+test('Log in on a share page comes back to that server', async ({
+    page,
+    browser,
+}) => {
+    await logIn(page, 'status-share-admin@example.com');
+    await createServer(page, 'Hidden Garden', 'hidden-garden', 'link');
+    await page.goto('/admin/servers/hidden-garden/edit');
+    const shareUrl = (await page
+        .locator('[data-test="share-url"]')
+        .textContent())!.trim();
+
+    const context = await browser.newContext();
+    const friend = await context.newPage();
+    await friend.goto(shareUrl);
+    await friend.getByRole('link', { name: 'Log in' }).click();
+    await expect(friend).toHaveURL(/\/login$/);
+    await friend.getByLabel('Email address').fill('starter@example.com');
+    await friend.getByLabel('Password', { exact: true }).fill('password');
+    await friend.getByRole('button', { name: 'Log in' }).click();
+    await expect(friend).toHaveURL(shareUrl);
+    await expect(
+        friend.locator('[data-test="server-hidden-garden"]'),
+    ).toBeVisible();
+    await expect(friend.getByRole('link', { name: 'Log in' })).toHaveCount(0);
+    await context.close();
+});

@@ -202,7 +202,7 @@ test('a guest starts a public server from the home page', async ({
     await page.goto('/admin/servers');
     await expect(
         page.locator(
-            '[data-test="server-row-open-world"] [data-test="server-idle"]',
+            '[data-test="server-row-open-world"] [data-test="server-players"]',
         ),
     ).toHaveText(/Stops in 1[45] min if nobody joins\.$/);
 

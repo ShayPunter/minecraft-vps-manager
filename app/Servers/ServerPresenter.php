@@ -18,8 +18,13 @@ class ServerPresenter
     /** A run in one of these can be stopped by hand (provisioning can't: no VPS yet). */
     private const STOPPABLE = [RunStatus::Booting, RunStatus::Starting, RunStatus::Online, RunStatus::StopFailed];
 
-    /** What non-admins see instead of a run's error (#5527). */
-    public const PUBLIC_ERROR = 'Something went wrong. An admin has the details.';
+    /** What non-admins see instead of a run's error (#5527): what to do next (#6741). */
+    public const PUBLIC_START_ERROR = 'You can try once more. If it fails again, tell an admin.';
+
+    public const PUBLIC_STOP_ERROR = "It's still saving. The app tries again every 10 minutes.";
+
+    /** How a status looks on every page (#6740), in the order of the lists. */
+    private const LOOKS = ['online', 'moving', 'attention', 'off'];
 
     /** Between Start and Online. */
     private const STARTING = [RunStatus::Provisioning, RunStatus::Booting, RunStatus::Starting];
@@ -30,18 +35,24 @@ class ServerPresenter
      */
     public static function list(Builder $query, ?User $viewer = null): Collection
     {
-        return $query->with(['activeRun', 'latestRun'])
-            ->orderBy('name')
-            ->get()
-            ->map(fn (Server $server): array => self::one($server, $viewer))
+        $servers = $query->with(['activeRun', 'latestRun'])->orderBy('name')->get();
+        $limits = new StartLimits($servers, $viewer);
+
+        // What's on first, then what's on its way, then trouble (#6740); by name within each.
+        // The pages keep the order they were opened with (useStableOrder).
+        return $servers->toBase()
+            ->map(fn (Server $server): array => self::one($server, $viewer, $limits))
+            ->sortBy(fn (array $server): int|false => array_search($server['look'], self::LOOKS, true))
             ->values();
     }
 
     /**
      * @return array<string, mixed>
      */
-    public static function one(Server $server, ?User $viewer = null): array
+    public static function one(Server $server, ?User $viewer = null, ?StartLimits $limits = null): array
     {
+        $limits ??= new StartLimits(collect([$server]), $viewer);
+        $admin = $viewer?->isAdmin() === true;
         $status = $server->status();
         $run = $server->activeRun;
         $latest = $server->latestRun;
@@ -56,8 +67,10 @@ class ServerPresenter
         $health = $status === RunStatus::Online && $run !== null ? self::healthOf($run) : null;
 
         // The error text holds script output, SSH/provider messages, storage user@host and
-        // VPS addresses (#5527): admins only. Everyone else gets the label and a plain line.
-        $error = self::errorFor($error, $viewer);
+        // VPS addresses (#5527): admins only. Everyone else gets what to do next (#6741).
+        if ($error !== null && ! $admin) {
+            [$error, $errorLabel] = [self::nextStep($run ?? $latest), null];
+        }
 
         return [
             'id' => $server->id,
@@ -69,7 +82,11 @@ class ServerPresenter
             'status' => $status->value,
             'status_label' => self::healthLabel($health)
                 // A start that updates it (#6115) takes longer, so say so.
-                ?? ($run?->update_to !== null && in_array($status, self::STARTING, true) ? "Updating to {$run->updateLabel()}" : $status->label()),
+                ?? ($run?->update_to !== null && in_array($status, self::STARTING, true) ? "Updating to {$run->updateLabel()}" : ($admin ? $status->label() : self::plainLabel($status))),
+            'look' => self::look($status, $health),
+            // Not for admins, whose status label names the step (#6741).
+            'progress' => $admin ? null : self::progress($status),
+            'last_stop' => $run === null && $errorLabel === null && $error === null ? self::lastStop($latest) : null,
             // Online, but Minecraft isn't answering (CrashGuard): not_responding, restarting.
             'health' => $health,
             // The server's name once its record points at this VPS (#5338), else the IP.
@@ -79,9 +96,9 @@ class ServerPresenter
                 : null,
             'ip_address' => $status === RunStatus::Online ? $run?->ipv4 : null,
             // Admins only: why the name isn't set (players just see the IP).
-            'dns_error' => $viewer?->isAdmin() === true ? $run?->dns_error : null,
+            'dns_error' => $admin ? $run?->dns_error : null,
             // Admins only: the VPS is in a fallback location, because its own had no room.
-            'location_note' => $viewer?->isAdmin() === true && $run?->location !== null && $run->location !== $server->location
+            'location_note' => $admin && $run?->location !== null && $run->location !== $server->location
                 ? "Running in {$run->location}: {$server->location} had no room for {$server->server_type}."
                 : null,
             'players_online' => $status === RunStatus::Online ? $run?->players_online : null,
@@ -94,9 +111,11 @@ class ServerPresenter
             'error' => $error,
             'error_label' => $errorLabel,
             'can_start' => $run === null,
+            // Why Start can't work right now, before anyone presses it (#6742).
+            'start_blocked' => $run === null ? $limits->blocking($server) : null,
             'can_stop' => $run !== null && self::mayStop($run, $viewer),
-            'can_force_delete' => $run?->status === RunStatus::StopFailed && $viewer?->isAdmin() === true,
-            'can_view_log' => $viewer?->isAdmin() === true,
+            'can_force_delete' => $run?->status === RunStatus::StopFailed && $admin,
+            'can_view_log' => $admin,
         ];
     }
 
@@ -128,16 +147,84 @@ class ServerPresenter
     }
 
     /**
-     * A run's error as this viewer may see it: the text for admins, a plain line for
-     * everyone else (#5527), null when there's none.
+     * A run's error as this viewer may see it: the text for admins, $public for everyone else
+     * (#5527), null when there's none.
      */
-    public static function errorFor(?string $error, ?User $viewer): ?string
+    public static function errorFor(?string $error, ?User $viewer, string $public = self::PUBLIC_START_ERROR): ?string
     {
         if ($error === null) {
             return null;
         }
 
-        return $viewer?->isAdmin() === true ? $error : self::PUBLIC_ERROR;
+        return $viewer?->isAdmin() === true ? $error : $public;
+    }
+
+    /**
+     * What a player or guest can do about a run that went wrong (#6741), without its details.
+     */
+    private static function nextStep(?ServerRun $run): string
+    {
+        return match (true) {
+            $run?->status === RunStatus::StopFailed => self::PUBLIC_STOP_ERROR,
+            $run?->stop_reason === 'vps_gone' => 'It stopped without saving, so the world is as it was before that. You can start it again.',
+            $run?->status === RunStatus::Stopped => 'It kept crashing, so it was stopped. '.self::PUBLIC_START_ERROR,
+            in_array($run?->stop_reason, ['admin', 'starter'], true) => 'It was stopped before it was ready. You can start it again.',
+            default => "It didn't start. ".self::PUBLIC_START_ERROR,
+        };
+    }
+
+    /**
+     * The status in words for people who don't know what a VPS is (#6741).
+     */
+    private static function plainLabel(RunStatus $status): string
+    {
+        return match (true) {
+            in_array($status, self::STARTING, true) => 'Starting',
+            $status === RunStatus::StopFailed => "Couldn't stop yet",
+            default => $status->label(),
+        };
+    }
+
+    private static function progress(RunStatus $status): ?string
+    {
+        return match ($status) {
+            RunStatus::Provisioning => 'Step 1 of 3: getting a machine.',
+            RunStatus::Booting => 'Step 2 of 3: setting it up.',
+            RunStatus::Starting => 'Step 3 of 3: loading the world.',
+            default => null,
+        };
+    }
+
+    /**
+     * online, moving (on its way), attention (someone has to look, or it costs money), off.
+     */
+    private static function look(RunStatus $status, ?string $health): string
+    {
+        return match (true) {
+            $health === 'not_responding', $status === RunStatus::StopFailed => 'attention',
+            $health === 'restarting' => 'moving',
+            $status === RunStatus::Online => 'online',
+            $status->isActive() => 'moving',
+            default => 'off',
+        };
+    }
+
+    /**
+     * Why and when it stopped (#6741), for whoever comes back and finds it off. No names.
+     *
+     * @return array{reason: string, at: string, saved: bool}|null
+     */
+    private static function lastStop(?ServerRun $run): ?array
+    {
+        if ($run?->status !== RunStatus::Stopped || $run->ended_at === null) {
+            return null;
+        }
+
+        return [
+            'reason' => in_array($run->stop_reason, ['idle', 'admin', 'starter', 'update'], true) ? $run->stop_reason : 'other',
+            'at' => $run->ended_at->toIso8601String(),
+            'saved' => $run->saved_world_archive_id !== null,
+        ];
     }
 
     /**

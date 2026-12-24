@@ -2,11 +2,11 @@
 import { Form } from '@inertiajs/vue3';
 import BootEstimateNote from '@/components/BootEstimateNote.vue';
 import CopyAddress from '@/components/CopyAddress.vue';
-import IdleStopNote from '@/components/IdleStopNote.vue';
+import ServerStatusBadge from '@/components/ServerStatusBadge.vue';
+import ServerStatusLine from '@/components/ServerStatusLine.vue';
+import StartBlocked from '@/components/StartBlocked.vue';
 import StopServerButton from '@/components/StopServerButton.vue';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import SharedServerController from '@/actions/App/Http/Controllers/SharedServerController';
 import { serverActionErrors } from '@/lib/serverActions';
 import { start } from '@/routes/servers';
@@ -17,8 +17,6 @@ defineProps<{
     /** On a share page (#5462): Start goes through the link. */
     shareToken?: string;
 }>();
-
-const busy = ['provisioning', 'booting', 'starting', 'stopping'];
 </script>
 
 <template>
@@ -42,17 +40,7 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
                     {{ server.description }}
                 </p>
             </div>
-            <Badge
-                :variant="
-                    server.health === 'not_responding'
-                        ? 'destructive'
-                        : server.status === 'online' && server.health === null
-                          ? 'default'
-                          : 'secondary'
-                "
-                data-test="server-status"
-                >{{ server.status_label }}</Badge
-            >
+            <ServerStatusBadge :server="server" />
         </div>
 
         <p v-if="server.address" class="text-sm" data-test="server-address">
@@ -66,49 +54,7 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
                 class="ml-1"
             />
         </p>
-        <p
-            v-if="server.address"
-            class="text-sm text-muted-foreground"
-            data-test="server-players"
-        >
-            <template v-if="server.health === 'restarting'"
-                >Minecraft is coming back after a crash. Join again once it's
-                up.</template
-            >
-            <template v-else-if="server.health === 'not_responding'"
-                >Minecraft isn't answering. If it doesn't come back in a few
-                minutes, it's restarted.</template
-            >
-            <IdleStopNote v-else :server="server" />
-            <template v-if="server.can_view_log">
-                ·
-                <a
-                    :href="ServerLogController.show.url(server.slug)"
-                    class="underline"
-                    data-test="server-log-link"
-                    >Live log</a
-                >
-            </template>
-        </p>
-        <p
-            v-else-if="busy.includes(server.status)"
-            class="text-sm text-muted-foreground"
-        >
-            <template
-                v-if="
-                    server.boot_elapsed_seconds !== null &&
-                    server.typical_boot_seconds !== null
-                "
-            >
-                <span data-test="server-boot-left"
-                    ><BootEstimateNote :server="server"
-                /></span>
-                The page updates by itself.
-            </template>
-            <template v-else
-                >This takes a few minutes. The page updates by itself.</template
-            >
-        </p>
+        <ServerStatusLine :server="server" log />
 
         <p
             v-if="server.dns_error"
@@ -126,14 +72,6 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
             {{ server.location_note }}
         </p>
 
-        <p
-            v-if="server.error"
-            class="text-sm text-destructive"
-            data-test="server-error"
-        >
-            {{ server.error_label }}: {{ server.error }}
-        </p>
-
         <Form
             v-if="server.can_start"
             v-bind="{
@@ -148,17 +86,26 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
             <Button
                 type="submit"
                 size="sm"
-                :disabled="processing"
+                :disabled="processing || server.start_blocked !== null"
                 :aria-label="`Start ${server.name}`"
                 >Start</Button
             >
             <span
-                v-if="server.typical_boot_seconds !== null"
+                v-if="
+                    server.typical_boot_seconds !== null &&
+                    server.start_blocked === null
+                "
                 class="ml-3 text-sm text-muted-foreground"
                 data-test="server-boot-estimate"
                 ><BootEstimateNote :server="server"
             /></span>
         </Form>
+
+        <StartBlocked
+            v-if="server.start_blocked"
+            :blocked="server.start_blocked"
+            :share-token="shareToken"
+        />
 
         <div v-if="server.can_stop">
             <StopServerButton :server="server" />

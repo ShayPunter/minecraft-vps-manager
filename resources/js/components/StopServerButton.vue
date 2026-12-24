@@ -53,9 +53,7 @@ const who = computed(() => {
 });
 
 const label = computed(() =>
-    props.admin && props.server.status === 'stop_failed'
-        ? 'Retry stop'
-        : 'Stop',
+    props.server.status === 'stop_failed' ? 'Retry stop' : 'Stop',
 );
 </script>
 
@@ -65,7 +63,7 @@ const label = computed(() =>
             <Button
                 variant="outline"
                 size="sm"
-                :aria-label="`Stop ${server.name}`"
+                :aria-label="`${label} ${server.name}`"
                 >{{ label }}</Button
             >
         </DialogTrigger>
@@ -109,7 +107,7 @@ const label = computed(() =>
             variant="outline"
             size="sm"
             :disabled="processing"
-            :aria-label="`Stop ${server.name}`"
+            :aria-label="`${label} ${server.name}`"
             >{{ label }}</Button
         >
     </Form>
