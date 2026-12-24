@@ -252,6 +252,14 @@ class WorldStorageSettingsTest extends WorldStorageTestCase
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('problem', fn (string $problem) => str_contains($problem, 'APP_KEY has changed')));
+
+        // The old password can't be kept, and a new one saves (#6565).
+        $this->put('/admin/world-storage', $this->form(['password' => '']))->assertSessionHasErrors('password');
+        $this->put('/admin/world-storage', $this->form(['password' => 'a new one']))
+            ->assertRedirect('/admin/world-storage')
+            ->assertSessionHasNoErrors();
+        $this->assertSame('a new one', WorldStorageSetting::query()->sole()->password);
+        $this->assertSame('u123456.your-storagebox.de', app(WorldStorage::class)->settings()->host);
     }
 
     public function test_the_env_is_the_fallback_until_something_is_saved(): void

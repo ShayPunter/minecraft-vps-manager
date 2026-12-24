@@ -13,6 +13,7 @@ use App\Models\Server;
 use App\Support\Heartbeat;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -80,14 +81,19 @@ class DnsController extends Controller
             throw ValidationException::withMessages(['connection' => "Not saved. {$error}"]);
         }
 
-        $row = $dns->saved() ?? new DnsSetting;
+        $row = new DnsSetting;
         $row->domain = $zone->domain;
         $row->zone_id = $zone->zoneId;
         $row->api_token = $zone->token;
         $waker = $request->validated('waker_ipv4');
         $row->waker_ipv4 = is_string($waker) ? $waker : null;
         $row->updated_by = $request->user()?->id;
-        $row->save();
+        // The old row goes instead of being changed (#6565): Eloquent decrypts the old secret to
+        // compare it, and that fails when APP_KEY has changed since.
+        DB::transaction(function () use ($row): void {
+            DnsSetting::query()->delete();
+            $row->save();
+        });
 
         // The waker's address may have changed (#5620): move the parked names. Never in the
         // way of the save; the sweep does it again within 10 minutes.

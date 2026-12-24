@@ -12,6 +12,7 @@ use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\WorldStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -95,7 +96,7 @@ class WorldStorageController extends Controller
             throw ValidationException::withMessages(['connection' => "Not saved. {$result->message}"]);
         }
 
-        $row = $storage->saved() ?? new WorldStorageSetting;
+        $row = new WorldStorageSetting;
         $row->driver = $settings->driver;
         $row->host = $settings->host;
         $row->port = $settings->port;
@@ -110,7 +111,12 @@ class WorldStorageController extends Controller
         $row->bucket = $settings->isS3() ? $settings->bucket : null;
         $row->path_style = $settings->isS3() && $settings->pathStyle;
         $row->updated_by = $request->user()?->id;
-        $row->save();
+        // The old row goes instead of being changed (#6565): Eloquent decrypts the old secret to
+        // compare it, and that fails when APP_KEY has changed since.
+        DB::transaction(function () use ($row): void {
+            WorldStorageSetting::query()->delete();
+            $row->save();
+        });
 
         $this->log($request, 'World storage saved', ['ok' => true]);
 
