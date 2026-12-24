@@ -1082,7 +1082,7 @@ class ServerLauncher
 
         // The update is safe now (#6115): the server moves to the new version together with its
         // new world (record() saves both at once). The world from before it stays pinned, and
-        // an older update's rollback point goes.
+        // an older update's rollback point goes (a world from before a start over stays, #6571).
         if ($run->update_state === UpdateState::Started) {
             $server->refresh();
             $server->minecraft_version = $run->update_to;
@@ -1098,7 +1098,7 @@ class ServerLauncher
 
             $server->update_java_version = null;
 
-            $server->worldArchives()->whereNotNull('pinned_at')->whereKeyNot($run->world_archive_id)->get()
+            $server->worldArchives()->whereNotNull('pinned_at')->whereNull('settings')->whereKeyNot($run->world_archive_id)->get()
                 ->each(fn (WorldArchive $older) => $older->unpin());
             $run->update_state = UpdateState::Saved;
         }

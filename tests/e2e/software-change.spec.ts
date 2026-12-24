@@ -79,3 +79,61 @@ test('a saved Vanilla world moves to Paper on the next start, and back', async (
     await openUpdate(page, 'switch-realm');
     await expect(software).toHaveValue('vanilla');
 });
+
+test('a server starts over with an older version, and gets its old world back', async ({
+    page,
+}) => {
+    test.slow();
+    await logIn(page, 'over-admin@example.com');
+    await ensureWorldStorage(page);
+    const update = await serverWithWorld(page, 'Fresh Realm', 'fresh-realm');
+    await update.getByLabel('Update to').selectOption('26.2');
+    await update.locator('[data-test="update-next"]').click();
+    await expect(update.locator('[data-test="update-queued"]')).toBeVisible();
+    await startAndStop(page, 'Fresh Realm', 'fresh-realm');
+    await openUpdate(page, 'fresh-realm');
+
+    const software = page.getByLabel('Software', { exact: true });
+    const version = page.getByLabel('Minecraft version');
+    const startOver = page.getByLabel('Start over');
+    await software.selectOption('paper');
+    await expect(version.locator('option')).toHaveCount(2);
+
+    // Ticked, every version is there; unticked, back to what the world can have.
+    await startOver.check();
+    await expect(version.locator('option')).toHaveCount(3);
+    await version.selectOption('1.21.11');
+    await startOver.uncheck();
+    await expect(version).toHaveValue('26.2');
+    await startOver.check();
+    await version.selectOption('1.21.11');
+    await expect(page.locator('[data-test="start-over-hint"]')).toContainText(
+        'The old world is kept',
+    );
+    await page.locator('[data-test="save-server"]').click();
+    await expect(
+        page.getByText(
+            'The next start clears its files and installs Paper 1.21.11 with a new world.',
+        ),
+    ).toBeVisible();
+
+    await startAndStop(page, 'Fresh Realm', 'fresh-realm');
+    await openUpdate(page, 'fresh-realm');
+    await expect(software).toHaveValue('paper');
+    await expect(version).toHaveValue('1.21.11');
+    await openSection(page, 'world');
+    await expect(page.locator('[data-test="archives"]')).toContainText(
+        'before starting over with Paper 1.21.11',
+    );
+
+    await openSection(page, 'software');
+    await page.locator('[data-test="rollback"]').click();
+    await expect(
+        page.getByRole('heading', { name: 'Go back to Vanilla 26.2?' }),
+    ).toBeVisible();
+    await page.locator('[data-test="confirm-rollback"]').click();
+    await expect(page.getByText('is back on Vanilla 26.2')).toBeVisible();
+    await openUpdate(page, 'fresh-realm');
+    await expect(software).toHaveValue('vanilla');
+    await expect(version).toHaveValue('26.2');
+});

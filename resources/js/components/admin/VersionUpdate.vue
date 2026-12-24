@@ -3,18 +3,9 @@ import { Form, router, usePage } from '@inertiajs/vue3';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import VersionUpdateController from '@/actions/App/Http/Controllers/Admin/VersionUpdateController';
 import Heading from '@/components/Heading.vue';
+import RollBack from '@/components/admin/RollBack.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import type { ServerUpdate } from '@/types/servers';
 
@@ -353,61 +344,13 @@ const selectClass =
             </Form>
             <InputError :message="errors.version" />
 
-            <div v-if="update.rollback" class="space-y-2">
-                <Dialog>
-                    <DialogTrigger as-child>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            :disabled="serverRunning"
-                            data-test="rollback"
-                            >Roll back to before
-                            {{ update.rollback.update_to }}</Button
-                        >
-                    </DialogTrigger>
-                    <DialogContent>
-                        <Form
-                            v-bind="VersionUpdateController.rollback.form(slug)"
-                            :options="{ preserveScroll: true }"
-                            class="space-y-6"
-                            v-slot="{ processing }"
-                        >
-                            <DialogHeader class="space-y-3">
-                                <DialogTitle
-                                    >Go back to
-                                    {{ update.rollback.version }}?</DialogTitle
-                                >
-                                <DialogDescription>
-                                    {{ name }} goes back to the world saved on
-                                    {{ formatDate(update.rollback.saved_at) }}.
-                                    Everything played since the update is lost.
-                                </DialogDescription>
-                            </DialogHeader>
-                            <DialogFooter class="gap-2">
-                                <DialogClose as-child>
-                                    <Button variant="secondary">Cancel</Button>
-                                </DialogClose>
-                                <Button
-                                    type="submit"
-                                    variant="destructive"
-                                    :disabled="processing"
-                                    data-test="confirm-rollback"
-                                    >Roll back</Button
-                                >
-                            </DialogFooter>
-                        </Form>
-                    </DialogContent>
-                </Dialog>
-                <p class="text-sm text-muted-foreground">
-                    Back to {{ update.rollback.version }} and the world saved on
-                    {{ formatDate(update.rollback.saved_at) }}. Play since the
-                    update is lost.
-                    <template v-if="serverRunning"
-                        >Stop the server first.</template
-                    >
-                </p>
-            </div>
-            <InputError :message="errors.rollback" />
+            <RollBack
+                v-if="update.rollback"
+                :slug="slug"
+                :name="name"
+                :rollback="update.rollback"
+                :server-running="serverRunning"
+            />
         </template>
     </section>
 </template>

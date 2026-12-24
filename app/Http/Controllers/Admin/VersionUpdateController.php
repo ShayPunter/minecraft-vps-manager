@@ -74,12 +74,12 @@ class VersionUpdateController extends Controller
     public function rollback(Server $server): RedirectResponse
     {
         try {
-            $archive = $this->updates->rollback($server);
+            $this->updates->rollback($server);
         } catch (UpdateRefused $e) {
             throw ValidationException::withMessages(['rollback' => $e->getMessage()]);
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => "{$server->name} is back on {$server->software->label()} {$archive->minecraft_version}, with the world from before the update."]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => "{$server->name} is back on {$server->softwareLabel()}, with the world from before."]);
 
         return back();
     }

@@ -2,6 +2,7 @@
 
 namespace App\Servers;
 
+use App\Cloud\CloudException;
 use App\Enums\UpdateState;
 use App\Minecraft\Installer;
 use App\Minecraft\Modrinth\ModrinthException;
@@ -13,6 +14,9 @@ use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
 use App\Models\WorldArchive;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -28,6 +32,9 @@ use Illuminate\Support\Facades\Log;
  *   cancel()   drops a queued update.
  *   rollback() points the server back at the archive from before the last update.
  *
+ *   startOver() sets the saved world aside with its software (#6571): the next start finds none
+ *              and installs into an empty folder.
+ *
  * Anything that goes wrong before the save leaves the server on its old version and world.
  */
 class VersionUpdates
@@ -36,6 +43,8 @@ class VersionUpdates
         private readonly VersionSource $versions,
         private readonly ModrinthSource $modrinth,
         private readonly ServerLauncher $launcher,
+        private readonly FileManager $files,
+        private readonly ServerCatalog $catalog,
     ) {}
 
     /**
@@ -145,6 +154,58 @@ class VersionUpdates
         $this->clear($server);
     }
 
+    /** Server attributes that belong to the files in its folder: set aside and put back with them. */
+    private const FOLDER_SETTINGS = ['software', 'minecraft_version', 'minecraft_build', 'java_version', 'start_command', 'heap_mb', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'run_sh', 'user_jvm_args'];
+
+    /**
+     * Clear the server's files (#6571): $attributes is what the form saved, which the next start
+     * installs from nothing. The world from before stays in storage until the server is deleted,
+     * whatever is saved after it.
+     *
+     * @param  array<string, mixed>  $attributes
+     *
+     * @throws UpdateRefused
+     */
+    public function startOver(Server $server, array $attributes): void
+    {
+        try {
+            // The lock every start takes, so none can begin with the old world meanwhile.
+            Cache::lock('mvm:start', 15)->block(5, fn () => DB::transaction(function () use ($server, $attributes): void {
+                $archive = $server->currentWorldArchive;
+
+                if ($server->activeRun()->exists()) {
+                    throw new UpdateRefused("Stop {$server->name} first: its stop would save the old world again.");
+                }
+
+                $old = array_intersect_key($server->getAttributes(), array_flip(self::FOLDER_SETTINGS));
+                $label = $server->softwareLabel();
+
+                $server->fill([...$attributes, 'run_sh' => null, 'user_jvm_args' => null]);
+                $server->minecraft_build = null;
+                $server->current_world_archive_id = null;
+                $server->updating_to = null;
+                $server->updating_software = null;
+                $server->update_java_version = null;
+                $server->save();
+
+                if ($archive !== null) {
+                    $archive->pinned_at = now();
+                    $archive->pinned_for = mb_substr($server->softwareLabel(), 0, 40);
+                    $archive->settings = [...$old, 'label' => $label];
+                    $archive->save();
+                }
+            }));
+        } catch (LockTimeoutException) {
+            throw new UpdateRefused('Another server is being started right now. Try again in a moment.');
+        }
+
+        $server->unsetRelation('currentWorldArchive');
+        // They were for the files that are gone now.
+        $this->files->forget($server);
+
+        Log::info('Server starts over', ['server' => $server->slug, 'with' => $server->softwareLabel()]);
+    }
+
     /**
      * Back to the world and version from before the last update. Play since then is lost.
      *
@@ -162,17 +223,24 @@ class VersionUpdates
             throw new UpdateRefused("{$server->name} has no saved world from before an update to go back to.");
         }
 
-        $software = Software::tryFrom((string) $archive->software) ?? $server->software;
+        $startedOver = $archive->settings !== null;
 
-        if ($software !== $server->software) {
-            $server->software = $software;
-            $server->start_command = Installer::commandFor($server->start_command, $software);
+        if ($archive->settings !== null) {
+            $this->putBack($server, $archive->settings);
+        } else {
+            $software = Software::tryFrom((string) $archive->software) ?? $server->software;
+
+            if ($software !== $server->software) {
+                $server->software = $software;
+                $server->start_command = Installer::commandFor($server->start_command, $software);
+            }
+
+            $server->minecraft_version = $archive->minecraft_version;
+            $server->minecraft_build = $archive->minecraft_build;
+            $server->java_version = $archive->java_version ?? $server->java_version;
         }
 
         $server->current_world_archive_id = $archive->id;
-        $server->minecraft_version = $archive->minecraft_version;
-        $server->minecraft_build = $archive->minecraft_build;
-        $server->java_version = $archive->java_version ?? $server->java_version;
         $server->updating_to = null;
         $server->updating_software = null;
         $server->update_java_version = null;
@@ -181,25 +249,53 @@ class VersionUpdates
         // It's the current world again, which is always kept.
         $archive->unpin();
 
-        Log::info('Rolled back a version update', ['server' => $server->slug, 'to' => $archive->minecraft_version, 'archive' => $archive->id]);
+        // Edits waiting for the new files don't fit the old ones.
+        if ($startedOver) {
+            $this->files->forget($server);
+        }
+
+        Log::info('Rolled back a version update', ['server' => $server->slug, 'to' => $server->softwareLabel(), 'archive' => $archive->id]);
 
         return $archive;
     }
 
     /**
+     * The software settings from before a start over, with Java's memory for the type it has now.
+     *
+     * @param  array<string, mixed>  $settings
+     */
+    private function putBack(Server $server, array $settings): void
+    {
+        $server->forceFill(array_intersect_key($settings, array_flip(self::FOLDER_SETTINGS)));
+
+        try {
+            $memory = $this->catalog->findType($server->server_type)?->memoryGb;
+        } catch (CloudException) {
+            $memory = null;
+        }
+
+        if ($memory !== null && in_array($server->software, Software::versioned(), true)) {
+            $server->start_command = Installer::startCommand($server->software, $memory);
+        } elseif ($memory !== null && $server->software->isPack()) {
+            $server->heap_mb = Installer::heapMb($memory);
+        }
+    }
+
+    /**
      * The archive "Roll back" goes to: the pinned one, unless it's the current world (an
-     * update is running) or the server is a custom one or a pack by now.
+     * update is running). A custom server or a pack only goes back to before a start over.
      */
     public function rollbackPoint(Server $server): ?WorldArchive
     {
-        if (! in_array($server->software, Software::versioned(), true)) {
-            return null;
-        }
+        $updates = in_array($server->software, Software::versioned(), true);
 
         return $server->worldArchives()
             ->whereNotNull('pinned_at')
-            ->whereNotNull('minecraft_version')
-            ->whereIn('software', Software::versioned())
+            ->where(fn ($query) => $query
+                ->whereNotNull('settings')
+                ->when($updates, fn ($query) => $query->orWhere(fn ($query) => $query
+                    ->whereNotNull('minecraft_version')
+                    ->whereIn('software', Software::versioned()))))
             ->when($server->current_world_archive_id !== null, fn ($query) => $query->whereKeyNot($server->current_world_archive_id))
             ->orderByDesc('pinned_at')
             ->orderByDesc('id')
@@ -209,7 +305,7 @@ class VersionUpdates
     /**
      * What the server page shows, null for a server this can't update (a custom one or a pack).
      *
-     * @return array{current: string, current_build: int|null, has_world: bool, versions: list<string>, latest: string|null, newest_build: int|null, build_available: bool, error: string|null, queued: string|null, running: array{to: string, state: string, maintenance: bool}|null, last: array{to: string, state: string, error: string|null, at: string|null}|null, rollback: array{version: string, update_to: string|null, saved_at: string|null}|null}|null
+     * @return array{current: string, current_build: int|null, has_world: bool, versions: list<string>, latest: string|null, newest_build: int|null, build_available: bool, error: string|null, queued: string|null, running: array{to: string, state: string, maintenance: bool}|null, last: array{to: string, state: string, error: string|null, at: string|null}|null, rollback: array{version: string, update_to: string|null, saved_at: string|null, start_over: bool}|null}|null
      */
     public function props(Server $server): ?array
     {
@@ -252,15 +348,32 @@ class VersionUpdates
             'last' => $last?->update_to !== null && $last->update_state !== null
                 ? ['to' => (string) $last->updateLabel(), 'state' => $last->update_state->value, 'error' => $last->error, 'at' => $last->ended_at?->toIso8601String()]
                 : null,
-            'rollback' => $rollback?->minecraft_version !== null
-                ? ['version' => $this->rollbackLabel($server, $rollback), 'update_to' => $rollback->pinned_for, 'saved_at' => $rollback->created_at?->toIso8601String()]
-                : null,
+            'rollback' => $this->rollbackProps($server, $rollback),
+        ];
+    }
+
+    /**
+     * What the page says about the world it can go back to; also for servers without updates.
+     *
+     * @return array{version: string, update_to: string|null, saved_at: string|null, start_over: bool}|null
+     */
+    public function rollbackProps(Server $server, ?WorldArchive $archive): ?array
+    {
+        return $archive === null ? null : [
+            'version' => $this->rollbackLabel($server, $archive),
+            'update_to' => $archive->pinned_for,
+            'saved_at' => $archive->created_at?->toIso8601String(),
+            'start_over' => $archive->settings !== null,
         ];
     }
 
     /** "26.2", or "Vanilla 26.2" when it brings back other software than the server runs now. */
     public function rollbackLabel(Server $server, WorldArchive $archive): string
     {
+        if ($archive->settings !== null) {
+            return (string) ($archive->settings['label'] ?? 'the old software');
+        }
+
         $software = Software::tryFrom((string) $archive->software);
 
         return $software !== null && $software !== $server->software

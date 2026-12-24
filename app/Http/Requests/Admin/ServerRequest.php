@@ -40,7 +40,7 @@ class ServerRequest extends FormRequest
 
         // Once a stop has saved its world, the version is what that world runs, and only an
         // update or a rollback moves it (#6115). An uploaded world's version is the admin's word.
-        if ($server instanceof Server && $server->versionIsLocked() && $this->input('software') === $server->software->value) {
+        if ($server instanceof Server && ! $this->startsOver() && $server->versionIsLocked() && $this->input('software') === $server->software->value) {
             $this->merge(['minecraft_version' => $server->minecraft_version]);
         }
 
@@ -55,6 +55,17 @@ class ServerRequest extends FormRequest
             'subdomain' => $this->normalisedSubdomain(),
             'wake_on_join' => $this->boolean('wake_on_join'),
         ]);
+    }
+
+    /**
+     * "Start over" ticked for a server with a saved world (#6571): its files go, so nothing about
+     * the old ones limits what can be picked.
+     */
+    public function startsOver(): bool
+    {
+        $server = $this->route('server');
+
+        return $server instanceof Server && $server->current_world_archive_id !== null && $this->boolean('start_over');
     }
 
     /**
@@ -96,6 +107,7 @@ class ServerRequest extends FormRequest
             'visibility' => ['required', Rule::enum(Visibility::class)],
             // The Minecraft EULA (#5367): ticked, starts write eula.txt with eula=true.
             'eula' => ['boolean'],
+            'start_over' => ['nullable', 'boolean'],
             'icon_url' => ['nullable', 'string', 'max:2048', 'url:https'],
             'server_type' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9-]+$/'],
             'location' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9-]+$/'],
@@ -179,7 +191,7 @@ class ServerRequest extends FormRequest
      */
     public function serverAttributes(): array
     {
-        $attributes = $this->safe()->except(['eula', ...array_keys(ServerConfigForm::rules())]);
+        $attributes = $this->safe()->except(['eula', 'start_over', ...array_keys(ServerConfigForm::rules())]);
         $software = Software::tryFrom((string) ($attributes['software'] ?? ''));
 
         if ($software === Software::Custom || $software === Software::PackUrl) {
@@ -293,7 +305,11 @@ class ServerRequest extends FormRequest
             function (Validator $validator): void {
                 $server = $this->route('server');
 
-                if ($server instanceof Server && $server->updating_to !== null && $this->input('software') !== $server->software->value) {
+                if ($this->startsOver() && $server instanceof Server) {
+                    if ($server->activeRun()->exists()) {
+                        $validator->errors()->add('start_over', "Stop {$server->name} first: its stop would save the old world again.");
+                    }
+                } elseif ($server instanceof Server && $server->updating_to !== null && $this->input('software') !== $server->software->value) {
                     $validator->errors()->add('software', "An update to {$server->updatingLabel()} is waiting. Cancel it before changing the software.");
                 } elseif ($server instanceof Server && $server->versionIsLocked()
                     && Software::tryFrom((string) $this->input('software'))?->isPack() === true) {
@@ -306,7 +322,7 @@ class ServerRequest extends FormRequest
             },
             function (Validator $validator): void {
                 $server = $this->route('server');
-                $this->config = ServerConfigForm::resolve($validator, $this->all(), $server instanceof Server ? $server : null);
+                $this->config = ServerConfigForm::resolve($validator, $this->all(), $server instanceof Server && ! $this->startsOver() ? $server : null);
             },
         ];
     }
@@ -332,7 +348,7 @@ class ServerRequest extends FormRequest
         $version = (string) $this->input('minecraft_version');
         $server = $this->route('server');
 
-        if ($server instanceof Server && $server->versionIsLocked() && $software !== $server->software) {
+        if ($server instanceof Server && ! $this->startsOver() && $server->versionIsLocked() && $software !== $server->software) {
             $this->resolveSoftwareChange($validator, $server, $software, $version);
 
             return;

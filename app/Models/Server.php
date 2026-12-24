@@ -299,6 +299,18 @@ class Server extends Model
             : $this->updating_to;
     }
 
+    /**
+     * What it runs, as people read it: "Paper 26.3", a Modrinth pack's title, "My own start command".
+     */
+    public function softwareLabel(): string
+    {
+        return match (true) {
+            $this->software === Software::Modrinth && $this->modrinth_title !== null => $this->modrinth_title,
+            in_array($this->software, Software::versioned(), true) => trim("{$this->software->label()} {$this->minecraft_version}"),
+            default => $this->software->label(),
+        };
+    }
+
     public function getRouteKeyName(): string
     {
         return 'slug';

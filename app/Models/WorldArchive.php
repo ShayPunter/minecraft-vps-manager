@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $minecraft_version
  * @property int|null $minecraft_build
  * @property int|null $java_version
+ * @property array<string, mixed>|null $settings set when the server started over (#6571): the software settings that go with this world (Server attributes), and "label"
  * @property string|null $world_version the version its level.dat names (#6553), null = not known
  * @property CarbonImmutable|null $version_checked_at when that was looked at (WorldVersion)
  * @property list<array{name: string, sha512: string}>|null $mods a Fabric server's mods/*.jar as saved (#6115); null = not listed
@@ -83,6 +84,7 @@ class WorldArchive extends Model
     {
         $this->pinned_at = null;
         $this->pinned_for = null;
+        $this->settings = null;
         $this->save();
     }
 
@@ -96,6 +98,7 @@ class WorldArchive extends Model
             'server_run_id' => 'integer',
             'files' => 'array',
             'mods' => 'array',
+            'settings' => 'array',
             'pinned_at' => 'datetime',
             'version_checked_at' => 'datetime',
             'minecraft_build' => 'integer',

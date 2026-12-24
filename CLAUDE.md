@@ -648,6 +648,13 @@ a real paste would use the machine's clipboard.
   Checked for real (Dec 24) with Mojang's and PaperMC's jars in `eclipse-temurin:25-jre`, running the generated step:
   Vanilla 26.3 → Paper, Paper 26.3 → Vanilla → Paper, and Paper 1.21.11 → Vanilla 26.3 with its End regions kept.
   Fabric and a real VPS weren't tried. E2E: `software-change.spec` (helpers in `tests/e2e/updates.ts`).
+- Starting over (#6571, Shay: "clear the files and install new ones"): the "Start over" box (`start_over`) →
+  `VersionUpdates::startOver()`. Nothing is deleted: `current_world_archive_id` becomes null, so the next start is an
+  ordinary first install (any software, any version), and the old archive is pinned with the server's
+  `FOLDER_SETTINGS` in `world_archives.settings`. Such a pin stays through later updates (they only unpin rows without
+  `settings`), so old worlds add up in storage until the server is deleted. `rollback()` puts world and settings back,
+  for packs and custom servers too (`RollBack.vue`). Properties and players on the form stay; run.sh,
+  user_jvm_args.txt and waiting file manager changes go. Refused while a run is active.
 - File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
   server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
   `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged
