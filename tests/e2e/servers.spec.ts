@@ -320,6 +320,39 @@ test('a link-only server opens and starts only through its share link', async ({
     await guestContext.close();
 });
 
+test('a new server without the EULA says so and does not start', async ({
+    page,
+}) => {
+    // #6749: it would make a VPS that can't run Minecraft.
+    await logIn(page, 'form-eula-admin@example.com');
+    await ensureWorldStorage(page);
+    await page.goto('/admin/servers/create');
+    await page.getByLabel('Name').fill('Unticked Box');
+    await page.getByLabel('Slug').fill('unticked-box');
+    const box = page.getByLabel('I accept the Minecraft EULA for this server');
+    const missing = page.locator('[data-test="eula-missing"]');
+    await expect(page.getByLabel('Software')).toHaveValue('vanilla');
+    await expect(missing).toContainText('Needed before the first start');
+    await box.check();
+    await expect(missing).toHaveCount(0);
+    await box.uncheck();
+    await page.getByLabel('Software').selectOption('custom');
+    await expect(missing).toHaveCount(0);
+    await page.getByLabel('Software').selectOption('vanilla');
+    await page.locator('[data-test="save-server"]').click();
+    await expect(page.getByText('Created Unticked Box.')).toBeVisible();
+
+    await page.goto('/dashboard');
+    const card = page.locator('[data-test="server-unticked-box"]');
+    await card.getByRole('button', { name: 'Start Unticked Box' }).click();
+    await expect(
+        page.getByText('an admin has to accept the Minecraft EULA first'),
+    ).toBeVisible();
+    await expect(card.locator('[data-test="server-status"]')).toHaveText(
+        'Stopped',
+    );
+});
+
 test('the player who started a server stops it from the dashboard', async ({
     page,
     browser,

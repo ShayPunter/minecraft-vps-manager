@@ -210,7 +210,7 @@ class SoftwareInstallTest extends TestCase
 
     public function test_the_first_start_installs_paper_with_its_published_hash(): void
     {
-        $server = Server::factory()->create(['slug' => 'paper', 'software' => Software::Paper, 'minecraft_version' => '26.3', 'java_version' => 25, 'start_command' => 'java -Xms6400M -Xmx6400M -jar server.jar nogui']);
+        $server = Server::factory()->create(['slug' => 'paper', 'eula_accepted_at' => now(), 'software' => Software::Paper, 'minecraft_version' => '26.3', 'java_version' => 25, 'start_command' => 'java -Xms6400M -Xmx6400M -jar server.jar nogui']);
 
         $run = $this->startAndBoot($server);
 
@@ -225,7 +225,7 @@ class SoftwareInstallTest extends TestCase
 
     public function test_fabric_runs_its_installer_on_top_of_the_vanilla_jar(): void
     {
-        $server = Server::factory()->create(['slug' => 'fabric', 'software' => Software::Fabric, 'minecraft_version' => '1.21.11']);
+        $server = Server::factory()->create(['slug' => 'fabric', 'eula_accepted_at' => now(), 'software' => Software::Fabric, 'minecraft_version' => '1.21.11']);
 
         $this->startAndBoot($server);
 
@@ -237,7 +237,7 @@ class SoftwareInstallTest extends TestCase
 
     public function test_a_server_with_a_saved_world_is_never_installed_over(): void
     {
-        $server = Server::factory()->create(['slug' => 'paper', 'software' => Software::Paper, 'minecraft_version' => '26.3']);
+        $server = Server::factory()->create(['slug' => 'paper', 'eula_accepted_at' => now(), 'software' => Software::Paper, 'minecraft_version' => '26.3']);
         $archives = $this->app->make(Archives::class);
         $path = $archives->newPath($server, 'upload.zip');
         $this->app->make(WorldStorage::class)->disk()->put($path, 'a saved world');
@@ -260,7 +260,7 @@ class SoftwareInstallTest extends TestCase
 
     public function test_an_unreachable_source_at_start_is_tried_again_on_the_next_check(): void
     {
-        $server = Server::factory()->create(['slug' => 'paper', 'software' => Software::Paper, 'minecraft_version' => '26.3']);
+        $server = Server::factory()->create(['slug' => 'paper', 'eula_accepted_at' => now(), 'software' => Software::Paper, 'minecraft_version' => '26.3']);
         $this->versions()->failWith("Couldn't reach PaperMC's version list: timeout");
 
         $run = $this->startAndBoot($server);
@@ -284,7 +284,7 @@ class SoftwareInstallTest extends TestCase
     public function test_the_edit_page_shows_the_software(): void
     {
         $admin = User::factory()->admin()->create();
-        $server = Server::factory()->create(['slug' => 'paper', 'software' => Software::Paper, 'minecraft_version' => '26.3']);
+        $server = Server::factory()->create(['slug' => 'paper', 'eula_accepted_at' => now(), 'software' => Software::Paper, 'minecraft_version' => '26.3']);
 
         $this->actingAs($admin)->get("/admin/servers/{$server->slug}/edit")
             ->assertInertia(fn (AssertableInertia $page) => $page

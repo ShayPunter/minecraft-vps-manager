@@ -500,7 +500,9 @@ a real paste would use the machine's clipboard.
 - EULA (#5367, from #5351's criteria): `servers.eula_accepted_at/by`, the "I accept the
   Minecraft EULA for this server" box in the server form (ticking again keeps the first
   acceptance, unticking clears it). Ticked, prepare.sh writes `eula.txt` with `eula=true`
-  before every start; unticked, it leaves the folder's own eula.txt alone. prepare.sh also
+  before every start; unticked, it leaves the folder's own eula.txt alone. `Server::needsEula()` (#6749) makes
+  Start refuse a first start of anything the app installs without it, before a VPS exists; custom servers,
+  any saved or uploaded world and an eula.txt waiting in the file manager pass. prepare.sh also
   `chmod 0755`s top-level `*.sh` files, since the default start command is `./run.sh` and zips
   made on Windows lose the executable bit.
 - Software installs (#5351, `App\Minecraft`): `servers.software` (`Software` enum: custom,

@@ -8,6 +8,7 @@ use App\Enums\RunStatus;
 use App\Enums\Visibility;
 use App\Models\Server;
 use App\Models\User;
+use App\Models\WorldStorageSetting;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerLauncher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -94,6 +95,19 @@ class AdminServerTest extends TestCase
             ['server_type' => 'cx33', 'location' => 'fsn1'],
             $this->app->make(ServerCatalog::class)->defaults(),
         );
+    }
+
+    public function test_the_list_and_the_new_server_page_say_when_world_storage_is_missing(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->get('/admin/servers')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', null));
+        $this->actingAs($admin)->get('/admin/servers/create')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', null));
+
+        WorldStorageSetting::query()->delete();
+        config(['world_storage.env' => []]);
+        $problem = "World storage isn't set up yet: fill it in under Admin → World storage.";
+        $this->actingAs($admin)->get('/admin/servers')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', $problem));
+        $this->actingAs($admin)->get('/admin/servers/create')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', $problem));
     }
 
     public function test_an_admin_creates_a_server(): void

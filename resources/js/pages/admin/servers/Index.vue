@@ -57,10 +57,7 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
             </Button>
         </div>
 
-        <StorageProblem
-            v-if="servers.length > 0"
-            :problem="storageProblem"
-        />
+        <StorageProblem v-if="servers.length > 0" :problem="storageProblem" />
 
         <!-- The first visit (#6749): what to set up, in the order that works. -->
         <div
@@ -73,8 +70,8 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                 <li>
                     <Link :href="worldStorage()" class="font-medium underline"
                         >World storage</Link
-                    >
-                    <span class="text-muted-foreground">
+                    >{{ ' '
+                    }}<span class="text-muted-foreground">
                         {{
                             storageProblem
                                 ? '(needed: no server can start without it)'

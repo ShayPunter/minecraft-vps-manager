@@ -204,7 +204,7 @@ class ModpackInstallTest extends TestCase
 
     public function test_the_first_start_of_a_server_pack_downloads_checks_and_runs_its_installer(): void
     {
-        $server = Server::factory()->create(['slug' => 'atm10', 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400, 'start_command' => 'sh mvm-launch.sh']);
+        $server = Server::factory()->create(['slug' => 'atm10', 'eula_accepted_at' => now(), 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400, 'start_command' => 'sh mvm-launch.sh']);
 
         $run = $this->startAndBoot($server);
 
@@ -225,7 +225,7 @@ class ModpackInstallTest extends TestCase
 
     public function test_the_first_start_of_a_modrinth_pack_checks_every_file_and_installs_its_loader(): void
     {
-        $server = Server::factory()->create(['slug' => 'cobble', 'software' => Software::Modrinth, 'modrinth_project_id' => 'AAAAAAAA', 'modrinth_version_id' => 'AAAAAAA1', 'modrinth_title' => 'Cobble Pack', 'minecraft_version' => '1.21.11', 'heap_mb' => 6400]);
+        $server = Server::factory()->create(['slug' => 'cobble', 'eula_accepted_at' => now(), 'software' => Software::Modrinth, 'modrinth_project_id' => 'AAAAAAAA', 'modrinth_version_id' => 'AAAAAAA1', 'modrinth_title' => 'Cobble Pack', 'minecraft_version' => '1.21.11', 'heap_mb' => 6400]);
 
         $this->startAndBoot($server);
 
@@ -249,7 +249,7 @@ class ModpackInstallTest extends TestCase
 
     public function test_a_neoforge_modrinth_pack_runs_its_installer_in_the_server_folder(): void
     {
-        $server = Server::factory()->create(['slug' => 'frontier', 'software' => Software::Modrinth, 'modrinth_project_id' => 'BBBBBBBB', 'modrinth_version_id' => 'BBBBBBB5', 'minecraft_version' => '1.21.11', 'heap_mb' => 6400]);
+        $server = Server::factory()->create(['slug' => 'frontier', 'eula_accepted_at' => now(), 'software' => Software::Modrinth, 'modrinth_project_id' => 'BBBBBBBB', 'modrinth_version_id' => 'BBBBBBB5', 'minecraft_version' => '1.21.11', 'heap_mb' => 6400]);
 
         $this->startAndBoot($server);
 
@@ -261,7 +261,7 @@ class ModpackInstallTest extends TestCase
 
     public function test_modrinth_down_at_start_is_tried_again_and_a_broken_pack_gives_up(): void
     {
-        $server = Server::factory()->create(['slug' => 'cobble', 'software' => Software::Modrinth, 'modrinth_project_id' => 'AAAAAAAA', 'modrinth_version_id' => 'AAAAAAA2', 'heap_mb' => 6400]);
+        $server = Server::factory()->create(['slug' => 'cobble', 'eula_accepted_at' => now(), 'software' => Software::Modrinth, 'modrinth_project_id' => 'AAAAAAAA', 'modrinth_version_id' => 'AAAAAAA2', 'heap_mb' => 6400]);
         $this->modrinth()->failWith("Couldn't reach Modrinth: timeout");
 
         $run = $this->startAndBoot($server);
@@ -284,7 +284,7 @@ class ModpackInstallTest extends TestCase
 
     public function test_a_saved_world_is_never_reinstalled_but_the_memory_still_follows_the_type(): void
     {
-        $server = Server::factory()->create(['slug' => 'atm10', 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 13056]);
+        $server = Server::factory()->create(['slug' => 'atm10', 'eula_accepted_at' => now(), 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 13056]);
         $archives = $this->app->make(Archives::class);
         $path = $archives->newPath($server, 'upload.zip');
         $this->app->make(WorldStorage::class)->disk()->put($path, 'a saved world');
@@ -300,7 +300,7 @@ class ModpackInstallTest extends TestCase
 
     public function test_a_pack_install_gets_a_longer_boot_timeout(): void
     {
-        $pack = Server::factory()->create(['slug' => 'atm10', 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400]);
+        $pack = Server::factory()->create(['slug' => 'atm10', 'eula_accepted_at' => now(), 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400]);
         $custom = Server::factory()->create(['slug' => 'plain']);
         $this->shell()->failMatching('prepare.sh', 75, 'still installing'); // busy: never set up
         $packRun = $this->app->make(ServerLauncher::class)->start($pack, User::factory()->create(), null)->refresh();
@@ -328,7 +328,7 @@ class ModpackInstallTest extends TestCase
     public function test_a_servers_own_boot_timeout_replaces_the_defaults_both_ways(): void
     {
         // Longer than the pack default, and shorter than the plain one.
-        $pack = Server::factory()->create(['slug' => 'atm10', 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400, 'boot_timeout_minutes' => 90]);
+        $pack = Server::factory()->create(['slug' => 'atm10', 'eula_accepted_at' => now(), 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400, 'boot_timeout_minutes' => 90]);
         $quick = Server::factory()->create(['slug' => 'quick', 'boot_timeout_minutes' => 10]);
         $this->assertSame(90, $pack->bootTimeoutMinutes());
         $this->assertSame(10, $quick->bootTimeoutMinutes());
@@ -384,7 +384,7 @@ class ModpackInstallTest extends TestCase
     public function test_the_edit_page_shows_the_pack(): void
     {
         $admin = User::factory()->admin()->create();
-        $server = Server::factory()->create(['slug' => 'cobble', 'software' => Software::Modrinth, 'modrinth_project_id' => 'AAAAAAAA', 'modrinth_version_id' => 'AAAAAAA2', 'modrinth_title' => 'Cobble Pack', 'heap_mb' => 6400]);
+        $server = Server::factory()->create(['slug' => 'cobble', 'eula_accepted_at' => now(), 'software' => Software::Modrinth, 'modrinth_project_id' => 'AAAAAAAA', 'modrinth_version_id' => 'AAAAAAA2', 'modrinth_title' => 'Cobble Pack', 'heap_mb' => 6400]);
 
         $this->actingAs($admin)->get("/admin/servers/{$server->slug}/edit")
             ->assertInertia(fn (AssertableInertia $page) => $page

@@ -517,7 +517,7 @@ class VersionUpdateTest extends TestCase
 
     public function test_paper_offers_a_newer_build_of_the_same_version(): void
     {
-        $server = Server::factory()->create(['name' => 'Survival', 'slug' => 'survival', 'software' => Software::Paper, 'minecraft_version' => '26.3', 'java_version' => 25]);
+        $server = Server::factory()->create(['name' => 'Survival', 'slug' => 'survival', 'software' => Software::Paper, 'minecraft_version' => '26.3', 'java_version' => 25, 'eula_accepted_at' => now()]);
         $this->stop($this->boot($this->start($server)));
         $this->assertSame(1, $server->refresh()->minecraft_build, 'The first start installed build 1.');
 

@@ -317,7 +317,7 @@ class SoftwareChangeTest extends TestCase
         $this->assertNotNull($world);
         $command = $server->start_command;
 
-        $this->save(['software' => 'paper', 'minecraft_version' => '1.21.11', 'start_over' => '1', 'extra_properties' => 'level-seed=42', 'props' => ['motd' => 'Hi']])
+        $this->save(['software' => 'paper', 'minecraft_version' => '1.21.11', 'start_over' => '1', 'eula' => '1', 'extra_properties' => 'level-seed=42', 'props' => ['motd' => 'Hi']])
             ->assertSessionHasNoErrors()
             ->assertInertiaFlash('toast.message', 'Saved Survival. The next start clears its files and installs Paper 1.21.11 with a new world. The old world is kept.');
 

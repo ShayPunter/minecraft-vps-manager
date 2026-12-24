@@ -7,8 +7,11 @@ use App\Cloud\CloudProvider;
 use App\Cloud\CloudServer;
 use App\Cloud\FakeCloudProvider;
 use App\Cloud\ServerSpec;
+use App\Enums\FileAction;
 use App\Enums\RunStatus;
+use App\Minecraft\Software;
 use App\Models\Server;
+use App\Models\ServerFileChange;
 use App\Models\ServerRun;
 use App\Models\User;
 use App\Servers\FakeMinecraftProbe;
@@ -39,6 +42,43 @@ class ServerStartTest extends TestCase
         $this->assertInstanceOf(FakeCloudProvider::class, $cloud);
 
         return $cloud;
+    }
+
+    public function test_a_first_start_without_the_eula_is_refused_before_a_vps_is_made(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $refused = "can't start yet: an admin has to accept the Minecraft EULA first, under Software on its edit page.";
+
+        foreach ([Software::Vanilla, Software::Paper, Software::Fabric, Software::PackUrl, Software::Modrinth] as $software) {
+            $server = Server::factory()->create(['name' => 'Survival', 'software' => $software, 'minecraft_version' => '26.3']);
+            $this->actingAs($admin)->post("/servers/{$server->slug}/start")
+                ->assertInertiaFlash('toast.message', "Survival {$refused}");
+        }
+
+        $this->assertSame(0, ServerRun::query()->count());
+        $this->assertSame([], $this->fake()->managedServers());
+
+        $server = Server::query()->firstOrFail();
+        $server->forceFill(['eula_accepted_at' => now()])->save();
+        $this->assertFalse($server->needsEula());
+    }
+
+    public function test_a_server_that_may_bring_its_own_eula_txt_isnt_asked(): void
+    {
+        $this->assertFalse(Server::factory()->create(['software' => Software::Custom])->needsEula());
+
+        $server = Server::factory()->create(['software' => Software::Vanilla, 'minecraft_version' => '26.3']);
+        $this->assertTrue($server->needsEula());
+
+        // Written in the file manager, for the next start.
+        $change = new ServerFileChange;
+        $change->forceFill(['server_id' => $server->id, 'path' => 'eula.txt', 'action' => FileAction::Write, 'contents' => 'eula=true'])->save();
+        $this->assertFalse($server->needsEula());
+        $change->delete();
+
+        $server->current_world_archive_id = $server->worldArchives()->forceCreate(['path' => "{$server->slug}/20261224-200000-abcdefgh-upload.zip", 'size' => 10, 'source' => 'upload'])->id;
+        $server->save();
+        $this->assertFalse($server->needsEula());
     }
 
     public function test_a_player_starts_a_server_and_it_reaches_online(): void
