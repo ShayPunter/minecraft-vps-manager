@@ -192,13 +192,6 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
-        // alerts.spec (#6545).
-        User::factory()->admin()->create([
-            'name' => 'Ada Alert',
-            'email' => 'alerts-admin@example.com',
-            'created_at' => now()->subYear(),
-        ]);
-
         // mobile-menu.spec and contrast.spec (#6737, #6738).
         User::factory()->create([
             'name' => 'Shelly Player',
@@ -217,6 +210,22 @@ class E2ESeeder extends Seeder
             User::factory()->admin()->create([
                 'name' => 'Shelly '.ucfirst($name),
                 'email' => "shell-{$name}@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
+
+        // alerts.spec (#6545).
+        User::factory()->admin()->create([
+            'name' => 'Ada Alert',
+            'email' => 'alerts-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
+        // server-form.spec (#6732, #6748): one admin per test, for Fortify's login limit.
+        foreach (['errors', 'create'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Finn '.ucfirst($name),
+                'email' => "form-{$name}-admin@example.com",
                 'created_at' => now()->subYear(),
             ]);
         }
