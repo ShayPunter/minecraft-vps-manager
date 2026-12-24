@@ -198,6 +198,13 @@ class E2ESeeder extends Seeder
             'email' => 'alerts-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // world-switch.spec (#6731).
+        User::factory()->admin()->create([
+            'name' => 'Wes Worlds',
+            'email' => 'worlds-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

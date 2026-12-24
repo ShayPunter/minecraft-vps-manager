@@ -31,6 +31,7 @@ use Illuminate\Support\Facades\Log;
  *   now()      the same on a maintenance boot: nobody can join, and it stops by itself.
  *   cancel()   drops a queued update.
  *   rollback() points the server back at the archive from before the last update.
+ *   useWorld() does the same for any archive the server still has (#6731).
  *
  *   startOver() sets the saved world aside with its software (#6571): the next start finds none
  *              and installs into an empty folder.
@@ -154,9 +155,6 @@ class VersionUpdates
         $this->clear($server);
     }
 
-    /** Server attributes that belong to the files in its folder: set aside and put back with them. */
-    private const FOLDER_SETTINGS = ['software', 'minecraft_version', 'minecraft_build', 'java_version', 'start_command', 'heap_mb', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'run_sh', 'user_jvm_args'];
-
     /**
      * Clear the server's files (#6571): $attributes is what the form saved, which the next start
      * installs from nothing. The world from before stays in storage until the server is deleted,
@@ -177,7 +175,7 @@ class VersionUpdates
                     throw new UpdateRefused("Stop {$server->name} first: its stop would save the old world again.");
                 }
 
-                $old = array_intersect_key($server->getAttributes(), array_flip(self::FOLDER_SETTINGS));
+                $old = array_intersect_key($server->getAttributes(), array_flip(WorldArchive::SOFTWARE_SETTINGS));
                 $label = $server->softwareLabel();
 
                 $server->fill([...$attributes, 'run_sh' => null, 'user_jvm_args' => null]);
@@ -207,56 +205,103 @@ class VersionUpdates
     }
 
     /**
-     * Back to the world and version from before the last update. Play since then is lost.
+     * Back to the world and version from before the last update or start over. The world it leaves
+     * is kept (#6731).
      *
      * @throws UpdateRefused
      */
     public function rollback(Server $server): WorldArchive
     {
-        if ($server->activeRun()->exists()) {
-            throw new UpdateRefused("Stop {$server->name} first: its stop would save over the rollback.");
-        }
-
         $archive = $this->rollbackPoint($server);
 
-        if ($archive === null) {
+        if ($archive === null && ! $server->activeRun()->exists()) {
             throw new UpdateRefused("{$server->name} has no saved world from before an update to go back to.");
         }
 
-        $startedOver = $archive->settings !== null;
+        // Edits waiting for the new files don't fit the old ones.
+        $dropEdits = $archive?->isBeforeStartOver() ?? false;
+        $this->switchTo($server, $archive, $dropEdits);
 
-        if ($archive->settings !== null) {
-            $this->putBack($server, $archive->settings);
-        } else {
-            $software = Software::tryFrom((string) $archive->software) ?? $server->software;
+        return $archive ?? throw new UpdateRefused("Stop {$server->name} first.");
+    }
 
-            if ($software !== $server->software) {
-                $server->software = $software;
-                $server->start_command = Installer::commandFor($server->start_command, $software);
-            }
-
-            $server->minecraft_version = $archive->minecraft_version;
-            $server->minecraft_build = $archive->minecraft_build;
-            $server->java_version = $archive->java_version ?? $server->java_version;
+    /**
+     * "Use this world" on a kept archive (#6731): the next start downloads it, with the software it
+     * was saved with. The one it takes over from is kept, so this can be undone the same way.
+     *
+     * @throws UpdateRefused
+     */
+    public function useWorld(Server $server, WorldArchive $archive): void
+    {
+        if ($archive->id === $server->current_world_archive_id) {
+            throw new UpdateRefused("{$archive->fileName()} is already the current world.");
         }
 
-        $server->current_world_archive_id = $archive->id;
-        $server->updating_to = null;
-        $server->updating_software = null;
-        $server->update_java_version = null;
-        $server->save();
+        // Saved before #6731, so only its level.dat can tell: never open it in an older version.
+        $version = $server->minecraft_version;
 
-        // It's the current world again, which is always kept.
-        $archive->unpin();
+        if ($archive->settings === null && $archive->minecraft_version === null && $archive->world_version !== null && $version !== null
+            && version_compare($archive->world_version, $version, '>')) {
+            throw new UpdateRefused("That world was last played on Minecraft {$archive->world_version}, and {$server->name} is on {$version}: it can't be opened in an older version. Download it, or make a new server for it.");
+        }
 
-        // Edits waiting for the new files don't fit the old ones.
-        if ($startedOver) {
+        $this->switchTo($server, $archive, true);
+    }
+
+    /**
+     * @throws UpdateRefused
+     */
+    private function switchTo(Server $server, ?WorldArchive $archive, bool $dropEdits): void
+    {
+        try {
+            // The lock every start takes, so none can begin with the other world meanwhile.
+            Cache::lock('mvm:start', 15)->block(5, fn () => DB::transaction(function () use ($server, $archive): void {
+                if ($archive === null || $server->activeRun()->exists()) {
+                    throw new UpdateRefused("Stop {$server->name} first: its stop would save over the world you go back to.");
+                }
+
+                $server->refresh();
+                $settings = $archive->settings;
+
+                if ($server->current_world_archive_id !== $archive->id) {
+                    $server->currentWorldArchive?->keepReplaced($server);
+                }
+
+                if ($settings !== null) {
+                    $this->putBack($server, $settings);
+                } elseif ($archive->minecraft_version !== null) {
+                    $software = Software::tryFrom((string) $archive->software) ?? $server->software;
+
+                    if ($software !== $server->software) {
+                        $server->software = $software;
+                        $server->start_command = Installer::commandFor($server->start_command, $software);
+                    }
+
+                    $server->minecraft_version = $archive->minecraft_version;
+                    $server->minecraft_build = $archive->minecraft_build;
+                    $server->java_version = $archive->java_version ?? $server->java_version;
+                }
+
+                $server->current_world_archive_id = $archive->id;
+                $server->updating_to = null;
+                $server->updating_software = null;
+                $server->update_java_version = null;
+                $server->save();
+
+                // It's the current world again, which is always kept.
+                $archive->unpin();
+            }));
+        } catch (LockTimeoutException) {
+            throw new UpdateRefused('Another server is being started right now. Try again in a moment.');
+        }
+
+        $server->unsetRelation('currentWorldArchive');
+
+        if ($dropEdits) {
             $this->files->forget($server);
         }
 
-        Log::info('Rolled back a version update', ['server' => $server->slug, 'to' => $server->softwareLabel(), 'archive' => $archive->id]);
-
-        return $archive;
+        Log::info('Went back to a saved world', ['server' => $server->slug, 'to' => $server->softwareLabel(), 'archive' => $archive?->id]);
     }
 
     /**
@@ -266,7 +311,7 @@ class VersionUpdates
      */
     public function putBack(Server $server, array $settings): void
     {
-        $server->forceFill(array_intersect_key($settings, array_flip(self::FOLDER_SETTINGS)));
+        $server->forceFill(array_intersect_key($settings, array_flip(WorldArchive::SOFTWARE_SETTINGS)));
 
         try {
             $memory = $this->catalog->findType($server->server_type)?->memoryGb;
@@ -291,6 +336,8 @@ class VersionUpdates
 
         return $server->worldArchives()
             ->whereNotNull('pinned_at')
+            // Replaced ones (#6731) have their own "Use this world".
+            ->whereNull('settings->reason')
             ->where(fn ($query) => $query
                 ->whereNotNull('settings')
                 ->when($updates, fn ($query) => $query->orWhere(fn ($query) => $query
@@ -363,7 +410,7 @@ class VersionUpdates
             'version' => $this->rollbackLabel($server, $archive),
             'update_to' => $archive->pinned_for,
             'saved_at' => $archive->created_at?->toIso8601String(),
-            'start_over' => $archive->settings !== null,
+            'start_over' => $archive->isBeforeStartOver(),
         ];
     }
 

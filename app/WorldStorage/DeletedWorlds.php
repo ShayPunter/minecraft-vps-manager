@@ -31,7 +31,7 @@ class DeletedWorlds
         'eula_accepted_at', 'eula_accepted_by',
     ];
 
-    private const ARCHIVE_FIELDS = ['sha256', 'source', 'files', 'mods', 'uploaded_by', 'world_version', 'version_checked_at'];
+    private const ARCHIVE_FIELDS = ['sha256', 'source', 'files', 'mods', 'uploaded_by', 'world_version', 'version_checked_at', 'has_level'];
 
     private const SLUG_MAX = 40;
 
@@ -48,7 +48,7 @@ class DeletedWorlds
 
     /**
      * The saves worth keeping when the server goes: its current world (else its newest save), and
-     * the worlds from before a start over, which hold a different world.
+     * the worlds from before a start over or a replacement (#6731), which can be a different world.
      *
      * @return Collection<int, WorldArchive>
      */
@@ -58,7 +58,7 @@ class DeletedWorlds
         $newest = $archives->firstWhere('id', $server->current_world_archive_id) ?? $archives->first();
 
         return $archives
-            ->filter(fn (WorldArchive $archive): bool => $archive->id === $newest?->id || $archive->settings !== null)
+            ->filter(fn (WorldArchive $archive): bool => $archive->id === $newest?->id || $archive->isBeforeStartOver() || $archive->wasReplaced())
             ->values()
             ->toBase();
     }
@@ -72,13 +72,15 @@ class DeletedWorlds
     {
         DB::transaction(function () use ($server, $archives): void {
             foreach ($archives as $archive) {
+                // Set aside with its own software; any other one goes with the server's.
+                $own = $archive->isBeforeStartOver() || $archive->wasReplaced() ? $archive->settings : null;
                 $world = new DeletedWorld;
                 $world->server_name = $server->name;
                 $world->server_slug = $server->slug;
-                $world->label = $archive->settings !== null ? (string) ($archive->settings['label'] ?? '') : $server->softwareLabel();
+                $world->label = $own !== null ? (string) ($own['label'] ?? '') : $server->softwareLabel();
                 $world->server = [
                     ...array_intersect_key($server->attributesToArray(), array_flip(self::SERVER_SETTINGS)),
-                    'before_start_over' => $archive->settings,
+                    'before_start_over' => $own,
                 ];
                 $world->path = $archive->path;
                 $world->size = $archive->size;

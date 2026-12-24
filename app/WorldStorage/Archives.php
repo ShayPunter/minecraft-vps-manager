@@ -8,6 +8,7 @@ use App\Models\ServerRun;
 use App\Models\User;
 use App\Models\WorldArchive;
 use App\Servers\ServerFiles;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -19,7 +20,8 @@ use Throwable;
 /**
  * A server's world archives on the storage server (#5288). Each one is a file under
  * `<slug>/` in the base folder plus a WorldArchive row; the server's current one is what
- * the next start downloads. Only the newest `world_storage.keep` (3) are kept.
+ * the next start downloads. Only the newest `world_storage.keep` (3) are kept, and every world
+ * that was replaced by an upload, an import or a switch (#6731).
  */
 class Archives
 {
@@ -35,7 +37,11 @@ class Archives
     /** How many files in an import folder the admin page lists. */
     public const IMPORT_LIST_LIMIT = 50;
 
-    public function __construct(private readonly WorldStorage $storage) {}
+    public function __construct(
+        private readonly WorldStorage $storage,
+        private readonly RangeReader $ranges,
+        private readonly Repository $cache,
+    ) {}
 
     public function importFolder(Server $server): string
     {
@@ -146,6 +152,7 @@ class Archives
         }
 
         $archive = $this->record($server, $path, $size, null, 'import', null, $by, null);
+        $this->lookForLevel($archive);
 
         Log::info('World archive imported', ['server' => $server->slug, 'archive' => $archive->id, 'size' => $size, 'by' => $by->id]);
 
@@ -224,6 +231,8 @@ class Archives
         }
 
         $archive = $this->record($server, $path, $size, $sha256, 'upload', null, $by, ArchiveFormat::serverFiles($local));
+        $archive->has_level = ArchiveFormat::hasLevel($local);
+        $archive->save();
 
         Log::info('World archive uploaded', ['server' => $server->slug, 'archive' => $archive->id, 'size' => $size, 'by' => $by->id]);
 
@@ -231,9 +240,52 @@ class Archives
     }
 
     /**
-     * Make a stored file the server's current archive, then drop the oldest past the limit.
+     * Whether an import or a direct upload holds a world (#6731). The app never has the file
+     * itself: a zip's list is read with a few ranged reads. Best effort, null = couldn't look.
      */
+    public function lookForLevel(WorldArchive $archive): void
+    {
+        if (ArchiveFormat::fromName($archive->path) !== ArchiveFormat::ZIP) {
+            return;
+        }
+
+        try {
+            $archive->has_level = ArchiveIndex::of($archive, $this->storage, $this->ranges, $this->cache)->hasLevel();
+            $archive->save();
+        } catch (Throwable $e) {
+            Log::info("Didn't look for a level.dat in {$archive->path}: {$e->getMessage()}");
+        }
+    }
+
     /**
+     * Before the server switches to it: the file is still there, and whole.
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException
+     */
+    public function assertStored(WorldArchive $archive): void
+    {
+        $disk = $this->storage->disk();
+
+        try {
+            $size = $disk->exists($archive->path) ? $disk->size($archive->path) : null;
+        } catch (Throwable $e) {
+            throw new RuntimeException("Couldn't read {$archive->path} on world storage: {$e->getMessage()}", previous: $e);
+        }
+
+        if ($size === null) {
+            throw new RuntimeException("{$archive->fileName()} isn't in world storage any more.");
+        }
+
+        if ($size !== $archive->size) {
+            throw new RuntimeException("{$archive->fileName()} is {$size} bytes in world storage and was {$archive->size}.");
+        }
+    }
+
+    /**
+     * Make a stored file the server's current archive, then drop the oldest past the limit. A
+     * stop's save carries the world on; anything else replaces it, so that one is kept (#6731).
+     *
      * @param  array<string, string>|null  $files  the world's own server.properties etc. (#5377, ServerFiles); null = not known yet (an import, #6092)
      * @param  list<array{name: string, sha512: string}>|null  $mods  a Fabric server's mods (#6115); null = not listed
      */
@@ -250,6 +302,17 @@ class Archives
             $archive->mods = $mods;
             $archive->server_run_id = $run?->id;
             $archive->uploaded_by = $by?->id;
+
+            if ($source === 'save') {
+                $archive->noteSoftware($server, 'save');
+            } else {
+                // As the database has it: the caller's copy can be as old as the upload is long.
+                WorldArchive::query()
+                    ->whereKey(Server::query()->whereKey($server->id)->value('current_world_archive_id'))
+                    ->first()
+                    ?->keepReplaced($server);
+            }
+
             $archive->save();
 
             $server->current_world_archive_id = $archive->id;
@@ -264,8 +327,8 @@ class Archives
     }
 
     /**
-     * Keep the newest few, and always the current one and the pinned one (the world from before
-     * the last version update, #6115). A file that won't delete is logged
+     * Keep the newest few, and always the current one and the pinned ones (the world from before
+     * the last version update #6115 or a start over #6571, and replaced ones #6731). A file that won't delete is logged
      * and its row kept, so the next prune tries again.
      */
     public function prune(Server $server): void

@@ -127,6 +127,9 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::post('servers/{server}/world/link', [WorldArchiveController::class, 'importLink'])
             ->middleware('throttle:10,1')
             ->name('servers.world.link');
+        // Back to a kept world (#6731).
+        Route::post('servers/{server}/world/{archive}/use', [WorldArchiveController::class, 'useWorld'])
+            ->whereNumber('archive')->name('servers.world.use');
         Route::get('servers/{server}/world/{archive}', [WorldArchiveController::class, 'show'])->name('servers.world.show');
 
         // DNS names for servers (#5338). Saving calls Cloudflare, so it's throttled.

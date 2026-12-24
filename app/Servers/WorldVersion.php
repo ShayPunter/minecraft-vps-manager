@@ -99,6 +99,11 @@ class WorldVersion
             $archive->version_checked_at = now();
         }
 
+        // The software noted with the save (#6731) follows what the world just said.
+        if (($archive->settings['reason'] ?? null) === 'save') {
+            $archive->noteSoftware($server, 'save');
+        }
+
         $archive->save();
     }
 
