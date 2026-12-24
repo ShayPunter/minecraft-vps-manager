@@ -133,8 +133,7 @@ a real paste would use the machine's clipboard.
   starts (Shay, Nov 29: a fallback to the newest 20 across all servers made every server
   without history show, and change with, the others' times).
   The presenter sends `typical_boot_seconds` (stopped or starting) and
-  `boot_elapsed_seconds` (starting); `ServerCard` shows "Usually ready in about N min.",
-  "About N min left." and "Any moment now.".
+  `boot_elapsed_seconds` (starting); `BootEstimateNote` shows them (#6743).
   `servers:sweep` every 10 minutes (stuck `stopping` → `stop_failed`; retry
   `stop_failed`; delete managed VPSes no active run knows, matching the run id at the end of
   the VPS name so a run still provisioning isn't hit; one alert per run older than
@@ -254,6 +253,13 @@ a real paste would use the machine's clipboard.
   `ServerLauncher::start()`. A new limit goes in both. One object per page, so a poll costs the same however many servers
   there are. `/s/{token}/login` puts the share page in the session as the intended URL. Error toasts stay until closed
   (`errorToast`).
+- Joining (#6735): the presenter's `game` ("Java Edition · Paper 26.2"; a run that updates shows its new version) and
+  `HowToJoin.vue`'s steps. `whitelist` comes from `App\Servers\Whitelists` (own setting, else the saved world's
+  server.properties, cached per archive) and is null for guests on the home page.
+- Waiting (#6743): `BootEstimateNote` ("About 3 min left", "Taking longer than usual (18 min so far)", a modpack's first start),
+  `useStartedTitle` (the tab's title follows the server this tab started, `sessionStorage`), `ReadyNotice` /
+  `useReadyNotice` (#6766: a browser notification and a sound from the open page; hidden on phones, where pages can't).
+- Large text (#6764): cards must fit 390 px with 200% text, so nothing in `ServerCard` may be `nowrap` (`status.spec`).
 - Stop is `StopServerButton` everywhere (#6734). It asks first when `players_online` isn't 0 on an online server, so also right
   after it came online (no ping yet): E2E uses `pressStop(scope, name)` from `fixtures.ts`.
 - World storage (#5288, `App\WorldStorage`): one SFTP or FTP(S) server, set in Admin →
