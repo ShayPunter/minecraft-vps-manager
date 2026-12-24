@@ -3,7 +3,8 @@ import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import Heading from '@/components/Heading.vue';
-import { index } from '@/routes/admin/servers';
+import { shortDateTime } from '@/lib/dates';
+import { edit, index, log as show } from '@/routes/admin/servers';
 
 type LogLine = {
     id: number;
@@ -36,12 +37,13 @@ const props = defineProps<{
 }>();
 
 defineOptions({
-    layout: {
+    layout: (page: { server: { name: string; slug: string } }) => ({
         breadcrumbs: [
             { title: 'Servers', href: index() },
-            { title: 'Log', href: '#' },
+            { title: page.server.name, href: edit(page.server.slug) },
+            { title: 'Log', href: show(page.server.slug) },
         ],
-    },
+    }),
 });
 
 // Kept here, not in props: polling appends to it without a page visit.
@@ -101,10 +103,6 @@ function onScroll(): void {
 
     const { scrollTop, scrollHeight, clientHeight } = box.value;
     follow.value = scrollHeight - scrollTop - clientHeight < 40;
-}
-
-function when(iso: string | null): string {
-    return iso ? new Date(iso).toLocaleString() : '';
 }
 
 async function scrollDown(): Promise<void> {
@@ -250,7 +248,7 @@ onBeforeUnmount(stopPolling);
                             :value="option.id"
                             :selected="option.id === run.id"
                         >
-                            {{ when(option.started_at) }} ·
+                            {{ shortDateTime(option.started_at) }} ·
                             {{ option.status_label }}
                         </option>
                     </select>
@@ -333,13 +331,17 @@ onBeforeUnmount(stopPolling);
                     }"
                     :data-level="level(line) ?? undefined"
                 >
-                    <span class="text-neutral-500 select-none"
+                    <span class="text-neutral-400 select-none"
                         >[{{ sourceLabels[line.source] }}]
                     </span>
                     {{ line.line }}
                 </div>
             </div>
 
+            <p class="text-sm text-muted-foreground" data-test="log-clock">
+                Runs are listed in your own time. The times in the lines are the
+                server's clock, which is UTC.
+            </p>
             <p class="text-sm text-muted-foreground">
                 <Link :href="index()" class="underline">Back to servers</Link>
             </p>

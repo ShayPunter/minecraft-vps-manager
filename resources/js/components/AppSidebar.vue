@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link, usePage } from '@inertiajs/vue3';
+import { Link, router, usePage } from '@inertiajs/vue3';
 import {
     Bell,
     FolderGit2,
@@ -9,7 +9,7 @@ import {
     Server,
     Users,
 } from '@lucide/vue';
-import { computed } from 'vue';
+import { computed, onUnmounted } from 'vue';
 import AppLogo from '@/components/AppLogo.vue';
 import NavFooter from '@/components/NavFooter.vue';
 import NavMain from '@/components/NavMain.vue';
@@ -22,6 +22,7 @@ import {
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
+    useSidebar,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
 import { edit as adminAlerts } from '@/routes/admin/alerts';
@@ -33,26 +34,34 @@ import type { NavItem } from '@/types';
 
 const page = usePage();
 
-const mainNavItems = computed<NavItem[]>(() => [
-    {
-        title: 'Dashboard',
-        href: dashboard(),
-        icon: LayoutGrid,
-    },
-    ...(page.props.auth.isAdmin
-        ? [
-              { title: 'Servers', href: adminServers(), icon: Server },
-              { title: 'Users', href: adminUsers(), icon: Users },
-              {
-                  title: 'World storage',
-                  href: adminWorldStorage(),
-                  icon: HardDrive,
-              },
-              { title: 'DNS', href: adminDns(), icon: Globe },
-              { title: 'Alerts', href: adminAlerts(), icon: Bell },
-          ]
-        : []),
-]);
+// On a phone the menu lies on top of the page, so it closes once a page is picked (#6738).
+// `navigate` misses a visit to the page you are on, and `finish` a prefetched one. Status
+// polls are async visits: they leave an open menu alone.
+const { setOpenMobile } = useSidebar();
+const stopListening = [
+    router.on('navigate', () => setOpenMobile(false)),
+    router.on('finish', (event) => {
+        if (!event.detail.visit.async) {
+            setOpenMobile(false);
+        }
+    }),
+];
+onUnmounted(() => stopListening.forEach((stop) => stop()));
+
+const isAdmin = computed(() => page.props.auth.isAdmin);
+
+const mainNavItems: NavItem[] = [
+    { title: 'Dashboard', href: dashboard(), icon: LayoutGrid },
+];
+
+// Pages say "Admin → DNS": this is that Admin (#6761).
+const adminNavItems: NavItem[] = [
+    { title: 'Servers', href: adminServers(), icon: Server },
+    { title: 'Users', href: adminUsers(), icon: Users },
+    { title: 'World storage', href: adminWorldStorage(), icon: HardDrive },
+    { title: 'DNS', href: adminDns(), icon: Globe },
+    { title: 'Alerts', href: adminAlerts(), icon: Bell },
+];
 
 const repositoryUrl = 'https://github.com/ShayPunter/minecraft-vps-manager';
 
@@ -81,10 +90,11 @@ const footerNavItems: NavItem[] = [
 
         <SidebarContent>
             <NavMain :items="mainNavItems" />
+            <NavMain v-if="isAdmin" label="Admin" :items="adminNavItems" />
         </SidebarContent>
 
         <SidebarFooter>
-            <NavFooter :items="footerNavItems" />
+            <NavFooter v-if="isAdmin" :items="footerNavItems" />
             <NavUser />
         </SidebarFooter>
     </Sidebar>

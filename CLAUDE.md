@@ -61,6 +61,10 @@ output. Run with the real binary:
 `E2ESeeder::TOTP_SECRET`, codes made in the spec); its "paste" is `keyboard.insertText`, since
 a real paste would use the machine's clipboard.
 
+`tests/e2e/shell.ts` has `openWithServers()` (a page with server cards that aren't in the database,
+so other specs' lists stay empty) and `axe()` (`@axe-core/playwright`); `contrast.spec` measures text,
+outlines and focus rings in light and dark (#6737; the colour rules are in `resources/css/app.css`).
+
 ## Code map
 
 - `App\Enums\Role` (`admin` / `player`), stored in `users.role`. Never mass assigned: only the

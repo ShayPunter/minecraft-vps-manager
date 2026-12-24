@@ -4,7 +4,7 @@ import UserController from '@/actions/App/Http/Controllers/Admin/UserController'
 import UserFields from '@/components/admin/UserFields.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
-import { index } from '@/routes/admin/users';
+import { edit, index } from '@/routes/admin/users';
 
 defineProps<{
     editing: {
@@ -15,12 +15,16 @@ defineProps<{
         is_self: boolean;
     };
     roles: { value: string; label: string }[];
+    passwordHint: string;
 }>();
 
 defineOptions({
-    layout: {
-        breadcrumbs: [{ title: 'Users', href: index() }],
-    },
+    layout: (page: { editing: { id: number; name: string } }) => ({
+        breadcrumbs: [
+            { title: 'Users', href: index() },
+            { title: page.editing.name, href: edit(page.editing.id) },
+        ],
+    }),
 });
 </script>
 
@@ -38,6 +42,7 @@ defineOptions({
             <UserFields
                 :errors="errors"
                 :roles="roles"
+                :password-hint="passwordHint"
                 :name="editing.name"
                 :email="editing.email"
                 :role="editing.role"

@@ -20,6 +20,7 @@ const props = defineProps<{
     token: string;
     email: string;
     passwordRules: string;
+    passwordHint: string;
 }>();
 
 const inputEmail = ref(props.email);
@@ -59,7 +60,15 @@ const inputEmail = ref(props.email);
                     autofocus
                     placeholder="Password"
                     :passwordrules="passwordRules"
+                    aria-describedby="password-hint"
                 />
+                <p
+                    id="password-hint"
+                    class="text-sm text-muted-foreground"
+                    data-test="password-hint"
+                >
+                    {{ passwordHint }}
+                </p>
                 <InputError :message="errors.password" />
             </div>
 
