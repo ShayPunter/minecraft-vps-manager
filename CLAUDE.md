@@ -638,8 +638,13 @@ a real paste would use the machine's clipboard.
   the form's version is read-only; an uploaded world's stays editable. Fabric: save.sh lists
   `mods/*.jar` as `mvmmod <sha512> <base64 name>` (`world_archives.mods`, null until the first
   stop after #6115) and `ModrinthSource::fabricMods()` asks Modrinth's `/version_files` and
-  `/version_files/update`; a warning only. The old version's `versions/`, `libraries/` and
-  `cache/` files stay in the folder (~110 MB per Paper update).
+  `/version_files/update`; a warning only.
+  Old files (#6555): before an update's jar goes in, prepare.sh notes which files in `versions/` and `libraries/`
+  the old server runs on (`$M/old-files`), and save.sh removes the ones the new server doesn't list
+  (`WorldSync::oldFilesStep()`). The lists are in the jars: `META-INF/versions.list` and `libraries.list`; for Paper
+  also in the Mojang jar in `cache/` that `META-INF/download-context` names; for Fabric the launcher's
+  `Class-Path`. A list that can't be read = nothing is removed. Plugins' own libraries are on no list and stay.
+  Paper's old `cache/mojang_*.jar` stays too, and so do files from updates before Dec 24.
   Checked for real (Dec 22) with the app's own scripts in `ubuntu:24.04` (real Paper jars,
   real sshd as storage, `systemctl`/`cloud-init` stubbed, `--cap-add NET_ADMIN`): Paper 1.21.11
   build 133 → 26.3 build 277 on a small world reached "Done", another container couldn't open

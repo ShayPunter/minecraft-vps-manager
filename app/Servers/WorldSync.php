@@ -222,10 +222,93 @@ class WorldSync
     }
 
     /**
-     * save.sh's zip step: symbolic links are left out of the save (#5527), each named in the
-     * output, since a restore refuses them. `-y` stays so zip never follows one.
+     * server_files <fabric 0|1>: the files in versions/ and libraries/ that the server in $DIR
+     * runs on (#6555), one path per line. Mojang's and Paper's jars list what they unpack there;
+     * Paper also unpacks Mojang's own jar, which it keeps in cache/; Fabric's launcher names its
+     * libraries in its manifest. Fails when a list can't be read, so nothing is guessed.
      */
-    private static function zipStep(): string
+    private static function serverFilesFunction(): string
+    {
+        return <<<'SH'
+            bundled() {
+                unzip -p "$1" META-INF/versions.list 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print "versions/" $3; n = 1 } END { exit !n }' || return 1
+                unzip -p "$1" META-INF/libraries.list 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print "libraries/" $3; n = 1 } END { exit !n }' || return 1
+            }
+            server_files() {
+                bundled "$DIR/server.jar" || return 1
+                base=$(unzip -p "$DIR/server.jar" META-INF/download-context 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print $3; exit }')
+                if [ -n "$base" ]; then
+                    case "$base" in */*) return 1 ;; esac
+                    bundled "$DIR/cache/$base" || return 1
+                fi
+                if [ "$1" = 1 ]; then
+                    # A long manifest line goes on in the next one, after a space.
+                    unzip -p "$DIR/fabric-server-launch.jar" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r' \
+                        | awk '/^ / { line = line substr($0, 2); next } { print line; line = $0 } END { print line }' \
+                        | sed -n 's/^Class-Path: //p' | tr ' ' '\n' | awk '/^libraries\// { print; n = 1 } END { exit !n }' || return 1
+                fi
+            }
+
+            SH;
+    }
+
+    /**
+     * prepare.sh, before an update's jar goes over the old one (#6555): note what the old
+     * version runs on. save.sh compares it once the new version has reached "Done".
+     */
+    private static function noteOldFilesScript(Software $old): string
+    {
+        return "# What the old version runs on, for the clean-up in save.sh (#6555).\n"
+            .self::serverFilesFunction()
+            .'if ! server_files '.($old === Software::Fabric ? '1' : '0').<<<'SH'
+             > "$M/old-files"; then rm -f "$M/old-files"; fi
+
+            SH;
+    }
+
+    /**
+     * save.sh after an update (#6555): remove the files only the old version ran on, so they
+     * don't add up in every save. Only names the old jars listed, only in versions/ and
+     * libraries/; a library a plugin asked for isn't on that list and stays. An update is only
+     * ever saved after "Done", and the archive from before it isn't touched. Links are gone
+     * from the folder by now. Nothing here may stop a save.
+     */
+    private static function oldFilesStep(Software $running): string
+    {
+        return self::serverFilesFunction().'FABRIC='.($running === Software::Fabric ? '1' : '0')."\n".<<<'SH'
+            drop_old_files() {
+                if ! server_files "$FABRIC" > "$M/work/new-files"; then
+                    echo "Couldn't tell which files the new version uses: the old version's stay."
+                    return 0
+                fi
+                removed=0
+                while IFS= read -r file; do
+                    case "$file" in *..*) continue ;; versions/?*|libraries/?*) ;; *) continue ;; esac
+                    if [ ! -f "$DIR/$file" ] || grep -Fxq -e "$file" "$M/work/new-files"; then continue; fi
+                    rm -f "${DIR:?}/${file:?}" || continue
+                    removed=$((removed + 1))
+                    folder=$(dirname "$file")
+                    while [ "$folder" != versions ] && [ "$folder" != libraries ] && [ "$folder" != . ]; do
+                        rmdir "$DIR/$folder" 2>/dev/null || break
+                        folder=$(dirname "$folder")
+                    done
+                done < "$M/old-files"
+                echo "Removed $removed files only the old version used."
+            }
+            if [ -f "$M/old-files" ]; then
+                drop_old_files || echo "Couldn't remove the old version's files: they stay in the save."
+                rm -f "$M/work/new-files"
+            fi
+
+            SH;
+    }
+
+    /**
+     * save.sh's zip step: symbolic links are left out of the save (#5527), each named in the
+     * output, since a restore refuses them. `-y` stays so zip never follows one. After an
+     * update the old version's files go first (oldFilesStep()).
+     */
+    private static function zipStep(Software $running): string
     {
         return <<<'SH'
             find "$DIR" -type l > "$M/work/links"
@@ -234,6 +317,10 @@ class WorldSync
                 rm -f "$link"
             done < "$M/work/links"
             rm -f "$M/work/links"
+
+            SH
+            .(in_array($running, Software::versioned(), true) ? self::oldFilesStep($running) : '')
+            .<<<'SH'
             (cd "$DIR" && zip -q -r -y "$M/work/save.zip" .)
 
             SH;
@@ -536,7 +623,8 @@ class WorldSync
     private static function prepareScript(Server $server, ?WorldArchive $archive, ?StorageSettings $storage, InstallPlan|PackPlan|null $install = null, bool $closed = false, array $changes = []): string
     {
         $fetch = match (true) {
-            $install instanceof InstallPlan => self::installScript($install, upgrade: $archive !== null)
+            $install instanceof InstallPlan => ($archive !== null ? self::noteOldFilesScript($server->software) : '')
+                .self::installScript($install, upgrade: $archive !== null)
                 .($archive !== null && $server->software === Software::Paper && $install->software !== Software::Paper ? self::leavePaperScript() : ''),
             $install instanceof PackPlan => self::packScript($install),
             default => '',
@@ -768,7 +856,7 @@ class WorldSync
             mkdir -p "$M/work"
 
             SH
-            .self::zipStep()
+            .self::zipStep($running)
             .<<<'SH'
             size=$(stat -c %s "$M/work/save.zip")
             sum=$(sha256sum "$M/work/save.zip" | cut -d " " -f 1)
@@ -965,7 +1053,7 @@ class WorldSync
             mkdir -p "$M/work"
 
             SH
-            .self::zipStep()
+            .self::zipStep($running)
             .<<<'SH'
             size=$(stat -c %s "$M/work/save.zip")
             sum=$(sha256sum "$M/work/save.zip" | cut -d " " -f 1)

@@ -251,4 +251,146 @@ class UpdateScriptTest extends TestCase
         $this->assertSame([], ServerFiles::modsFromSaveOutput("mvmmods\nsize=1\n"));
         $this->assertStringNotContainsString('mvmmods', WorldSync::saveFiles($this->server(Software::Paper), $this->storage())['/root/.mvm/save.sh'][0]);
     }
+
+    /**
+     * A server jar as Mojang and Paper make them: lists of what it unpacks (#6555).
+     *
+     * @param  list<string>  $libraries
+     */
+    private function bundler(string $path, string $version, array $libraries, ?string $mojang = null): void
+    {
+        $zip = new \ZipArchive;
+        $zip->open("{$this->root}/dir/{$path}", \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+        // Real lists end without a line break.
+        $zip->addFromString('META-INF/versions.list', "aa\t{$version}\t{$version}");
+        $zip->addFromString('META-INF/libraries.list', implode("\n", array_map(fn (string $file): string => "bb\tname\t{$file}", $libraries)));
+
+        if ($mojang !== null) {
+            $zip->addFromString('META-INF/download-context', "cc\thttps://piston-data.mojang.com/server.jar\t{$mojang}");
+        }
+
+        $zip->close();
+    }
+
+    /** @param  list<string>  $paths */
+    private function files(array $paths): void
+    {
+        foreach ($paths as $path) {
+            @mkdir(dirname("{$this->root}/dir/{$path}"), 0777, true);
+            file_put_contents("{$this->root}/dir/{$path}", 'x');
+        }
+    }
+
+    /** @return list<string> */
+    private function unpacked(): array
+    {
+        exec('cd '.escapeshellarg("{$this->root}/dir").' && find versions libraries | sort', $found);
+
+        return array_values(array_filter($found, fn (string $path): bool => is_file("{$this->root}/dir/{$path}") || count((array) scandir("{$this->root}/dir/{$path}")) === 2));
+    }
+
+    private function noteOldFiles(Software $old): void
+    {
+        $script = $this->prepare($old, new InstallPlan(Software::Vanilla, '26.4', 'Vanilla 26.4', [$this->jar(sha1('new jar'))]));
+        $this->assertSame([0, ''], $this->runPart($script, '# What the old version runs on', '# Update the saved world'));
+    }
+
+    /** @return array{0: int, 1: string} */
+    private function dropOldFiles(Software $running): array
+    {
+        return $this->runPart(WorldSync::saveFiles($this->server($running), $this->storage())['/root/.mvm/save.sh'][0], 'bundled() {', '(cd "$DIR" && zip');
+    }
+
+    public function test_an_updates_save_drops_the_files_only_the_old_version_used(): void
+    {
+        $this->bundler('server.jar', '26.3/server-26.3.jar', ['a/one/1.0/one-1.0.jar', 'a/two/1.0/two-1.0.jar']);
+        $this->files(['versions/26.3/server-26.3.jar', 'libraries/a/one/1.0/one-1.0.jar', 'libraries/a/two/1.0/two-1.0.jar']);
+        $this->noteOldFiles(Software::Vanilla);
+
+        $this->bundler('server.jar', '26.4/server-26.4.jar', ['a/one/1.1/one-1.1.jar', 'a/two/1.0/two-1.0.jar']);
+        $this->files(['versions/26.4/server-26.4.jar', 'libraries/a/one/1.1/one-1.1.jar', 'libraries/plugin/lib.jar']);
+
+        $this->assertSame([0, 'Removed 2 files only the old version used.'], $this->dropOldFiles(Software::Vanilla));
+        // The plugin's own library was on neither list. No empty folders stay behind.
+        $this->assertSame(['libraries/a/one/1.1/one-1.1.jar', 'libraries/a/two/1.0/two-1.0.jar', 'libraries/plugin/lib.jar', 'versions/26.4/server-26.4.jar'], $this->unpacked());
+        $this->assertStringEqualsFile("{$this->root}/dir/world/level.dat", 'the world');
+        $this->assertStringEqualsFile("{$this->root}/dir/plugins/shop.jar", 'a plugin');
+
+        // A save that's tried again has nothing left to do.
+        $this->assertSame([0, 'Removed 0 files only the old version used.'], $this->dropOldFiles(Software::Vanilla));
+    }
+
+    public function test_paper_also_runs_on_mojangs_own_jar(): void
+    {
+        mkdir("{$this->root}/dir/cache");
+        $this->bundler('server.jar', '26.3/paper-26.3.jar', ['p/1/p-1.jar'], 'mojang_26.3.jar');
+        $this->bundler('cache/mojang_26.3.jar', '26.3/server-26.3.jar', ['m/1/m-1.jar', 'm/k/k.jar']);
+        $this->files(['versions/26.3/paper-26.3.jar', 'libraries/p/1/p-1.jar', 'libraries/m/1/m-1.jar', 'libraries/m/k/k.jar']);
+        $this->noteOldFiles(Software::Paper);
+
+        $this->bundler('server.jar', '26.4/paper-26.4.jar', ['p/2/p-2.jar'], 'mojang_26.4.jar');
+        $this->files(['versions/26.4/paper-26.4.jar', 'libraries/p/2/p-2.jar', 'libraries/m/2/m-2.jar']);
+
+        // Without the jar its list names, nobody knows what else it needs: everything stays.
+        [$exit, $output] = $this->dropOldFiles(Software::Paper);
+        $this->assertSame(0, $exit);
+        $this->assertStringContainsString("the old version's stay", $output);
+        $this->assertFileExists("{$this->root}/dir/versions/26.3/paper-26.3.jar");
+
+        $this->bundler('cache/mojang_26.4.jar', '26.4/server-26.4.jar', ['m/2/m-2.jar', 'm/k/k.jar']);
+        $this->assertSame([0, 'Removed 3 files only the old version used.'], $this->dropOldFiles(Software::Paper));
+        $this->assertSame(['libraries/m/2/m-2.jar', 'libraries/m/k/k.jar', 'libraries/p/2/p-2.jar', 'versions/26.4/paper-26.4.jar'], $this->unpacked());
+        $this->assertFileExists("{$this->root}/dir/cache/mojang_26.3.jar");
+    }
+
+    public function test_fabrics_loader_libraries_are_in_its_manifest(): void
+    {
+        $launcher = function (string $loader): void {
+            $zip = new \ZipArchive;
+            $zip->open("{$this->root}/dir/fabric-server-launch.jar", \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+            // Manifest lines are cut at 72 bytes and go on after a space.
+            $line = "Class-Path: libraries/f/loader/{$loader}/loader-{$loader}.jar libraries/f/asm/9/asm-9.jar";
+            $zip->addFromString('META-INF/MANIFEST.MF', "Manifest-Version: 1.0\r\n".substr($line, 0, 40)."\r\n ".substr($line, 40)."\r\nMain-Class: x\r\n");
+            $zip->close();
+        };
+        $launcher('0.1');
+        $this->bundler('server.jar', '26.3/server-26.3.jar', ['a/a.jar']);
+        $this->files(['versions/26.3/server-26.3.jar', 'libraries/a/a.jar', 'libraries/f/loader/0.1/loader-0.1.jar', 'libraries/f/asm/9/asm-9.jar']);
+        $this->noteOldFiles(Software::Fabric);
+
+        $launcher('0.2');
+        $this->bundler('server.jar', '26.4/server-26.4.jar', ['a/a.jar']);
+        $this->files(['versions/26.4/server-26.4.jar', 'libraries/f/loader/0.2/loader-0.2.jar']);
+
+        $this->assertSame([0, 'Removed 2 files only the old version used.'], $this->dropOldFiles(Software::Fabric));
+        $this->assertSame(['libraries/a/a.jar', 'libraries/f/asm/9/asm-9.jar', 'libraries/f/loader/0.2/loader-0.2.jar', 'versions/26.4/server-26.4.jar'], $this->unpacked());
+    }
+
+    public function test_a_jars_list_can_only_name_files_in_versions_and_libraries(): void
+    {
+        $this->bundler('server.jar', '../world/level.dat', ['../plugins/shop.jar', 'x/../../server.properties']);
+        $this->noteOldFiles(Software::Vanilla);
+        file_put_contents("{$this->root}/m/old-files", "plugins/shop.jar\n/etc/hosts\n", FILE_APPEND);
+        $this->bundler('server.jar', '26.4/server-26.4.jar', ['a/a.jar']);
+        $this->files(['versions/26.4/server-26.4.jar', 'libraries/x/a.jar']);
+
+        $this->assertSame([0, 'Removed 0 files only the old version used.'], $this->dropOldFiles(Software::Vanilla));
+
+        foreach (['world/level.dat', 'plugins/shop.jar', 'server.properties'] as $file) {
+            $this->assertFileExists("{$this->root}/dir/{$file}");
+        }
+    }
+
+    public function test_only_an_updates_save_drops_anything(): void
+    {
+        // server.jar has no lists (a broken or very old one): the update goes on without a note.
+        $this->noteOldFiles(Software::Vanilla);
+        $this->assertFileDoesNotExist("{$this->root}/m/old-files");
+        $this->files(['versions/26.3/server-26.3.jar', 'libraries/a/a.jar']);
+        $this->assertSame([0, ''], $this->dropOldFiles(Software::Vanilla));
+        $this->assertCount(2, $this->unpacked());
+
+        $this->assertStringNotContainsString('old-files', WorldSync::prepareFiles($this->server(Software::Vanilla), null, null, null, new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(sha1('new jar'))]))['/root/.mvm/prepare.sh'][0]);
+        $this->assertStringNotContainsString('old-files', WorldSync::saveFiles($this->server(Software::Custom), $this->storage())['/root/.mvm/save.sh'][0]);
+    }
 }
