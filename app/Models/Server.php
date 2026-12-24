@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\FileAction;
 use App\Enums\RunStatus;
 use App\Enums\Visibility;
 use App\Minecraft\Software;
@@ -303,6 +304,23 @@ class Server extends Model
         return $this->minecraft_version !== null
             && in_array($this->software, Software::versioned(), true)
             && $this->currentWorldArchive?->source === 'save';
+    }
+
+    /**
+     * A first start that can't work (#6749): the app installs the server itself, so no folder
+     * brings its own accepted eula.txt, and nobody ticked the box. A custom server and an
+     * uploaded or saved world may have one, so those aren't stopped.
+     */
+    public function needsEula(): bool
+    {
+        return $this->software->installs()
+            && $this->eula_accepted_at === null
+            && $this->current_world_archive_id === null
+            && ! ServerFileChange::query()
+                ->where('server_id', $this->id)
+                ->where('path', 'eula.txt')
+                ->whereIn('action', [FileAction::Write, FileAction::Upload])
+                ->exists();
     }
 
     /**

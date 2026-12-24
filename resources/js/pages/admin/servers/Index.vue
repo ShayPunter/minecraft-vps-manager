@@ -4,6 +4,7 @@ import ServerController from '@/actions/App/Http/Controllers/Admin/ServerControl
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import CopyAddress from '@/components/CopyAddress.vue';
 import Heading from '@/components/Heading.vue';
+import StorageProblem from '@/components/admin/StorageProblem.vue';
 import IdleStopNote from '@/components/IdleStopNote.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,10 +19,15 @@ import {
     DialogTrigger,
 } from '@/components/ui/dialog';
 import { useStatusPoll } from '@/composables/useStatusPoll';
+import { edit as alerts } from '@/routes/admin/alerts';
+import { edit as dns } from '@/routes/admin/dns';
 import { create, edit, index } from '@/routes/admin/servers';
+import { edit as worldStorage } from '@/routes/admin/world-storage';
 import type { ServerSummary } from '@/types/servers';
 
 const props = defineProps<{
+    /** Why no server can start yet (#6749): world storage isn't set up. */
+    storageProblem: string | null;
     servers: ServerSummary[];
     maxRunning: number;
     /** Days a deleted server's newest world stays in storage (#6559). */
@@ -51,11 +57,48 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
             </Button>
         </div>
 
+        <StorageProblem
+            v-if="servers.length > 0"
+            :problem="storageProblem"
+        />
+
+        <!-- The first visit (#6749): what to set up, in the order that works. -->
         <div
             v-if="servers.length === 0"
-            class="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"
+            class="space-y-3 rounded-xl border border-dashed p-6 text-sm"
+            data-test="first-steps"
         >
-            No servers yet.
+            <p>No servers yet. Set things up in this order:</p>
+            <ol class="list-decimal space-y-2 pl-5">
+                <li>
+                    <Link :href="worldStorage()" class="font-medium underline"
+                        >World storage</Link
+                    >
+                    <span class="text-muted-foreground">
+                        {{
+                            storageProblem
+                                ? '(needed: no server can start without it)'
+                                : '(done)'
+                        }}
+                    </span>
+                </li>
+                <li>
+                    <Link :href="create()" class="font-medium underline"
+                        >Your first server</Link
+                    >
+                </li>
+                <li>
+                    <Link :href="dns()" class="font-medium underline">DNS</Link>
+                    and
+                    <Link :href="alerts()" class="font-medium underline"
+                        >alerts</Link
+                    >
+                    <span class="text-muted-foreground">
+                        (optional: names instead of IPs, and a message when
+                        something goes wrong)</span
+                    >
+                </li>
+            </ol>
         </div>
 
         <div

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { Head, usePage } from '@inertiajs/vue3';
+import { Head, Link, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import Heading from '@/components/Heading.vue';
 import ServerCard from '@/components/ServerCard.vue';
+import { Button } from '@/components/ui/button';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { dashboard } from '@/routes';
+import { create as newServer } from '@/routes/admin/servers';
 import type { ServerSummary } from '@/types/servers';
 
 const props = defineProps<{
@@ -50,7 +52,13 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
             class="rounded-xl border border-dashed border-sidebar-border/70 p-8 text-center text-sm text-muted-foreground"
             data-test="no-servers"
         >
-            No servers yet. An admin adds them.
+            <template v-if="page.props.auth.isAdmin">
+                <p>No servers yet.</p>
+                <Button as-child class="mt-4">
+                    <Link :href="newServer()">New server</Link>
+                </Button>
+            </template>
+            <template v-else>No servers yet. An admin adds them.</template>
         </div>
     </div>
 </template>

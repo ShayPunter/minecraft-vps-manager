@@ -20,6 +20,16 @@ import ServerFields from '@/components/admin/ServerFields.vue';
 import VersionUpdate from '@/components/admin/VersionUpdate.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { focusFirstError, problemCount } from '@/lib/formErrors';
 import { formatSize } from '@/lib/utils';
@@ -310,6 +320,8 @@ const problemSections = computed(() =>
             .map((item) => item.title),
     ),
 );
+
+const replacingLink = ref(false);
 
 // While a link import runs, ask for its progress (and the archive list) every 3 s.
 let linkPoll: number | undefined;
@@ -619,24 +631,55 @@ defineOptions({
                         changed on the server. It still works for anyone who has
                         it. New link makes one you can copy.
                     </p>
-                    <Form
-                        v-bind="
-                            ServerController.regenerateShareLink.form(
-                                props.server.slug,
-                            )
-                        "
-                        :options="{ preserveScroll: true }"
-                        v-slot="{ processing }"
-                    >
-                        <Button
-                            type="submit"
-                            variant="outline"
-                            size="sm"
-                            :disabled="processing"
-                            data-test="new-share-link"
-                            >New link</Button
-                        >
-                    </Form>
+                    <!-- Asked first (#6746): it can't be undone. -->
+                    <Dialog v-model:open="replacingLink">
+                        <DialogTrigger as-child>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                data-test="new-share-link"
+                                >New link</Button
+                            >
+                        </DialogTrigger>
+                        <DialogContent>
+                            <Form
+                                v-bind="
+                                    ServerController.regenerateShareLink.form(
+                                        props.server.slug,
+                                    )
+                                "
+                                :options="{ preserveScroll: true }"
+                                class="space-y-6"
+                                @success="replacingLink = false"
+                                v-slot="{ processing }"
+                            >
+                                <DialogHeader class="space-y-3">
+                                    <DialogTitle
+                                        >Replace the share link of
+                                        {{ props.server.name }}?</DialogTitle
+                                    >
+                                    <DialogDescription>
+                                        The current link stops working for
+                                        everyone who has it.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                <DialogFooter class="gap-2">
+                                    <DialogClose as-child>
+                                        <Button variant="secondary"
+                                            >Keep it</Button
+                                        >
+                                    </DialogClose>
+                                    <Button
+                                        type="submit"
+                                        variant="destructive"
+                                        :disabled="processing"
+                                        data-test="confirm-new-share-link"
+                                        >Replace link</Button
+                                    >
+                                </DialogFooter>
+                            </Form>
+                        </DialogContent>
+                    </Dialog>
                 </section>
 
                 <FileManager

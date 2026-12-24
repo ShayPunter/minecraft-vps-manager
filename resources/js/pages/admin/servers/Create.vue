@@ -4,6 +4,7 @@ import { nextTick } from 'vue';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
 import ServerFields from '@/components/admin/ServerFields.vue';
+import StorageProblem from '@/components/admin/StorageProblem.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { focusFirstError, problemCount } from '@/lib/formErrors';
@@ -17,6 +18,7 @@ import type {
 } from '@/types/servers';
 
 defineProps<{
+    storageProblem: string | null;
     catalog: ServerCatalog;
     javaVersions: number[];
     software: SoftwareOptions;
@@ -51,6 +53,7 @@ defineOptions({
             title="New server"
             description="Nothing is created at Hetzner until someone presses Start."
         />
+        <StorageProblem :problem="storageProblem" />
 
         <Form
             v-bind="ServerController.store.form()"

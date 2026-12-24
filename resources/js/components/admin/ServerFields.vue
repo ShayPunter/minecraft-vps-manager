@@ -216,6 +216,13 @@ const guestStartsText = computed((): string | null => {
 // In the script, not a template attribute: vue-tsc 3.3.13 misreads "https://" there.
 const eulaUrl = 'https://aka.ms/MinecraftEULA';
 
+// Everything the app installs itself needs it before the first start (#6749): Start refuses
+// without it, as App\Models\Server::needsEula() does.
+const eula = ref(!!props.server?.eula_accepted_at);
+const eulaMissing = computed(
+    () => !eula.value && chosen.value !== 'custom' && !keepsWorld.value,
+);
+
 const eulaAcceptedOn = computed(() =>
     props.server?.eula_accepted_at
         ? new Date(props.server.eula_accepted_at).toLocaleDateString()
@@ -406,6 +413,15 @@ function toggleFallback(name: string, on: boolean): void {
                     visibilityOptions.find((o) => o.value === visibility)
                         ?.description
                 }}
+            </p>
+            <p
+                v-if="server?.visibility === 'link' && visibility !== 'link'"
+                class="text-sm text-amber-700 dark:text-amber-400"
+                role="status"
+                data-test="share-link-ends"
+            >
+                Its share link stops working when you save. Link only later
+                makes a new one.
             </p>
             <p
                 v-if="guestStartsText"
@@ -897,16 +913,26 @@ function toggleFallback(name: string, on: boolean): void {
             <div class="flex items-center gap-2">
                 <input
                     id="eula"
+                    v-model="eula"
                     type="checkbox"
                     name="eula"
                     value="1"
-                    :checked="!!server?.eula_accepted_at"
+                    :aria-describedby="eulaMissing ? 'eula-missing' : undefined"
                     class="size-4"
                 />
                 <Label for="eula"
                     >I accept the Minecraft EULA for this server</Label
                 >
             </div>
+            <p
+                v-if="eulaMissing"
+                id="eula-missing"
+                class="text-sm text-amber-700 dark:text-amber-400"
+                data-test="eula-missing"
+            >
+                Needed before the first start: until you tick this, the server
+                can be saved but not started.
+            </p>
             <p class="text-sm text-muted-foreground" data-test="eula-hint">
                 Minecraft won't start until its EULA is accepted. Ticked, every
                 start writes eula.txt with eula=true. Read it at

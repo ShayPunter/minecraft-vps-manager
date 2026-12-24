@@ -41,18 +41,20 @@ use Throwable;
  */
 class ServerController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, WorldStorage $storage): Response
     {
         return Inertia::render('admin/servers/Index', [
+            'storageProblem' => $this->storageProblem($storage),
             'servers' => ServerPresenter::list(Server::query(), $request->user()),
             'maxRunning' => (int) config('minecraft.max_running'),
             'keepDeletedDays' => DeletedWorlds::days(),
         ]);
     }
 
-    public function create(ServerCatalog $catalog): Response
+    public function create(ServerCatalog $catalog, WorldStorage $storage): Response
     {
         return Inertia::render('admin/servers/Create', [
+            'storageProblem' => $this->storageProblem($storage),
             'catalog' => $catalog->formOptions(),
             'javaVersions' => config('minecraft.java_versions'),
             'dnsDomain' => app(Dns::class)->saved()?->domain,
@@ -82,13 +84,6 @@ class ServerController extends Controller
         if ($request->hasHeader('X-Inertia-Partial-Data')) {
             $launcher->advanceSoon();
             $server->refresh();
-        }
-
-        try {
-            $storage->settings();
-            $storageProblem = null;
-        } catch (StorageUnavailable $e) {
-            $storageProblem = $e->getMessage();
         }
 
         return Inertia::render('admin/servers/Edit', [
@@ -130,7 +125,7 @@ class ServerController extends Controller
                         'pinned_for' => $archive->pinned_for,
                         'start_over' => $archive->settings !== null,
                     ])->all(),
-                'storageProblem' => $storageProblem,
+                'storageProblem' => $this->storageProblem($storage),
                 'running' => $server->activeRun()->exists(),
                 'fileChanges' => ServerFileChange::query()->where('server_id', $server->id)->count(),
                 'uploadMaxMb' => (int) config('world_storage.upload_max_mb'),
@@ -225,6 +220,18 @@ class ServerController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'New link made. The old one no longer works.']);
 
         return back();
+    }
+
+    /** Why no server can start yet (#5288, #6749): shown before anyone presses Start. */
+    private function storageProblem(WorldStorage $storage): ?string
+    {
+        try {
+            $storage->settings();
+
+            return null;
+        } catch (StorageUnavailable $e) {
+            return $e->getMessage();
+        }
     }
 
     /**

@@ -287,6 +287,16 @@ test('a link-only server opens and starts only through its share link', async ({
     await stopServer(page, 'Community Realm', 'community-realm');
     await page.getByRole('link', { name: 'Edit Community Realm' }).click();
     await page.locator('[data-test="new-share-link"]').click();
+    // It asks first (#6746), and "Keep it" keeps it.
+    const question = page.getByRole('dialog', {
+        name: 'Replace the share link of Community Realm?',
+    });
+    await question.getByRole('button', { name: 'Keep it' }).click();
+    await expect(question).toBeHidden();
+    await expect(page.locator('[data-test="share-url"]')).toHaveText(shareUrl!);
+    await page.locator('[data-test="new-share-link"]').click();
+    await question.getByRole('button', { name: 'Replace link' }).click();
+    await expect(question).toBeHidden();
     await expect(
         page.getByText('New link made. The old one no longer works.'),
     ).toBeVisible();
@@ -297,6 +307,16 @@ test('a link-only server opens and starts only through its share link', async ({
     expect(newUrl).not.toBe(shareUrl);
     expect((await guest.request.get(shareUrl!)).status()).toBe(404);
     expect((await guest.request.get(newUrl!)).status()).toBe(200);
+
+    // Leaving Link only says that it ends the link, before saving.
+    const ends = page.locator('[data-test="share-link-ends"]');
+    await expect(ends).toHaveCount(0);
+    await page.getByLabel('Visibility').selectOption('private');
+    await expect(ends).toHaveText(
+        'Its share link stops working when you save. Link only later makes a new one.',
+    );
+    await page.getByLabel('Visibility').selectOption('link');
+    await expect(ends).toHaveCount(0);
     await guestContext.close();
 });
 
