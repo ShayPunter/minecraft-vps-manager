@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Form, Head, Link } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import CopyAddress from '@/components/CopyAddress.vue';
@@ -18,17 +19,19 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '@/components/ui/dialog';
+import { quietDelete } from '@/lib/utils';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { edit as alerts } from '@/routes/admin/alerts';
 import { edit as dns } from '@/routes/admin/dns';
 import { create, edit, index } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
-import type { ServerSummary } from '@/types/servers';
+import type { RunningNow, ServerSummary } from '@/types/servers';
 
 const props = defineProps<{
     /** Why no server can start yet (#6749): world storage isn't set up. */
     storageProblem: string | null;
     servers: ServerSummary[];
+    running: RunningNow;
     maxRunning: number;
     /** Days a deleted server's newest world stays in storage (#6559). */
     keepDeletedDays: number;
@@ -40,7 +43,55 @@ defineOptions({
     },
 });
 
-useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
+useStatusPoll(
+    () => props.servers.map((server) => server.status),
+    ['servers', 'running'],
+);
+
+// "2 of 7 running, about €0.021 an hour including VAT." (#6744)
+const runningText = computed((): string => {
+    const { count, hourly, unpriced } = props.running;
+    const text = `${count} of ${props.maxRunning} running`;
+
+    if (hourly === null) {
+        return unpriced === 0
+            ? `${text}.`
+            : `${text}. What that costs isn't known right now.`;
+    }
+
+    const more =
+        unpriced === 0
+            ? ''
+            : `, plus ${unpriced} ${unpriced === 1 ? "server whose price isn't" : "servers whose prices aren't"} known`;
+
+    return `${text}, about €${hourly.toFixed(3)} an hour including VAT${more}.`;
+});
+
+/** "since 21:40, started by Pat"; with the day when that wasn't today. */
+function runText(id: number): string | null {
+    const run = (
+        props.running.runs as Record<
+            number,
+            { since: string | null; by: string | null }
+        >
+    )[id];
+
+    if (!run?.since) {
+        return null;
+    }
+
+    const since = new Date(run.since);
+    const time = since.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+    const day =
+        since.toDateString() === new Date().toDateString()
+            ? ''
+            : `${since.toLocaleDateString([], { day: 'numeric', month: 'short' })}, `;
+
+    return `since ${day}${time}${run.by ? `, started by ${run.by}` : ''}`;
+}
 </script>
 
 <template>
@@ -50,12 +101,20 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
         <div class="flex flex-wrap items-start justify-between gap-4">
             <Heading
                 title="Servers"
-                :description="`At most ${maxRunning} run at once. Each one's VPS is created on Start and deleted on Stop.`"
+                description="Each one's VPS is created on Start and deleted on Stop."
             />
             <Button as-child data-test="new-server">
                 <Link :href="create()">New server</Link>
             </Button>
         </div>
+
+        <p
+            v-if="servers.length > 0"
+            class="text-sm font-medium"
+            data-test="running-now"
+        >
+            {{ runningText }}
+        </p>
 
         <StorageProblem v-if="servers.length > 0" :problem="storageProblem" />
 
@@ -102,8 +161,14 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
             v-else
             class="overflow-x-auto rounded-xl border border-sidebar-border/70"
         >
-            <table class="w-full text-left text-sm" data-test="servers-table">
-                <thead class="border-b bg-muted/40 text-muted-foreground">
+            <!-- A table when it fits, else (below lg) a card per row (#6739). -->
+            <table
+                class="block w-full text-left text-sm lg:table"
+                data-test="servers-table"
+            >
+                <thead
+                    class="hidden border-b bg-muted/40 text-muted-foreground lg:table-header-group"
+                >
                     <tr>
                         <th class="px-4 py-2 font-medium">Name</th>
                         <th class="px-4 py-2 font-medium">Visibility</th>
@@ -113,20 +178,26 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                         </th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody class="block lg:table-row-group">
                     <tr
                         v-for="server in servers"
                         :key="server.id"
-                        class="border-b last:border-0"
+                        class="block space-y-2 border-b p-4 last:border-0 lg:table-row lg:p-0"
                         :data-test="`server-row-${server.slug}`"
                     >
-                        <td class="px-4 py-2">
-                            <p class="font-medium">{{ server.name }}</p>
+                        <td class="block lg:table-cell lg:px-4 lg:py-2">
+                            <p class="font-medium">
+                                <Link
+                                    :href="edit(server.slug)"
+                                    class="hover:underline"
+                                    >{{ server.name }}</Link
+                                >
+                            </p>
                             <p class="font-mono text-xs text-muted-foreground">
                                 {{ server.slug }}
                             </p>
                         </td>
-                        <td class="px-4 py-2">
+                        <td class="block lg:table-cell lg:px-4 lg:py-2">
                             {{
                                 server.visibility === 'public'
                                     ? 'Public'
@@ -135,7 +206,7 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                       : 'Private'
                             }}
                         </td>
-                        <td class="px-4 py-2">
+                        <td class="block lg:table-cell lg:px-4 lg:py-2">
                             <Badge
                                 :variant="
                                     server.status === 'online'
@@ -156,6 +227,13 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                 class="ml-1"
                             />
                             <p
+                                v-if="runText(server.id)"
+                                class="mt-1 text-xs text-muted-foreground"
+                                data-test="server-run"
+                            >
+                                {{ runText(server.id) }}
+                            </p>
+                            <p
                                 v-if="server.status === 'online'"
                                 class="mt-1 text-xs text-muted-foreground"
                                 data-test="server-idle"
@@ -170,8 +248,8 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                 {{ server.error_label }}: {{ server.error }}
                             </p>
                         </td>
-                        <td class="px-4 py-2">
-                            <div class="flex justify-end gap-2">
+                        <td class="block lg:table-cell lg:px-4 lg:py-2">
+                            <div class="flex flex-wrap gap-2 lg:justify-end">
                                 <Button
                                     as-child
                                     variant="ghost"
@@ -212,8 +290,9 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                 <Dialog v-if="server.can_force_delete">
                                     <DialogTrigger as-child>
                                         <Button
-                                            variant="destructive"
+                                            variant="ghost"
                                             size="sm"
+                                            :class="quietDelete"
                                             :aria-label="`Delete the VPS of ${server.name} without saving`"
                                             >Delete without saving</Button
                                         >
@@ -273,8 +352,9 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                 <Dialog v-if="server.can_start">
                                     <DialogTrigger as-child>
                                         <Button
-                                            variant="destructive"
+                                            variant="ghost"
                                             size="sm"
+                                            :class="quietDelete"
                                             :aria-label="`Delete ${server.name}`"
                                             >Delete</Button
                                         >

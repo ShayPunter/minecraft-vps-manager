@@ -255,6 +255,7 @@ class ServerLauncher
 
         $run->provider_server_id = $vps->id;
         $run->location = $madeIn;
+        $run->server_type = $server->server_type;
         $run->ipv4 = $vps->ipv4;
         $run->status = RunStatus::Booting;
         $run->checked_at = now();

@@ -14,6 +14,7 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '@/components/ui/dialog';
+import { quietDelete } from '@/lib/utils';
 import { create, edit, index } from '@/routes/admin/users';
 
 type AdminUser = {
@@ -53,8 +54,14 @@ defineOptions({
         </div>
 
         <div class="overflow-x-auto rounded-xl border border-sidebar-border/70">
-            <table class="w-full text-left text-sm" data-test="users-table">
-                <thead class="border-b bg-muted/40 text-muted-foreground">
+            <!-- A table when it fits, else (below lg) a card per row (#6739). -->
+            <table
+                class="block w-full text-left text-sm lg:table"
+                data-test="users-table"
+            >
+                <thead
+                    class="hidden border-b bg-muted/40 text-muted-foreground lg:table-header-group"
+                >
                     <tr>
                         <th class="px-4 py-2 font-medium">Name</th>
                         <th class="px-4 py-2 font-medium">Email</th>
@@ -65,16 +72,28 @@ defineOptions({
                         </th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody class="block lg:table-row-group">
                     <tr
                         v-for="user in users"
                         :key="user.id"
-                        class="border-b last:border-0"
+                        class="block space-y-2 border-b p-4 last:border-0 lg:table-row lg:p-0"
                         :data-test="`user-row-${user.email}`"
                     >
-                        <td class="px-4 py-2 font-medium">{{ user.name }}</td>
-                        <td class="px-4 py-2">{{ user.email }}</td>
-                        <td class="px-4 py-2">
+                        <td
+                            class="block font-medium lg:table-cell lg:px-4 lg:py-2"
+                        >
+                            <Link
+                                :href="edit(user.id)"
+                                class="hover:underline"
+                                >{{ user.name }}</Link
+                            >
+                        </td>
+                        <td
+                            class="block break-all lg:table-cell lg:px-4 lg:py-2"
+                        >
+                            {{ user.email }}
+                        </td>
+                        <td class="block lg:table-cell lg:px-4 lg:py-2">
                             <Badge
                                 :variant="
                                     user.role === 'admin'
@@ -84,11 +103,14 @@ defineOptions({
                                 >{{ user.role_label }}</Badge
                             >
                         </td>
-                        <td class="px-4 py-2 text-muted-foreground">
-                            {{ user.two_factor ? 'On' : 'Off' }}
+                        <td
+                            class="block text-muted-foreground lg:table-cell lg:px-4 lg:py-2"
+                        >
+                            <span class="lg:hidden">2FA: </span
+                            >{{ user.two_factor ? 'On' : 'Off' }}
                         </td>
-                        <td class="px-4 py-2">
-                            <div class="flex justify-end gap-2">
+                        <td class="block lg:table-cell lg:px-4 lg:py-2">
+                            <div class="flex flex-wrap gap-2 lg:justify-end">
                                 <Button variant="outline" size="sm" as-child>
                                     <Link
                                         :href="edit(user.id)"
@@ -99,8 +121,9 @@ defineOptions({
                                 <Dialog v-if="user.can_delete">
                                     <DialogTrigger as-child>
                                         <Button
-                                            variant="destructive"
+                                            variant="ghost"
                                             size="sm"
+                                            :class="quietDelete"
                                             :aria-label="`Delete ${user.name}`"
                                             >Delete</Button
                                         >

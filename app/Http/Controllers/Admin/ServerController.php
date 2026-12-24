@@ -15,6 +15,7 @@ use App\Models\ServerFileChange;
 use App\Models\WorldArchive;
 use App\Servers\FileManager;
 use App\Servers\GuestStarts;
+use App\Servers\RunningNow;
 use App\Servers\SavedSettings;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
@@ -43,11 +44,13 @@ use Throwable;
  */
 class ServerController extends Controller
 {
-    public function index(Request $request, WorldStorage $storage): Response
+    public function index(Request $request, WorldStorage $storage, RunningNow $running): Response
     {
         return Inertia::render('admin/servers/Index', [
             'storageProblem' => $this->storageProblem($storage),
             'servers' => ServerPresenter::list(Server::query(), $request->user()),
+            // Polled with the servers.
+            'running' => fn (): array => $running->props(),
             'maxRunning' => (int) config('minecraft.max_running'),
             'keepDeletedDays' => DeletedWorlds::days(),
         ]);

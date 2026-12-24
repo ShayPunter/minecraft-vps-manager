@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, logIn, test } from './fixtures';
 
 // The cloud provider is the fake (APP_ENV=e2e): no real VPS is created. A fake VPS boots
@@ -318,6 +318,82 @@ test('a link-only server opens and starts only through its share link', async ({
     await page.getByLabel('Visibility').selectOption('link');
     await expect(ends).toHaveCount(0);
     await guestContext.close();
+});
+
+/** No control of the row is cut off or needs a sideways swipe. */
+async function expectRowFits(page: Page, row: Locator): Promise<void> {
+    const width = page.viewportSize()!.width;
+
+    for (const control of await row
+        .locator('a:visible, button:visible')
+        .all()) {
+        const box = (await control.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+
+    expect(
+        await row
+            .locator('xpath=ancestor::table/..')
+            .evaluate((box) => box.scrollWidth - box.clientWidth),
+    ).toBeLessThanOrEqual(0);
+}
+
+test('the admin lists fit a phone, and say what runs now', async ({ page }) => {
+    // #6739, #6744.
+    await logIn(page, 'form-lists-admin@example.com');
+    await ensureWorldStorage(page);
+    await createServer(page, 'Pocket Realm', 'pocket-realm', 'public');
+    const row = page.locator('[data-test="server-row-pocket-realm"]');
+    const now = page.locator('[data-test="running-now"]');
+    await expect(now).toHaveText(/^0 of \d+ running\.$/);
+
+    await page.goto('/dashboard');
+    await page.getByRole('button', { name: 'Start Pocket Realm' }).click();
+    await expect(
+        page
+            .locator('[data-test="server-pocket-realm"]')
+            .locator('[data-test="server-status"]'),
+    ).toHaveText('Online', { timeout: 20_000 });
+
+    await page.goto('/admin/servers');
+    await expect(now).toHaveText(
+        /^1 of \d+ running, about €0\.010 an hour including VAT\.$/,
+    );
+    await expect(row.locator('[data-test="server-run"]')).toHaveText(
+        /^since .*\d+:\d\d.*, started by Finn Lists$/,
+    );
+
+    for (const width of [390, 767, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(
+            row.getByRole('button', { name: 'Stop Pocket Realm' }),
+        ).toBeVisible();
+        await expectRowFits(page, row);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await stopServer(page, 'Pocket Realm', 'pocket-realm');
+    await expect(
+        row.getByRole('button', { name: 'Delete Pocket Realm' }),
+    ).toBeVisible();
+    await expectRowFits(page, row);
+    await row.getByRole('link', { name: 'Pocket Realm', exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\/servers\/pocket-realm\/edit/);
+
+    await page.goto('/admin/users');
+    const user = page.locator(
+        '[data-test="user-row-form-lists-admin@example.com"]',
+    );
+    for (const width of [390, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(
+            user.getByRole('link', { name: 'Edit Finn Lists' }),
+        ).toBeVisible();
+        await expectRowFits(page, user);
+    }
+    await user.getByRole('link', { name: 'Finn Lists', exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\/users\/\d+\/edit/);
 });
 
 test('a new server without the EULA says so and does not start', async ({

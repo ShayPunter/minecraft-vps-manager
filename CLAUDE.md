@@ -219,6 +219,10 @@ a real paste would use the machine's clipboard.
   `<optgroup>`s, cheapest first. The cache key is versioned (`mvm:catalog:v2`): bump it when
   `ServerType`'s fields change, or the cached arrays no longer fit the constructor.
   E2E's `server-types.spec` signs in as `catalog-admin@example.com` (Fortify's login limit).
+- Admin → Servers (#6744): `RunningNow` sends the count, the hourly sum and who started each run (admins only, polled).
+  `server_runs.server_type` is what the VPS was made with, since the form's type is for the next start.
+  `ServerCatalog::hourlyPrice()` never waits for Hetzner: an expired list reloads after the answer, and until then the
+  last one's prices are used. The two admin lists are tables from `lg` up and cards below it, one markup (#6739).
 - The welcome page has no app layout, so it mounts its own `<Toaster />`.
 - Server edit page sections (Shay, Nov 28: "hard to navigate"): a side menu like Settings
   (General, Machine, Software, Address, server.properties, Players, Start files (key
