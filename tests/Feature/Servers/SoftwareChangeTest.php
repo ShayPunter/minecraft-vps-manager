@@ -101,7 +101,7 @@ class SoftwareChangeTest extends TestCase
 
     private function boot(Server $server): ServerRun
     {
-        $run = $this->app->make(ServerLauncher::class)->start($server, null, null)->refresh();
+        $run = $this->app->make(ServerLauncher::class)->start($server, $this->admin, null)->refresh();
         $cloud = $this->app->make(CloudProvider::class);
         $this->assertInstanceOf(FakeCloudProvider::class, $cloud);
         $cloud->setStatus((int) $run->provider_server_id, 'running');
@@ -307,6 +307,78 @@ class SoftwareChangeTest extends TestCase
         $this->travel(61)->minutes();
         $this->app->make(WorldVersion::class)->checkSaved();
         $this->assertSame([Software::Vanilla, '26.3'], $this->runs($server));
+    }
+
+    public function test_starting_over_installs_an_older_version_in_an_empty_folder_and_can_go_back(): void
+    {
+        $server = $this->serverWithWorld(['minecraft_version' => '26.3', 'run_sh' => "old\n", 'properties' => ['level-seed' => '42']]);
+        $server->forceFill(['updating_to' => '26.3', 'updating_software' => 'fabric', 'update_java_version' => 25])->save();
+        $world = $server->currentWorldArchive;
+        $this->assertNotNull($world);
+        $command = $server->start_command;
+
+        $this->save(['software' => 'paper', 'minecraft_version' => '1.21.11', 'start_over' => '1', 'extra_properties' => 'level-seed=42', 'props' => ['motd' => 'Hi']])
+            ->assertSessionHasNoErrors()
+            ->assertInertiaFlash('toast.message', 'Saved Survival. The next start clears its files and installs Paper 1.21.11 with a new world. The old world is kept.');
+
+        $this->assertSame([Software::Paper, '1.21.11'], $this->runs($server));
+        $this->assertSame([21, null, null, null, null], [$server->java_version, $server->current_world_archive_id, $server->updating_to, $server->updating_software, $server->run_sh]);
+        $this->assertSame(['motd' => 'Hi', 'level-seed' => '42'], $server->properties);
+        $this->get('/admin/servers/survival/edit')->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('server.version_locked', false)
+            ->where('update.rollback.version', 'Vanilla 26.3')->where('update.rollback.start_over', true)
+            ->where('world.archives.0.pinned_for', 'Paper 1.21.11')->where('world.archives.0.current', false));
+
+        // A fresh install: the old world isn't even downloaded.
+        $run = $this->boot($server);
+        $this->assertNull($run->update_to);
+        $script = $this->script('prepare.sh');
+        $this->assertStringContainsString("echo 'Installing Paper 1.21.11 (build 1)'", $script);
+        $this->assertStringNotContainsString($world->path, $script);
+        $this->stop($run);
+
+        // Later saves and updates never take the old world away.
+        $this->post('/admin/servers/survival/version', ['version' => '26.2', 'when' => 'next'])->assertSessionHasNoErrors();
+        $this->stop($this->boot($server->refresh()));
+        for ($i = 0; $i < 4; $i++) {
+            $this->stop($this->boot($server->refresh()));
+        }
+        $this->assertNotNull($world->refresh()->pinned_at);
+        $this->assertTrue($this->app->make(WorldStorage::class)->disk()->exists($world->path));
+
+        // First back from the update, then from starting over.
+        $this->post('/admin/servers/survival/version/rollback')->assertSessionHasNoErrors();
+        $this->assertSame([Software::Paper, '1.21.11'], $this->runs($server));
+        $this->post('/admin/servers/survival/version/rollback')->assertInertiaFlash('toast.message', 'Survival is back on Vanilla 26.3, with the world from before.');
+        $this->assertSame([Software::Vanilla, '26.3'], $this->runs($server));
+        $this->assertSame([25, $world->id, "old\n", $command], [$server->java_version, $server->current_world_archive_id, $server->run_sh, $server->start_command]);
+        $this->assertNull($world->refresh()->settings);
+    }
+
+    public function test_starting_over_with_a_pack_and_back_to_a_custom_server(): void
+    {
+        $server = $this->serverWithWorld(['software' => Software::Custom, 'minecraft_version' => null, 'java_version' => 17, 'start_command' => './run.sh']);
+
+        $this->save(['software' => 'pack_url', 'pack_url' => 'https://example.com/pack.zip', 'java_version' => 21, 'start_over' => '1'])->assertSessionHasNoErrors();
+        $this->assertSame([Software::PackUrl, null], $this->runs($server));
+        $this->get('/admin/servers/survival/edit')->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('update', null)->where('rollback.version', 'My own start command'));
+
+        $this->post('/admin/servers/survival/version/rollback')->assertSessionHasNoErrors();
+        $this->assertSame([Software::Custom, null], $this->runs($server));
+        $this->assertSame(['./run.sh', 17, null, null], [$server->start_command, $server->java_version, $server->pack_url, $server->heap_mb]);
+    }
+
+    public function test_starting_over_waits_until_the_server_is_stopped(): void
+    {
+        $server = $this->serverWithWorld();
+        $this->boot($server);
+
+        $this->save(['name' => 'Renamed', 'software' => 'paper', 'minecraft_version' => '26.2', 'start_over' => '1'])->assertSessionHasErrors('start_over');
+
+        $this->assertSame([Software::Vanilla, '26.2'], $this->runs($server));
+        $this->assertNotNull($server->current_world_archive_id);
+        $this->assertNull(WorldArchive::query()->sole()->pinned_at);
     }
 
     public function test_every_stop_reports_the_worlds_version(): void

@@ -13,6 +13,7 @@ import ServerController from '@/actions/App/Http/Controllers/Admin/ServerControl
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
 import CopyAddress from '@/components/CopyAddress.vue';
 import InputError from '@/components/InputError.vue';
+import RollBack from '@/components/admin/RollBack.vue';
 import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
 import ServerFields from '@/components/admin/ServerFields.vue';
 import VersionUpdate from '@/components/admin/VersionUpdate.vue';
@@ -27,6 +28,7 @@ import type {
     ServerCatalog,
     ServerConfig,
     ServerDefinition,
+    ServerRollback,
     ServerUpdate,
     SoftwareOptions,
 } from '@/types/servers';
@@ -48,6 +50,8 @@ const props = defineProps<{
     wakerAddress: string | null;
     // Version updates (#6115); null for a custom server or a modpack.
     update: ServerUpdate | null;
+    // The world from before starting over (#6571), for those servers too.
+    rollback: ServerRollback | null;
     world: {
         archives: {
             id: number;
@@ -61,6 +65,7 @@ const props = defineProps<{
             current: boolean;
             // The world from before the update to this version (#6115).
             pinned_for: string | null;
+            start_over: boolean;
         }[];
         storageProblem: string | null;
         running: boolean;
@@ -179,6 +184,7 @@ const fieldSections: Record<string, SectionKey> = {
     modrinth_version_id: 'software',
     start_command: 'software',
     java_version: 'software',
+    start_over: 'software',
     eula: 'software',
     subdomain: 'address',
     wake_on_join: 'address',
@@ -482,6 +488,7 @@ defineOptions({
                         :waker-address="wakerAddress"
                         :server="props.server"
                         :has-saved-world="world.archives.some((a) => a.current)"
+                        :running="world.running"
                         :guest-starts="guestStarts"
                         :boot-timeouts="bootTimeouts"
                     />
@@ -511,6 +518,19 @@ defineOptions({
                     :update="props.update"
                     :server-running="world.running"
                 />
+
+                <section
+                    v-else-if="props.rollback"
+                    v-show="section === 'software'"
+                    class="border-t pt-6"
+                >
+                    <RollBack
+                        :slug="props.server.slug"
+                        :name="props.server.name"
+                        :rollback="props.rollback"
+                        :server-running="world.running"
+                    />
+                </section>
 
                 <section
                     v-if="props.server.share_url"
@@ -607,7 +627,11 @@ defineOptions({
                                     <span
                                         v-if="archive.pinned_for"
                                         class="ml-1 rounded bg-muted px-1.5 py-0.5 font-sans"
-                                        >before update to
+                                        >{{
+                                            archive.start_over
+                                                ? 'before starting over with'
+                                                : 'before update to'
+                                        }}
                                         {{ archive.pinned_for }}</span
                                     >
                                 </p>

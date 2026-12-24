@@ -107,6 +107,8 @@ class ServerController extends Controller
             'guestStarts' => GuestStarts::props($server),
             'bootTimeouts' => $this->bootTimeouts($server),
             'update' => $updates->props($server),
+            // Before a start over (#6571); a server with updates has it in there.
+            'rollback' => $updates->rollbackProps($server, $updates->rollbackPoint($server)),
             'world' => [
                 'archives' => $server->worldArchives()->with('uploader:id,name')->orderByDesc('id')->get()
                     ->map(fn (WorldArchive $archive): array => [
@@ -121,6 +123,7 @@ class ServerController extends Controller
                         'current' => $archive->id === $server->current_world_archive_id,
                         // Kept as the world from before this version update (#6115).
                         'pinned_for' => $archive->pinned_for,
+                        'start_over' => $archive->settings !== null,
                     ])->all(),
                 'storageProblem' => $storageProblem,
                 'running' => $server->activeRun()->exists(),
@@ -141,18 +144,34 @@ class ServerController extends Controller
 
     public function update(ServerRequest $request, Server $server, VersionUpdates $updates): RedirectResponse
     {
-        $server->fill($request->serverAttributes());
+        // Asked now: afterwards the server has no saved world.
+        $startsOver = $request->startsOver();
 
-        if ($server->isDirty(['software', 'minecraft_version'])) {
-            $server->minecraft_build = null;
+        if ($startsOver) {
+            try {
+                $updates->startOver($server, $request->serverAttributes());
+            } catch (UpdateRefused $e) {
+                throw ValidationException::withMessages(['start_over' => $e->getMessage()]);
+            }
+        } else {
+            $server->fill($request->serverAttributes());
+
+            if ($server->isDirty(['software', 'minecraft_version'])) {
+                $server->minecraft_build = null;
+            }
+
+            $server->save();
         }
 
-        $server->save();
         $this->recordEula($request, $server);
         $this->syncWakerRecord($server);
 
         $message = "Saved {$server->name}. Changes apply from the next start.";
         $change = $request->softwareChange();
+
+        if ($startsOver) {
+            $message = "Saved {$server->name}. The next start clears its files and installs {$server->softwareLabel()} with a new world. The old world is kept.";
+        }
 
         if ($change !== null) {
             $from = "{$server->software->label()} {$server->minecraft_version}";

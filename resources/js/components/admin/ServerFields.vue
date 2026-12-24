@@ -24,6 +24,7 @@ const props = defineProps<{
     wakerAddress?: string | null;
     server?: ServerDefinition;
     hasSavedWorld?: boolean;
+    running?: boolean;
     guestStarts?: GuestStartLimits;
     bootTimeouts?: BootTimeouts;
     // The server page's side menu (one section at a time); the create page shows them all.
@@ -42,10 +43,21 @@ const chosen = ref<SoftwareValue>(
             ? 'vanilla'
             : 'custom'),
 );
+// Clear the files and install fresh (#6571): then nothing about the old world limits the choice.
+const startOver = ref(false);
+const keepsWorld = computed(() => props.hasSavedWorld && !startOver.value);
+
+function toggleStartOver(on: boolean): void {
+    startOver.value = on;
+    // Back to a version the saved world can have.
+    chooseSoftware(chosen.value);
+}
+
 // Other software on a saved world (#6553) is an update for the next start, never to an older
 // version than the world's. App\Servers\VersionUpdates checks the same.
 const softwareChange = computed(
     () =>
+        !startOver.value &&
         props.server?.version_locked === true &&
         props.server.software !== chosen.value &&
         ['vanilla', 'paper', 'fabric'].includes(chosen.value),
@@ -94,6 +106,7 @@ const packUrlPlaceholder = 'https://…/ServerFiles.zip';
 // Once a stop has saved the world, only an update or a rollback moves its version (#6115).
 const versionLocked = computed(
     () =>
+        !startOver.value &&
         props.server?.version_locked === true &&
         props.server.software === chosen.value,
 );
@@ -609,6 +622,50 @@ const currentTypeRetired = computed(
             <InputError :message="errors.software" />
         </div>
 
+        <div
+            v-if="hasSavedWorld"
+            class="grid gap-2"
+            data-test="start-over-section"
+        >
+            <div class="flex items-center gap-2">
+                <input
+                    id="start_over"
+                    type="checkbox"
+                    name="start_over"
+                    value="1"
+                    class="size-4"
+                    :checked="startOver"
+                    :disabled="running"
+                    @change="
+                        toggleStartOver(
+                            ($event.target as HTMLInputElement).checked,
+                        )
+                    "
+                />
+                <Label for="start_over"
+                    >Start over: clear the files and install fresh</Label
+                >
+            </div>
+            <p
+                class="text-sm text-muted-foreground"
+                data-test="start-over-hint"
+            >
+                <template v-if="startOver">
+                    The next start installs the software picked here in an empty
+                    folder and makes a <strong>new world</strong>. Any version
+                    works, older ones too. The old world is kept, and you can
+                    roll back to it. The server.properties and Players sections
+                    stay as they are. Start files and changes waiting in the
+                    file manager are dropped.
+                </template>
+                <template v-else-if="running">Stop the server first.</template>
+                <template v-else>
+                    For other software, or an older version, with a new world.
+                </template>
+            </p>
+            <InputError :message="errors.start_over" />
+        </div>
+
         <div v-if="versioned" class="grid gap-2">
             <Label for="minecraft_version">Minecraft version</Label>
             <Input
@@ -666,7 +723,7 @@ const currentTypeRetired = computed(
                     Plugins and mods stay in the folder, but only run on the
                     software they were made for.
                 </template>
-                <template v-else-if="hasSavedWorld">
+                <template v-else-if="keepsWorld">
                     This server has a saved world, so starts use that. Set the
                     version that world was made with: changing it here doesn't
                     reinstall anything.
@@ -721,7 +778,7 @@ const currentTypeRetired = computed(
             class="text-sm text-muted-foreground"
             data-test="pack-hint"
         >
-            <template v-if="hasSavedWorld">
+            <template v-if="keepsWorld">
                 This server has a saved world, so starts use that. Changing the
                 pack here doesn't reinstall it.
             </template>

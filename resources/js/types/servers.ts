@@ -148,11 +148,15 @@ export type ServerUpdate = {
         error: string | null;
         at: string | null;
     } | null;
-    rollback: {
-        version: string;
-        update_to: string | null;
-        saved_at: string | null;
-    } | null;
+    rollback: ServerRollback | null;
+};
+
+/** The world "Roll back" goes to: from before an update, or before starting over (#6571). */
+export type ServerRollback = {
+    version: string;
+    update_to: string | null;
+    saved_at: string | null;
+    start_over: boolean;
 };
 
 /** App\Servers\ServerConfigForm::props() (#5377). */

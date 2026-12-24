@@ -185,6 +185,13 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
+        // software-change.spec, starting over (#6571).
+        User::factory()->admin()->create([
+            'name' => 'Otto Over',
+            'email' => 'over-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
         // alerts.spec (#6545).
         User::factory()->admin()->create([
             'name' => 'Ada Alert',
