@@ -5,6 +5,9 @@ use App\Http\Controllers\Settings\SecurityController;
 use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Support\Facades\Route;
 
+// Where password managers send people to change a password (#6767).
+Route::redirect('.well-known/change-password', '/settings/security');
+
 Route::middleware(['auth'])->group(function () {
     Route::redirect('settings', '/settings/profile');
 
