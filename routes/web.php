@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AlertController;
+use App\Http\Controllers\Admin\DeletedWorldController;
 use App\Http\Controllers\Admin\DnsController;
 use App\Http\Controllers\Admin\ModrinthController;
 use App\Http\Controllers\Admin\ServerController;
@@ -110,6 +111,10 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::post('world-storage/test', [WorldStorageController::class, 'test'])
             ->middleware('throttle:10,1')
             ->name('world-storage.test');
+        // Worlds of deleted servers (#6559).
+        Route::get('world-storage/deleted/{world}', [DeletedWorldController::class, 'show'])->name('deleted-worlds.show');
+        Route::post('world-storage/deleted/{world}/restore', [DeletedWorldController::class, 'restore'])->name('deleted-worlds.restore');
+        Route::delete('world-storage/deleted/{world}', [DeletedWorldController::class, 'destroy'])->name('deleted-worlds.destroy');
         Route::post('servers/{server}/world', [WorldArchiveController::class, 'store'])->name('servers.world.store');
         Route::post('servers/{server}/world/import', [WorldArchiveController::class, 'import'])->name('servers.world.import');
         // Straight from the browser to an S3 bucket (#6093).

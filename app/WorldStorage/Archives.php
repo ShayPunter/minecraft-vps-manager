@@ -2,6 +2,7 @@
 
 namespace App\WorldStorage;
 
+use App\Models\DeletedWorld;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 /**
@@ -66,7 +68,11 @@ class Archives
             throw new RuntimeException("Couldn't read {$folder}/ on world storage: {$e->getMessage()}", previous: $e);
         }
 
-        $known = $server->worldArchives()->where('path', 'like', $folder.'/%')->pluck('path')->all();
+        // Any server's, and a deleted one's (#6559): a slug can be used again.
+        $known = [
+            ...WorldArchive::query()->where('path', 'like', $folder.'/%')->pluck('path')->all(),
+            ...DeletedWorld::query()->where('path', 'like', $folder.'/%')->pluck('path')->all(),
+        ];
         $files = [];
 
         foreach ($paths as $path) {
@@ -116,6 +122,10 @@ class Archives
 
         if ($server->worldArchives()->where('path', $path)->exists()) {
             throw new RuntimeException("{$name} is already one of {$server->name}'s archives.");
+        }
+
+        if (WorldArchive::query()->where('path', $path)->exists() || DeletedWorld::query()->where('path', $path)->exists()) {
+            throw new RuntimeException("{$name} is the world of another or a deleted server (see Admin → World storage). Copy it to a new name first.");
         }
 
         $disk = $this->storage->disk();
@@ -276,25 +286,23 @@ class Archives
     }
 
     /**
-     * Delete every archive of a server from storage (when an admin deletes the server and
-     * ticks the box). Returns the paths that couldn't be deleted.
+     * Delete a server's archives from storage but these (when an admin deletes the server and
+     * ticks the box, #6559). Returns the paths that couldn't be deleted.
      *
+     * @param  list<int>  $keep  archive ids, the current one among them
      * @return list<string>
      */
-    public function deleteAll(Server $server): array
+    public function deleteAllBut(Server $server, array $keep): array
     {
         $failed = [];
 
-        foreach ($server->worldArchives()->get() as $archive) {
+        foreach ($server->worldArchives()->whereNotIn('id', $keep)->get() as $archive) {
             if ($this->deleteFile($archive->path)) {
                 $archive->delete();
             } else {
                 $failed[] = $archive->path;
             }
         }
-
-        $server->current_world_archive_id = null;
-        $server->save();
 
         return $failed;
     }
@@ -305,15 +313,34 @@ class Archives
      * @throws StorageUnavailable
      * @throws RuntimeException
      */
-    public function readStream(WorldArchive $archive)
+    private function readStream(string $path)
     {
-        $stream = $this->storage->disk()->readStream($archive->path);
+        $stream = $this->storage->disk()->readStream($path);
 
         if (! is_resource($stream)) {
-            throw new RuntimeException("World storage has no file at {$archive->path}.");
+            throw new RuntimeException("World storage has no file at {$path}.");
         }
 
         return $stream;
+    }
+
+    /**
+     * An archive as a download, streamed through the app.
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException
+     */
+    public function download(string $path, int $size): StreamedResponse
+    {
+        $stream = $this->readStream($path);
+
+        return response()->streamDownload(function () use ($stream): void {
+            fpassthru($stream);
+            fclose($stream);
+        }, basename($path), [
+            'Content-Type' => str_ends_with($path, '.zip') ? 'application/zip' : 'application/gzip',
+            'Content-Length' => (string) $size,
+        ]);
     }
 
     public function newPath(Server $server, string $suffix): string
@@ -321,7 +348,7 @@ class Archives
         return $server->slug.'/'.now()->utc()->format('Ymd-His').'-'.Str::lower(Str::random(6)).'-'.$suffix;
     }
 
-    private function deleteFile(string $path): bool
+    public function deleteFile(string $path): bool
     {
         try {
             $disk = $this->storage->disk();

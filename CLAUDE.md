@@ -258,7 +258,7 @@ a real paste would use the machine's clipboard.
   kept (`prune()`, never the current one). Uploads go through `ZipInspector` (no absolute
   paths, `..`, backslashes, drive letters or symlinks), are refused while a run is active,
   and are size-checked on storage before they count. Downloads stream through the app.
-  Deleting a server keeps its archives unless `delete_archives` is ticked.
+  Deleting a server keeps its archives unless `delete_archives` is ticked (then see Deleted servers' worlds).
   Imports (#6092, for worlds over the ~100 MB Cloudflare cap): the admin copies a zip into
   `<slug>/import/` on storage by hand; the server page's "Look for files" is an
   `Inertia::optional` `imports` prop (partial reload only, so the page never waits on
@@ -666,6 +666,13 @@ a real paste would use the machine's clipboard.
   `settings`), so old worlds add up in storage until the server is deleted. `rollback()` puts world and settings back,
   for packs and custom servers too (`RollBack.vue`). Properties and players on the form stay; run.sh,
   user_jvm_args.txt and waiting file manager changes go. Refused while a run is active.
+- Deleted servers' worlds (#6559, `App\WorldStorage\DeletedWorlds`, `deleted_worlds`): deleting a server with
+  `delete_archives` ticked removes its older saves at once and keeps the current one (else the newest), plus worlds from
+  before a start over, for `world_storage.keep_deleted_days` (30). The files never move. A row holds the server's settings
+  and its WorldArchive's fields, so Admin → World storage can restore it as a new server (a free slug, the address only if
+  nobody took it, a new share link). `worlds:purge-deleted` runs hourly; one that won't delete stays for the next hour.
+  A cache lock per world keeps a purge and a restore apart. A path in `deleted_worlds` counts as taken for imports, since
+  a slug can be used again. Without the box nothing changed: files stay, and only `app:world-history` lists them.
 - File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
   server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
   `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged

@@ -20,6 +20,7 @@ import VersionUpdate from '@/components/admin/VersionUpdate.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { formatSize } from '@/lib/utils';
 import { index, log as serverLog } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
 import type {
@@ -369,18 +370,6 @@ function lookForImports(): void {
         onStart: () => (lookingForImports.value = true),
         onFinish: () => (lookingForImports.value = false),
     });
-}
-
-function formatSize(bytes: number): string {
-    if (bytes >= 1024 ** 3) {
-        return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-    }
-
-    if (bytes >= 1024 ** 2) {
-        return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-    }
-
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 function formatDate(iso: string | null): string {

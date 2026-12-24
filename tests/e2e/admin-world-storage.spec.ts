@@ -180,9 +180,55 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
     await page.getByLabel(/Also delete its saved worlds from storage/).check();
     await page.locator('[data-test="confirm-delete-server"]').click();
     await expect(
-        page.getByText('Deleted Storage Test and its saved worlds.'),
+        page.getByText(
+            'Deleted Storage Test. Its newest world stays in Admin → World storage for 30 days.',
+        ),
     ).toBeVisible();
     expect((await page.request.get(href!)).status()).toBe(404);
+
+    // Its newest world is still there (#6559): download it, then bring the server back.
+    await page.goto('/admin/world-storage');
+    const keptWorld = page
+        .locator('[data-test="deleted-world"]')
+        .filter({ hasText: 'Storage Test' });
+    await expect(keptWorld).toHaveCount(1);
+    await expect(
+        keptWorld.locator('[data-test="deleted-world-day"]'),
+    ).toHaveText(/Goes for good on .*\d/);
+    const kept = await page.request.get(
+        (await keptWorld
+            .getByRole('link', { name: "Download Storage Test's world" })
+            .getAttribute('href'))!,
+    );
+    expect(kept.status()).toBe(200);
+    expect((await kept.body()).subarray(0, 2).toString()).toBe('PK');
+    await keptWorld
+        .getByRole('button', { name: 'Restore Storage Test as a new server' })
+        .click();
+    await expect(
+        page.getByText(
+            'Restored Storage Test. Its next start uses this world.',
+        ),
+    ).toBeVisible();
+    await openSection(page, 'world');
+    await expect(archives).toHaveCount(1);
+    await expect(archives.first()).toContainText('current');
+
+    // Once more, and this time the world goes at once.
+    await page.goto('/admin/servers');
+    await page.getByRole('button', { name: 'Delete Storage Test' }).click();
+    await page.getByLabel(/Also delete its saved worlds from storage/).check();
+    await page.locator('[data-test="confirm-delete-server"]').click();
+    await expect(page.getByText(/^Deleted Storage Test\./)).toBeVisible();
+    await page.goto('/admin/world-storage');
+    await keptWorld
+        .getByRole('button', { name: "Delete Storage Test's world now" })
+        .click();
+    await page.locator('[data-test="confirm-delete-world"]').click();
+    await expect(
+        page.getByText("Deleted Storage Test's world for good."),
+    ).toBeVisible();
+    await expect(keptWorld).toHaveCount(0);
 });
 
 test('an admin switches world storage to S3 and back (#5347)', async ({

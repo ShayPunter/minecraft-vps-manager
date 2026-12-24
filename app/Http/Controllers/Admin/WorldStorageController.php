@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\WorldStorageRequest;
 use App\Models\WorldStorageSetting;
+use App\WorldStorage\DeletedWorlds;
 use App\WorldStorage\DirectUploads;
 use App\WorldStorage\StorageSettings;
 use App\WorldStorage\StorageUnavailable;
@@ -24,7 +25,7 @@ use Inertia\Response;
  */
 class WorldStorageController extends Controller
 {
-    public function edit(WorldStorage $storage): Response
+    public function edit(WorldStorage $storage, DeletedWorlds $worlds): Response
     {
         $saved = $storage->saved();
         $source = $storage->source();
@@ -62,6 +63,7 @@ class WorldStorageController extends Controller
             'fake' => $storage->isFake(),
             // The bucket CORS rule direct uploads need (#6093).
             'corsRule' => json_encode(DirectUploads::corsRule(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
+            'deletedWorlds' => $worlds->props(),
         ]);
     }
 

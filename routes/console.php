@@ -17,3 +17,6 @@ Schedule::command('servers:sweep')->everyTenMinutes()->withoutOverlapping();
 
 // Server logs (#5367) hold player names and IPs: keep them 14 days.
 Schedule::command('servers:prune-logs')->daily()->withoutOverlapping();
+
+// Worlds of deleted servers (#6559) go for good after world_storage.keep_deleted_days.
+Schedule::command('worlds:purge-deleted')->hourly()->withoutOverlapping();

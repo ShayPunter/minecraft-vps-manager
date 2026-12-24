@@ -8,6 +8,18 @@ export type ServerStatus =
     | 'stopped'
     | 'failed';
 
+/** A deleted server's world, still in storage (#6559): App\WorldStorage\DeletedWorlds. */
+export type DeletedWorld = {
+    id: number;
+    server_name: string;
+    /** What it ran: "Paper 26.3". */
+    label: string | null;
+    file_name: string;
+    size: number;
+    saved_at: string | null;
+    delete_after: string;
+};
+
 /** Who sees a server (#5462): App\Enums\Visibility. */
 export type Visibility = 'public' | 'private' | 'link';
 

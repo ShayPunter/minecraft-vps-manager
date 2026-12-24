@@ -227,7 +227,7 @@ class WorldArchiveController extends Controller
         abort_unless($archive->server_id === $server->id, 404);
 
         try {
-            $stream = $archives->readStream($archive);
+            $response = $archives->download($archive->path, $archive->size);
         } catch (StorageUnavailable|RuntimeException $e) {
             Inertia::flash('toast', ['type' => 'error', 'message' => "Couldn't download it: {$e->getMessage()}"]);
 
@@ -236,12 +236,6 @@ class WorldArchiveController extends Controller
 
         Log::info('World archive downloaded', ['server' => $server->slug, 'archive' => $archive->id, 'by' => $request->user()?->id]);
 
-        return response()->streamDownload(function () use ($stream): void {
-            fpassthru($stream);
-            fclose($stream);
-        }, $archive->fileName(), [
-            'Content-Type' => str_ends_with($archive->path, '.zip') ? 'application/zip' : 'application/gzip',
-            'Content-Length' => (string) $archive->size,
-        ]);
+        return $response;
     }
 }

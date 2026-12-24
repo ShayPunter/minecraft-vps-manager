@@ -195,7 +195,6 @@ class WorldArchiveTest extends WorldStorageTestCase
         $this->assertFileExists($this->storageRoot.'/keep-me/a.zip');
 
         $this->actingAs($admin)->delete('/admin/servers/drop-me', ['delete_archives' => '1'])->assertRedirect('/admin/servers');
-        $this->assertFileDoesNotExist($this->storageRoot.'/drop-me/b.zip');
         $this->assertSame(0, Server::query()->count());
     }
 }
