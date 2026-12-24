@@ -95,7 +95,9 @@ class ServerController extends Controller
                 ...$server->only(['id', 'name', 'slug', 'description', 'icon_url', 'server_type', 'location', 'fallback_locations', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb']),
                 'software' => $server->software->value,
                 'visibility' => $server->visibility->value,
-                'share_url' => $server->shareUrl(),
+                'share_url' => $shareUrl = $server->shareUrl(),
+                // The link still works (it's found by its hash), only Admin can't show it (#6587).
+                'share_link_unreadable' => $server->visibility === Visibility::Link && $shareUrl === null,
                 'eula_accepted_at' => $server->eula_accepted_at?->toIso8601String(),
                 'eula_accepted_by' => $server->eulaAcceptor?->name,
                 'version_locked' => $server->versionIsLocked(),

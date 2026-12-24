@@ -7,6 +7,7 @@ use App\Enums\Visibility;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia;
@@ -113,6 +114,53 @@ class SharedServerTest extends TestCase
                 ->where('server.can_stop', false)
                 ->where('server.status', RunStatus::Booting->value));
         $this->post('/servers/community-smp/stop')->assertRedirect('/login');
+    }
+
+    public function test_a_link_saved_under_another_app_key_still_works_and_can_be_replaced(): void
+    {
+        $server = $this->linkOnly();
+        $old = $this->path($server);
+        $edit = '/admin/servers/community-smp/edit';
+        $this->actingAs(User::factory()->admin()->create());
+
+        $this->get($edit)->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('server.share_url', url($old))
+            ->where('server.share_link_unreadable', false));
+
+        $other = new Encrypter(random_bytes(32), 'aes-256-cbc');
+        DB::table('servers')->update(['share_token' => $other->encryptString('unreadable')]);
+
+        $this->get($edit)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('server.share_url', null)
+            ->where('server.share_link_unreadable', true));
+        $this->get($old)->assertOk();
+
+        // Other changes still save, and leave the link alone.
+        Server::query()->sole()->update(['description' => 'New text']);
+        $this->get($old)->assertOk();
+
+        $this->post('/admin/servers/community-smp/share-link')->assertRedirect();
+
+        $fresh = Server::query()->sole();
+        $this->get($old)->assertNotFound();
+        $this->get($this->path($fresh))->assertOk();
+        $this->get($edit)->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('server.share_url', url($this->path($fresh)))
+            ->where('server.share_link_unreadable', false));
+    }
+
+    public function test_an_unreadable_link_goes_away_with_link_only(): void
+    {
+        $server = $this->linkOnly();
+        $old = $this->path($server);
+        $other = new Encrypter(random_bytes(32), 'aes-256-cbc');
+        DB::table('servers')->update(['share_token' => $other->encryptString('unreadable')]);
+
+        Server::query()->sole()->update(['visibility' => Visibility::Private]);
+        $this->get($old)->assertNotFound();
+
+        Server::query()->sole()->update(['visibility' => Visibility::Link]);
+        $this->get($this->path(Server::query()->sole()))->assertOk();
     }
 
     public function test_a_wrong_or_malformed_token_is_a_404(): void
