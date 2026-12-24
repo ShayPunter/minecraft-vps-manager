@@ -51,7 +51,9 @@ const showLog = computed(
             class="text-sm text-muted-foreground"
             data-test="server-progress"
         >
-            <template v-if="server.progress">{{ server.progress }} </template>
+            <template v-if="server.progress">{{
+                `${server.progress} `
+            }}</template>
             <span
                 v-if="
                     server.boot_elapsed_seconds !== null &&
