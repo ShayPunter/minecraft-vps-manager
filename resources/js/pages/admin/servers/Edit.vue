@@ -420,6 +420,7 @@ defineOptions({
 
     <div class="px-4 py-6">
         <Heading
+            class="mb-8"
             :title="`Edit ${props.server.name}`"
             description="Changes apply from the next start."
         />

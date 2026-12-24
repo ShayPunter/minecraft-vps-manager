@@ -20,6 +20,7 @@ const looks: Record<ServerLook, string> = {
 <template>
     <Badge
         variant="outline"
+        class="max-w-full shrink whitespace-normal"
         :class="looks[server.look]"
         :data-look="server.look"
         data-test="server-status"

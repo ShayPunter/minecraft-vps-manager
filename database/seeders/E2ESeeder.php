@@ -209,7 +209,7 @@ class E2ESeeder extends Seeder
         }
 
         // status.spec (#6733, #6734): one admin per test, for the limits on logins and starts.
-        foreach (['checks', 'start', 'stop', 'words', 'share', 'wait'] as $name) {
+        foreach (['checks', 'start', 'stop', 'words', 'share', 'wait', 'notice', 'layout'] as $name) {
             User::factory()->admin()->create([
                 'name' => 'Stat '.ucfirst($name),
                 'email' => "status-{$name}-admin@example.com",

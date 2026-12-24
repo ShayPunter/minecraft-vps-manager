@@ -2,6 +2,8 @@
 import { Form } from '@inertiajs/vue3';
 import BootEstimateNote from '@/components/BootEstimateNote.vue';
 import HowToJoin from '@/components/HowToJoin.vue';
+import ReadyNotice from '@/components/ReadyNotice.vue';
+import ServerDescription from '@/components/ServerDescription.vue';
 import ServerStatusBadge from '@/components/ServerStatusBadge.vue';
 import ServerStatusLine from '@/components/ServerStatusLine.vue';
 import StartBlocked from '@/components/StartBlocked.vue';
@@ -22,33 +24,37 @@ defineProps<{
 
 <template>
     <li
-        class="flex flex-col gap-3 rounded-xl border p-4"
+        class="flex min-w-0 flex-col gap-3 rounded-xl border p-4"
         :data-test="`server-${server.slug}`"
     >
-        <div class="flex items-start gap-3">
-            <img
-                v-if="server.icon_url"
-                :src="server.icon_url"
-                alt=""
-                class="size-10 rounded-md object-cover"
-            />
-            <div class="min-w-0 flex-1">
-                <p class="font-medium">{{ server.name }}</p>
-                <p
-                    v-if="server.description"
-                    class="text-sm text-muted-foreground"
-                >
-                    {{ server.description }}
+        <!-- Wraps when the text is large, so the status is never cut off (#6764). -->
+        <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+            <div class="flex max-w-full min-w-0 items-start gap-3">
+                <img
+                    v-if="server.icon_url"
+                    :src="server.icon_url"
+                    alt=""
+                    class="size-10 rounded-md object-cover"
+                />
+                <p class="min-w-0 font-medium [overflow-wrap:anywhere]">
+                    {{ server.name }}
                 </p>
             </div>
             <ServerStatusBadge :server="server" />
         </div>
+
+        <ServerDescription
+            v-if="server.description"
+            :text="server.description"
+        />
 
         <p class="text-sm" data-test="server-game">{{ server.game.label }}</p>
 
         <HowToJoin :server="server" />
 
         <ServerStatusLine :server="server" log />
+
+        <ReadyNotice :server="server" />
 
         <p
             v-if="server.dns_error"

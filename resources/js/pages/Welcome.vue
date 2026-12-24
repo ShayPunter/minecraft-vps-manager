@@ -52,7 +52,7 @@ const staleSince = useStatusPoll(
                 <h1 class="text-3xl font-semibold tracking-tight">
                     Minecraft servers, on when you play
                 </h1>
-                <p class="text-muted-foreground">
+                <p class="max-w-prose text-muted-foreground">
                     Start a server below (or log in for the private ones). It
                     runs on its own cloud machine and shuts down after 15
                     minutes with nobody online, so it only costs money while
@@ -65,7 +65,10 @@ const staleSince = useStatusPoll(
                     Servers
                 </h2>
                 <StaleNote :since="staleSince" />
-                <ul v-if="servers.length > 0" class="grid gap-3 sm:grid-cols-2">
+                <ul
+                    v-if="servers.length > 0"
+                    class="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                >
                     <ServerCard
                         v-for="server in ordered"
                         :key="server.id"

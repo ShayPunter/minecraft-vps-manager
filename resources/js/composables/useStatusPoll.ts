@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/vue3';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { Ref } from 'vue';
+import { someoneWaits } from '@/composables/useReadyNotice';
 import type { ServerStatus } from '@/types/servers';
 
 /** While something is moving: provisioning, booting, starting or stopping. */
@@ -76,7 +77,8 @@ export function useStatusPoll(
 
     const begin = (ms: number): void => {
         poll?.destroy();
-        poll = router.poll(ms, options);
+        // Slower in a background tab, unless someone waits there for a start (#6766).
+        poll = router.poll(ms, options, { keepAlive: someoneWaits.value });
     };
 
     // Any answer that reached the page brings the list with it: a poll, a Start, a Stop.
@@ -96,7 +98,7 @@ export function useStatusPoll(
         begin(interval.value);
         document.addEventListener('visibilitychange', onVisible);
     });
-    watch(interval, (ms) => begin(ms));
+    watch([interval, someoneWaits], ([ms]) => begin(ms));
     onUnmounted(() => {
         poll?.destroy();
         poll = null;

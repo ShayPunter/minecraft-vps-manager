@@ -32,26 +32,41 @@ function forgetFailedRequests(errors: string[]): void {
     errors.splice(0, errors.length, ...others);
 }
 
-/** Answer the page's checks with the real answer, changed for one server. */
+// One route per page that stays: taking it off while a check is under way breaks that check.
+const answers = new WeakMap<
+    Page,
+    { slug: string; changes: Record<string, unknown> | null }
+>();
+
+/** Answer the page's checks with the real answer, changed for one server (null: as it is). */
 async function changeAnswers(
     page: Page,
     slug: string,
-    changes: Record<string, unknown>,
+    changes: Record<string, unknown> | null,
 ): Promise<void> {
-    await page.unroute('**/dashboard');
-    await page.route('**/dashboard', async (route) => {
-        if (!isPoll(route.request())) {
-            return route.continue();
-        }
-        const response = await route.fetch();
-        const body = await response.json();
-        for (const server of body.props.servers) {
-            if (server.slug === slug) {
-                Object.assign(server, changes);
-            }
-        }
-        await route.fulfill({ response, json: body });
-    });
+    const first = !answers.has(page);
+    answers.set(page, { slug, changes });
+
+    if (first) {
+        await page.route(
+            (url) => ['/', '/dashboard'].includes(url.pathname),
+            async (route) => {
+                const answer = answers.get(page)!;
+                if (!isPoll(route.request()) || answer.changes === null) {
+                    return route.fallback();
+                }
+                const response = await route.fetch();
+                const body = await response.json();
+                for (const server of body.props.servers) {
+                    if (server.slug === answer.slug) {
+                        Object.assign(server, answer.changes);
+                    }
+                }
+                await route.fulfill({ response, json: body });
+            },
+        );
+    }
+
     await checkNow(page);
 }
 
@@ -118,6 +133,7 @@ test('Start says what went wrong: no connection, too many tries, signed out', as
     consoleErrors,
 }) => {
     await logIn(page, 'status-start-admin@example.com');
+    await ensureWorldStorage(page);
     await createServer(page, 'Shaky Line', 'shaky-line');
     await page.goto('/dashboard');
     const start = page.getByRole('button', { name: 'Start Shaky Line' });
@@ -206,7 +222,6 @@ test('Stop asks first while people are playing, and when nobody knows', async ({
     await page.goto('/dashboard');
     await changeAnswers(page, 'busy-server', { players_online: 0 });
     await expect(card).not.toContainText('Checking');
-    await page.unroute('**/dashboard');
     await stop.click();
     await expect(
         page.getByText(
@@ -214,6 +229,7 @@ test('Stop asks first while people are playing, and when nobody knows', async ({
         ),
     ).toBeVisible();
     await expect(status(card)).toHaveText('Stopped');
+    await changeAnswers(page, 'busy-server', null);
 
     // And "Stop server" in the question does stop it.
     await card.getByRole('button', { name: 'Start Busy Server' }).click();
@@ -239,30 +255,8 @@ test('a start in three steps, a reason after the stop, and a Start that says why
     await expect(status(card)).toHaveAttribute('data-look', 'off');
 
     // One guest page through a start, held at the middle step.
-    const hold = async (changes: Record<string, unknown> | null) => {
-        await guest.unrouteAll();
-        if (changes !== null) {
-            await guest.route(
-                (url) => url.pathname === '/',
-                async (route) => {
-                    if (!isPoll(route.request())) {
-                        return route.continue();
-                    }
-                    const response = await route.fetch();
-                    const body = await response.json();
-                    Object.assign(
-                        body.props.servers.find(
-                            (server: { slug: string }) =>
-                                server.slug === 'aardvark-hall',
-                        ),
-                        changes,
-                    );
-                    await route.fulfill({ response, json: body });
-                },
-            );
-        }
-        await checkNow(guest);
-    };
+    const hold = (changes: Record<string, unknown> | null) =>
+        changeAnswers(guest, 'aardvark-hall', changes);
     await hold({
         status: 'booting',
         status_label: 'Starting',
@@ -414,8 +408,7 @@ test('the wait: how long, past the usual time, the tab title, and how to join', 
     );
 
     // Started from this tab: the title follows it, also after a reload.
-    await page.unrouteAll();
-    await checkNow(page);
+    await changeAnswers(page, 'waiting-room', null);
     await card.getByRole('button', { name: 'Start Waiting Room' }).click();
     await expect(page).toHaveTitle(/^(Starting\.\.\.|Ready: Waiting Room) - /);
     await expect(status(card)).toHaveText('Online', { timeout: 20_000 });
@@ -454,7 +447,7 @@ test('the wait: how long, past the usual time, the tab title, and how to join', 
             () => document.documentElement.scrollWidth <= window.innerWidth,
         ),
     ).toBe(true);
-    await page.unrouteAll();
+    await changeAnswers(page, 'waiting-room', null);
 
     await pressStop(card, 'Waiting Room');
     await expect(status(card)).toHaveText('Stopped', { timeout: 20_000 });
@@ -463,4 +456,158 @@ test('the wait: how long, past the usual time, the tab title, and how to join', 
     // A start that goes wrong.
     await changeAnswers(page, 'waiting-room', { start_failed: true });
     await expect(page).toHaveTitle(/^Didn't start - /);
+});
+
+test('"Tell me when it\'s ready" asks only after the press, then says it once', async ({
+    page,
+}) => {
+    test.setTimeout(60_000);
+    // The headless browser refuses notifications: this one writes down what it's asked.
+    await page.addInitScript(() => {
+        const asked: string[] = [];
+        class FakeNotification {
+            static permission = 'default';
+            static async requestPermission() {
+                asked.push('permission');
+                FakeNotification.permission = 'granted';
+                return 'granted';
+            }
+            constructor(title: string) {
+                asked.push(title);
+            }
+            close() {}
+        }
+        Object.assign(window, { Notification: FakeNotification, asked });
+    });
+    const asked = () =>
+        page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+
+    await logIn(page, 'status-notice-admin@example.com');
+    await createServer(page, 'Bell Tower', 'bell-tower');
+    await page.goto('/dashboard');
+    const card = page.locator('[data-test="server-bell-tower"]');
+    const button = card.getByRole('button', {
+        name: "Tell me when it's ready",
+    });
+    await expect(status(card)).toHaveText('Stopped');
+    await expect(button).toHaveCount(0);
+
+    const starting = {
+        status: 'starting',
+        status_label: 'Starting',
+        look: 'moving',
+        can_start: false,
+        boot_elapsed_seconds: 60,
+    };
+    await changeAnswers(page, 'bell-tower', starting);
+    await expect(card).toContainText('This page has to stay open for it.');
+    expect(await asked()).toEqual([]);
+    await button.click();
+    await expect(card.locator('[data-test="ready-notice"]')).toContainText(
+        'Keep this page open until then.',
+    );
+    expect(await asked()).toEqual(['permission']);
+
+    await changeAnswers(page, 'bell-tower', {
+        status: 'online',
+        status_label: 'Online',
+        look: 'online',
+        can_start: false,
+        address: '203.0.113.9',
+    });
+    await expect(status(card)).toHaveText('Online');
+    expect(await asked()).toEqual(['permission', 'Bell Tower is ready']);
+    await checkNow(page);
+
+    // A start that fails says so too.
+    await changeAnswers(page, 'bell-tower', starting);
+    await button.click();
+    await changeAnswers(page, 'bell-tower', { start_failed: true });
+    await expect(status(card)).toHaveText('Stopped');
+    expect(await asked()).toEqual([
+        'permission',
+        'Bell Tower is ready',
+        'permission',
+        "Bell Tower didn't start",
+    ]);
+});
+
+test('cards fit wide screens, long descriptions and large text', async ({
+    page,
+}) => {
+    await logIn(page, 'status-layout-admin@example.com');
+    await createServer(page, 'A Rather Long Server Name', 'long-story');
+    const description = 'Bring a friend and read the rules at spawn. '.repeat(
+        12,
+    );
+    await page.setViewportSize({ width: 1920, height: 1000 });
+    await page.goto('/dashboard');
+    const card = page.locator('[data-test="server-long-story"]');
+    const long = {
+        description,
+        status: 'stop_failed',
+        status_label: 'Stop failed (VPS kept)',
+        look: 'attention',
+    };
+    await changeAnswers(page, 'long-story', long);
+    await expect(status(card)).toHaveText('Stop failed (VPS kept)');
+    expect((await card.boundingBox())!.width).toBeLessThan(450);
+
+    const text = card.locator('[data-test="server-description"]');
+    const lines = () =>
+        text.evaluate((el) =>
+            Math.round(
+                el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
+            ),
+        );
+    expect(await lines()).toBe(3);
+    await card.getByRole('button', { name: 'Show more' }).click();
+    expect(await lines()).toBeGreaterThan(3);
+    await card.getByRole('button', { name: 'Show less' }).click();
+    expect(await lines()).toBe(3);
+
+    // A phone with 200% text: everything in the card stays inside it, and it inside the screen.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addStyleTag({ content: 'html { font-size: 200% }' });
+    for (const changes of [
+        long,
+        {
+            description,
+            status: 'starting',
+            status_label: 'Starting Minecraft',
+            look: 'moving',
+            can_start: false,
+            boot_elapsed_seconds: 60,
+        },
+        {
+            description,
+            status: 'online',
+            status_label: 'Restarting Minecraft',
+            look: 'moving',
+            address: 'a-long-name.play.example.com',
+            can_start: false,
+            can_stop: true,
+        },
+    ]) {
+        await changeAnswers(page, 'long-story', changes);
+        await expect(status(card)).toHaveText(changes.status_label);
+        const outside = await card.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            const names = [...el.querySelectorAll('*')]
+                .filter((child) => {
+                    const own = child.getBoundingClientRect();
+
+                    return (
+                        own.width > 0 &&
+                        (own.right > box.right + 1 || own.left < box.left - 1)
+                    );
+                })
+                .map((child) => child.outerHTML.slice(0, 80));
+
+            return box.right > window.innerWidth
+                ? [`the card ends at ${box.right}`, ...names]
+                : names;
+        });
+        expect(outside, changes.status_label).toEqual([]);
+    }
 });

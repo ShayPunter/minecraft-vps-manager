@@ -43,7 +43,7 @@ const staleSince = useStatusPoll(
 <template>
     <Head :title="title" />
 
-    <div class="flex h-full flex-1 flex-col gap-6 p-4">
+    <div class="flex h-full w-full max-w-6xl flex-1 flex-col gap-6 p-4">
         <Heading
             :title="`Hi ${user.name}`"
             description="Start a Minecraft server here. It shuts itself down after 15 minutes with nobody online."
@@ -51,7 +51,10 @@ const staleSince = useStatusPoll(
 
         <StaleNote :since="staleSince" />
 
-        <ul v-if="servers.length > 0" class="grid gap-3 md:grid-cols-2">
+        <ul
+            v-if="servers.length > 0"
+            class="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3"
+        >
             <ServerCard
                 v-for="server in ordered"
                 :key="server.id"
