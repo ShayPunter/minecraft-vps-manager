@@ -2,6 +2,7 @@
 import { Head } from '@inertiajs/vue3';
 import AppLogoIcon from '@/components/AppLogoIcon.vue';
 import ServerCard from '@/components/ServerCard.vue';
+import StaleNote from '@/components/StaleNote.vue';
 import { Toaster } from '@/components/ui/sonner';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import type { ServerSummary } from '@/types/servers';
@@ -12,7 +13,7 @@ const props = defineProps<{
     token: string;
 }>();
 
-useStatusPoll(() => [props.server.status], ['server']);
+const staleSince = useStatusPoll(() => [props.server.status], ['server']);
 </script>
 
 <template>
@@ -40,6 +41,8 @@ useStatusPoll(() => [props.server.status], ['server']);
                     the link to yourselves: anyone who has it can start it.
                 </p>
             </div>
+
+            <StaleNote :since="staleSince" />
 
             <ul>
                 <ServerCard :server="server" :share-token="token" />

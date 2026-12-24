@@ -1,4 +1,4 @@
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, pressStop, test } from './fixtures';
 
 // Run logs and the EULA box (#5367). APP_ENV=e2e: the VPS is the fake, whose prepare.sh
 // answers "prepared", so that is the first line of the run's log. Its own admin (Fortify's
@@ -123,7 +123,7 @@ test('an admin accepts the EULA, starts a server and reads its log', async ({
     // Stop it again, so later specs see the usual number of running servers.
     await page.goto('/admin/servers');
     const row = page.locator('[data-test="server-row-paper-logs"]');
-    await row.getByRole('button', { name: 'Stop Paper Logs' }).click();
+    await pressStop(row, 'Paper Logs');
     await expect(row).toContainText('Stopped');
 
     await page.goto('/admin/servers/paper-logs/log');

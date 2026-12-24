@@ -203,6 +203,22 @@ class ServerStartTest extends TestCase
         $this->post('/servers/open-world/start')->assertTooManyRequests();
     }
 
+    public function test_too_many_starts_on_the_page_answer_with_the_usual_message(): void
+    {
+        // #6733: Inertia would show the bare 429 page in a box over the servers.
+        Server::factory()->public()->create(['slug' => 'open-world']);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->from('/')->post('/servers/open-world/start', [], ['X-Inertia' => 'true'])->assertRedirect('/');
+        }
+
+        $this->from('/')->post('/servers/open-world/start', [], ['X-Inertia' => 'true'])
+            ->assertRedirect('/')
+            ->assertInertiaFlash('toast', ['type' => 'error', 'message' => 'Too many tries. Wait a minute, then press Start again.']);
+
+        $this->assertSame(1, ServerRun::query()->count());
+    }
+
     public function test_start_is_post_only_and_the_old_provision_url_is_gone(): void
     {
         Server::factory()->public()->create(['slug' => 'open-world']);

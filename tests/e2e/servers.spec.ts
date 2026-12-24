@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, pressStop, test } from './fixtures';
 
 // The cloud provider is the fake (APP_ENV=e2e): no real VPS is created. A fake VPS boots
 // on its first status check and the fake probe says Minecraft is up, so a started server
@@ -62,7 +62,7 @@ async function stopServer(page: Page, name: string, slug: string) {
     await page.goto('/admin/servers');
     const row = page.locator(`[data-test="server-row-${slug}"]`);
     await expect(row).toContainText('Online');
-    await row.getByRole('button', { name: `Stop ${name}` }).click();
+    await pressStop(row, name);
     await expect(
         page.getByText(
             `Stopped ${name}. The world is saved and the VPS is deleted.`,
@@ -325,7 +325,7 @@ test('the player who started a server stops it from the dashboard', async ({
         { timeout: 20_000 },
     );
 
-    await card.getByRole('button', { name: 'Stop Weekend Survival' }).click();
+    await pressStop(card, 'Weekend Survival');
     await expect(
         player.getByText(
             'Stopped Weekend Survival. The world is saved and the VPS is deleted.',

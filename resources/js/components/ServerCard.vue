@@ -3,11 +3,13 @@ import { Form } from '@inertiajs/vue3';
 import BootEstimateNote from '@/components/BootEstimateNote.vue';
 import CopyAddress from '@/components/CopyAddress.vue';
 import IdleStopNote from '@/components/IdleStopNote.vue';
+import StopServerButton from '@/components/StopServerButton.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import SharedServerController from '@/actions/App/Http/Controllers/SharedServerController';
-import { start, stop } from '@/routes/servers';
+import { serverActionErrors } from '@/lib/serverActions';
+import { start } from '@/routes/servers';
 import type { ServerSummary } from '@/types/servers';
 
 defineProps<{
@@ -134,11 +136,12 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
 
         <Form
             v-if="server.can_start"
-            v-bind="
-                shareToken
+            v-bind="{
+                ...(shareToken
                     ? SharedServerController.start.form(shareToken)
-                    : start.form(server.slug)
-            "
+                    : start.form(server.slug)),
+                ...serverActionErrors,
+            }"
             :options="{ preserveScroll: true }"
             v-slot="{ processing }"
         >
@@ -157,20 +160,8 @@ const busy = ['provisioning', 'booting', 'starting', 'stopping'];
             /></span>
         </Form>
 
-        <Form
-            v-if="server.can_stop"
-            v-bind="stop.form(server.slug)"
-            :options="{ preserveScroll: true }"
-            v-slot="{ processing }"
-        >
-            <Button
-                type="submit"
-                variant="outline"
-                size="sm"
-                :disabled="processing"
-                :aria-label="`Stop ${server.name}`"
-                >Stop</Button
-            >
-        </Form>
+        <div v-if="server.can_stop">
+            <StopServerButton :server="server" />
+        </div>
     </li>
 </template>

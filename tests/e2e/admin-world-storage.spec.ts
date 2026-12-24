@@ -1,4 +1,11 @@
-import { expect, logIn, openSection, test, uploadZip } from './fixtures';
+import {
+    expect,
+    logIn,
+    openSection,
+    pressStop,
+    test,
+    uploadZip,
+} from './fixtures';
 import { zip } from './zip';
 
 // World storage (#5288). APP_ENV=e2e: the "storage server" is a local folder and the
@@ -150,7 +157,7 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
         'Online',
         { timeout: 20_000 },
     );
-    await card.getByRole('button', { name: 'Stop Storage Test' }).click();
+    await pressStop(card, 'Storage Test');
     await expect(
         page.getByText(
             'Stopped Storage Test. The world is saved and the VPS is deleted.',

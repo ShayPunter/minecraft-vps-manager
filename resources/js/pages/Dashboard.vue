@@ -3,6 +3,7 @@ import { Head, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import Heading from '@/components/Heading.vue';
 import ServerCard from '@/components/ServerCard.vue';
+import StaleNote from '@/components/StaleNote.vue';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { dashboard } from '@/routes';
 import type { ServerSummary } from '@/types/servers';
@@ -26,7 +27,10 @@ const page = usePage();
 const user = computed(() => page.props.auth.user);
 
 // Statuses move on server side; reload just the list (every 5 s while one is moving).
-useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
+const staleSince = useStatusPoll(
+    () => props.servers.map((server) => server.status),
+    ['servers'],
+);
 </script>
 
 <template>
@@ -37,6 +41,8 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
             :title="`Hi ${user.name}`"
             description="Start a Minecraft server here. It shuts itself down after 15 minutes with nobody online."
         />
+
+        <StaleNote :since="staleSince" />
 
         <ul v-if="servers.length > 0" class="grid gap-3 md:grid-cols-2">
             <ServerCard

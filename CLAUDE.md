@@ -240,6 +240,12 @@ a real paste would use the machine's clipboard.
   `local()`: no font download during `vp build`, so a Bunny timeout can't fail a Forge
   deploy. `performance.spec` drives the polls with `page.clock` (paused, and each poll
   answered before the clock moves on: overlapping polls cancel each other).
+- When a request fails (#6733): `useStatusPoll` never lets a failed check reach the page (Inertia would cover it with the
+  server's error page); it returns when the list was last right after 3 missed checks, for `StaleNote`, and reloads the list
+  when the tab becomes visible. Start and Stop forms spread `serverActionErrors` (`lib/serverActions.ts`): toasts, or the page
+  again on a 404/419 (the dashboard then goes to the login page). The `server-start` limiter answers Inertia with a toast.
+- Stop is `StopServerButton` everywhere (#6734). It asks first when `players_online` isn't 0 on an online server, so also right
+  after it came online (no ping yet): E2E uses `pressStop(scope, name)` from `fixtures.ts`.
 - World storage (#5288, `App\WorldStorage`): one SFTP or FTP(S) server, set in Admin →
   World storage (`WorldStorageSetting`, one row; password and private key `encrypted` +
   `$hidden`, never sent to the page: it only gets `has_password`). The env

@@ -5,6 +5,8 @@ import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogC
 import CopyAddress from '@/components/CopyAddress.vue';
 import Heading from '@/components/Heading.vue';
 import IdleStopNote from '@/components/IdleStopNote.vue';
+import StaleNote from '@/components/StaleNote.vue';
+import StopServerButton from '@/components/StopServerButton.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -34,7 +36,10 @@ defineOptions({
     },
 });
 
-useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
+const staleSince = useStatusPoll(
+    () => props.servers.map((server) => server.status),
+    ['servers'],
+);
 </script>
 
 <template>
@@ -50,6 +55,8 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                 <Link :href="create()">New server</Link>
             </Button>
         </div>
+
+        <StaleNote :since="staleSince" />
 
         <div
             v-if="servers.length === 0"
@@ -148,27 +155,11 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                         >Log</Link
                                     >
                                 </Button>
-                                <Form
+                                <StopServerButton
                                     v-if="server.can_stop"
-                                    v-bind="
-                                        ServerController.stop.form(server.slug)
-                                    "
-                                    :options="{ preserveScroll: true }"
-                                    v-slot="{ processing }"
-                                >
-                                    <Button
-                                        type="submit"
-                                        variant="outline"
-                                        size="sm"
-                                        :disabled="processing"
-                                        :aria-label="`Stop ${server.name}`"
-                                        >{{
-                                            server.status === 'stop_failed'
-                                                ? 'Retry stop'
-                                                : 'Stop'
-                                        }}</Button
-                                    >
-                                </Form>
+                                    :server="server"
+                                    admin
+                                />
                                 <Dialog v-if="server.can_force_delete">
                                     <DialogTrigger as-child>
                                         <Button

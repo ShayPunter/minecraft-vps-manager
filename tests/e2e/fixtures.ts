@@ -38,6 +38,26 @@ export async function logOut(page: Page): Promise<void> {
 }
 
 /**
+ * Press Stop on a card or an admin row. A server that just came online has no player count
+ * yet, so Stop asks first (#6734).
+ */
+export async function pressStop(scope: Locator, name: string): Promise<void> {
+    await scope.getByRole('button', { name: `Stop ${name}` }).click();
+    await scope
+        .page()
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Stop server' })
+        .click();
+}
+
+/** Make the page check the statuses now, like coming back to its tab does (#6733). */
+export async function checkNow(page: Page): Promise<void> {
+    await page.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange')),
+    );
+}
+
+/**
  * The server edit page shows one section at a time (side menu): open one by its key
  * (general, machine, software, address, properties, players, files, world).
  */

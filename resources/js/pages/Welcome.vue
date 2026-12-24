@@ -2,6 +2,7 @@
 import { Head, Link } from '@inertiajs/vue3';
 import AppLogoIcon from '@/components/AppLogoIcon.vue';
 import ServerCard from '@/components/ServerCard.vue';
+import StaleNote from '@/components/StaleNote.vue';
 import { Button } from '@/components/ui/button';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { Toaster } from '@/components/ui/sonner';
@@ -12,7 +13,10 @@ const props = defineProps<{
     servers: ServerSummary[];
 }>();
 
-useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
+const staleSince = useStatusPoll(
+    () => props.servers.map((server) => server.status),
+    ['servers'],
+);
 </script>
 
 <template>
@@ -53,6 +57,7 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                 <h2 id="servers-heading" class="text-lg font-medium">
                     Servers
                 </h2>
+                <StaleNote :since="staleSince" />
                 <ul v-if="servers.length > 0" class="grid gap-3 sm:grid-cols-2">
                     <ServerCard
                         v-for="server in servers"
