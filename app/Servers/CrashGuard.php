@@ -196,7 +196,7 @@ class CrashGuard
         $this->note($run, $message);
         $run->error = $message;
         $run->save();
-        $this->alerter->send("{$run->server->name} kept crashing", $message);
+        $this->alerter->send("{$run->server->name} kept crashing", $message, $run->server->name);
 
         return true;
     }

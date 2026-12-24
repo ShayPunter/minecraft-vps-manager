@@ -146,7 +146,7 @@ class Watchdog
 
                 // A failed update sent its own alert (#6115).
                 if ($run->update_state !== UpdateState::Failed) {
-                    $this->alerter->send("{$run->server->name} didn't start", $error);
+                    $this->alerter->send("{$run->server->name} didn't start", $error, $run->server->name);
                 }
             });
     }
@@ -274,6 +274,7 @@ class Watchdog
                     "{$run->server->name} has been running for {$hours} hours",
                     "It was started {$run->created_at?->diffForHumans()} and is {$run->status->label()}. "
                     .'If nobody is playing, stop it in Admin → Servers.',
+                    $run->server->name,
                 );
             });
     }

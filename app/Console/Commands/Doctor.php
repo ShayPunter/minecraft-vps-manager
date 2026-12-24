@@ -9,6 +9,7 @@ use App\Enums\Role;
 use App\Jobs\QueueHeartbeat;
 use App\Models\Server;
 use App\Models\User;
+use App\Servers\AlertWebhook;
 use App\Servers\SshKeyPair;
 use App\Support\Heartbeat;
 use App\WorldStorage\StorageUnavailable;
@@ -230,12 +231,12 @@ class Doctor extends Command
     {
         $address = config('minecraft.alert_mail');
         $mailer = (string) config('mail.default');
-        $discord = config('minecraft.alert_discord_webhook');
+        $webhook = app(AlertWebhook::class);
         $to = is_string($address) && $address !== '' ? $address : 'every admin';
-        $extra = is_string($discord) && $discord !== '' ? ', and the Discord webhook' : '';
+        $extra = $webhook->source() !== null ? ', and the webhook'.($webhook->host() !== null ? " at {$webhook->host()}" : ' (it can\'t be read any more: paste it again in Admin → Alerts)') : '';
 
         in_array($mailer, ['log', 'array'], true)
-            ? $this->row('WARN', 'Alerts', "MAIL_MAILER={$mailer}: alert mails only reach the log{$extra}. Set the MAIL_* values, or MVM_ALERT_DISCORD_WEBHOOK.")
+            ? $this->row('WARN', 'Alerts', "MAIL_MAILER={$mailer}: alert mails only reach the log{$extra}. Set the MAIL_* values, or a webhook in Admin → Alerts.")
             : $this->row('OK', 'Alerts', "Mail to {$to} ({$mailer}){$extra}.");
     }
 }

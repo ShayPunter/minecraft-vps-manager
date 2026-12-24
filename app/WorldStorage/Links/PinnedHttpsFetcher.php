@@ -118,9 +118,23 @@ class PinnedHttpsFetcher implements LinkFetcher
     }
 
     /**
+     * The same check for a request made elsewhere (alert webhooks, #6545): where it may connect.
+     *
+     * @return array{host: string, port: int, address: string}
+     *
+     * @throws LinkRefused
+     */
+    public function target(string $url): array
+    {
+        [$scheme, $host, $port, , $address] = $this->pin($url);
+
+        return ['host' => $host, 'port' => $port ?? ($scheme === 'https' ? 443 : 80), 'address' => $address];
+    }
+
+    /**
      * Check the URL and resolve its host to the one address the request will go to.
      *
-     * @return array{0: string, 1: string, 2: int|null, 3: string} scheme, host, port, the URL with the address in place of the host
+     * @return array{0: string, 1: string, 2: int|null, 3: string, 4: string} scheme, host, port, the URL with the address in place of the host, that address
      */
     private function pin(string $url): array
     {
@@ -157,7 +171,7 @@ class PinnedHttpsFetcher implements LinkFetcher
             .($parts['path'] ?? '/')
             .(isset($parts['query']) ? '?'.$parts['query'] : '');
 
-        return [$scheme, $host, $port, $target];
+        return [$scheme, $host, $port, $target, $address];
     }
 
     /**

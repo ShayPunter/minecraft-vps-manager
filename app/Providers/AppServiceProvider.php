@@ -18,6 +18,8 @@ use App\Minecraft\MojangPlayers;
 use App\Minecraft\OnlineVersions;
 use App\Minecraft\PlayerLookup;
 use App\Minecraft\VersionSource;
+use App\Servers\AlertWebhook;
+use App\Servers\FakeAlertWebhook;
 use App\Servers\FakeMinecraftProbe;
 use App\Servers\FakeRemoteShell;
 use App\Servers\MinecraftProbe;
@@ -75,6 +77,11 @@ class AppServiceProvider extends ServiceProvider
 
             return new SshRemoteShell((string) config('services.hetzner.legacy_ssh_private_key_path'));
         });
+
+        // E2E posts no alerts (#6545); feature tests use Http::fake().
+        $this->app->bind(AlertWebhook::class, fn ($app): AlertWebhook => $app->environment('e2e')
+            ? new FakeAlertWebhook
+            : new AlertWebhook($app->make(PinnedHttpsFetcher::class)));
 
         // Tests and E2E never call Cloudflare (#5338).
         $this->app->singleton(DnsProvider::class, function ($app): DnsProvider {

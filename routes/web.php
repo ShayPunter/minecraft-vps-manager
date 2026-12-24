@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AlertController;
 use App\Http\Controllers\Admin\DnsController;
 use App\Http\Controllers\Admin\ModrinthController;
 use App\Http\Controllers\Admin\ServerController;
@@ -124,6 +125,12 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         // DNS names for servers (#5338). Saving calls Cloudflare, so it's throttled.
         Route::get('dns', [DnsController::class, 'edit'])->name('dns.edit');
         Route::put('dns', [DnsController::class, 'update'])->middleware('throttle:10,1')->name('dns.update');
+
+        // Where alerts go (#6545). Saving and testing make a request, so they're throttled.
+        Route::get('alerts', [AlertController::class, 'edit'])->name('alerts.edit');
+        Route::put('alerts', [AlertController::class, 'update'])->middleware('throttle:10,1')->name('alerts.update');
+        Route::delete('alerts', [AlertController::class, 'destroy'])->name('alerts.destroy');
+        Route::post('alerts/test', [AlertController::class, 'test'])->middleware('throttle:10,1')->name('alerts.test');
     });
 
 require __DIR__.'/settings.php';

@@ -672,6 +672,14 @@ a real paste would use the machine's clipboard.
   `ubuntu:24.04` (`systemctl`/`cloud-init`/`java` stubbed). A real provider, a real VPS and a
   zip over 4 GB weren't tried (ZIP64 has a hand-built test).
   E2E: `file-manager.spec` (`files-admin@example.com`).
+- Alert webhook (#6545, Admin → Alerts, `AlertController`, `AlertSetting` one row, `App\Servers\AlertWebhook`):
+  `Alerter` posts to the saved address, else to `MVM_ALERT_DISCORD_WEBHOOK`. Discord addresses (and always the
+  environment's) get `content`, any other a JSON body `{title, message, server, time}`. The address is a secret:
+  encrypted, only its host reaches a page, a log or an error (Guzzle's messages hold the whole URL, so they're never
+  passed on). A saved one must be https at a public address, checked on every post with
+  `PinnedHttpsFetcher::target()`, and curl may only connect to that address (`CURLOPT_RESOLVE`, no redirects); the
+  environment's isn't checked. Saving makes a new row, since Eloquent decrypts the old value to compare it.
+  E2E: `alerts.spec` with `FakeAlertWebhook` (host with `private`, path with `gone`).
 - DNS names (#5338, `App\Dns`): Admin → DNS (`DnsController`, `DnsSetting`, one row: domain,
   Cloudflare zone id, `api_token` encrypted + `$hidden`). Only `/zones/{id}/dns_records` is
   called, so an "Edit zone DNS" token for one zone is enough (no Zone Read for `/zones`).

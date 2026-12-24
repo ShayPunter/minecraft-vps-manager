@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Link, usePage } from '@inertiajs/vue3';
 import {
+    Bell,
     FolderGit2,
     Globe,
     HardDrive,
@@ -23,6 +24,7 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
+import { edit as adminAlerts } from '@/routes/admin/alerts';
 import { edit as adminDns } from '@/routes/admin/dns';
 import { index as adminServers } from '@/routes/admin/servers';
 import { index as adminUsers } from '@/routes/admin/users';
@@ -47,6 +49,7 @@ const mainNavItems = computed<NavItem[]>(() => [
                   icon: HardDrive,
               },
               { title: 'DNS', href: adminDns(), icon: Globe },
+              { title: 'Alerts', href: adminAlerts(), icon: Bell },
           ]
         : []),
 ]);
