@@ -107,6 +107,8 @@ a real paste would use the machine's clipboard.
   token (`Server::booted()` saving hook: made when it becomes link only, wiped when it stops
   being one, so switching away kills the link); 40 chars, `share_token` encrypted (Admin
   shows the link again) + `share_token_hash` (SHA-256, unique, the lookup), both `$hidden`.
+  After an APP_KEY change the link still works (the hash), but Admin can't show it:
+  `share_link_unreadable`, and "New link" makes a readable one (#6587).
   `SharedServerController`: `GET /s/{token}` (Inertia page `Shared`, one `ServerCard` with
   `share-token`, `Referrer-Policy: no-referrer` + `X-Robots-Tag: noindex`) and
   `POST /s/{token}/start` (`throttle:server-start`, same `ServerStartController::launch()`).

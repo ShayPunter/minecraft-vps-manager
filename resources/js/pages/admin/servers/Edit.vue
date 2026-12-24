@@ -522,7 +522,10 @@ defineOptions({
                 </section>
 
                 <section
-                    v-if="props.server.share_url"
+                    v-if="
+                        props.server.share_url ||
+                        props.server.share_link_unreadable
+                    "
                     v-show="section === 'general'"
                     class="space-y-3 border-t pt-6"
                     data-test="share-section"
@@ -532,7 +535,10 @@ defineOptions({
                         title="Share link"
                         description="Anyone with this link can see and start this server, without an account. New link turns the old one off at once."
                     />
-                    <p class="flex flex-wrap items-center gap-1 text-sm">
+                    <p
+                        v-if="props.server.share_url"
+                        class="flex flex-wrap items-center gap-1 text-sm"
+                    >
                         <code
                             class="rounded bg-muted px-1 py-0.5 font-mono break-all"
                             data-test="share-url"
@@ -543,6 +549,15 @@ defineOptions({
                             :server-name="props.server.name"
                             :label="`Copy the share link of ${props.server.name}`"
                         />
+                    </p>
+                    <p
+                        v-else
+                        class="text-sm text-muted-foreground"
+                        data-test="share-link-unreadable"
+                    >
+                        This link can't be shown any more, because APP_KEY
+                        changed on the server. It still works for anyone who has
+                        it. New link makes one you can copy.
                     </p>
                     <Form
                         v-bind="

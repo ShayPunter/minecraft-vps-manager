@@ -111,6 +111,8 @@ export type ServerDefinition = {
     visibility: Visibility;
     /** A link-only server's share link (#5462), else null. */
     share_url?: string | null;
+    /** Link-only, but its link was saved under another APP_KEY and can't be shown (#6587). */
+    share_link_unreadable?: boolean;
     icon_url: string | null;
     server_type: string;
     location: string;

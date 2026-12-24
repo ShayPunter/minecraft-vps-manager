@@ -7,6 +7,7 @@ use App\Enums\Visibility;
 use App\Minecraft\Software;
 use Carbon\CarbonImmutable;
 use Database\Factories\ServerFactory;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -162,6 +163,9 @@ class Server extends Model
     private function fillShareToken(): void
     {
         $token = Str::random(40);
+        // Eloquent decrypts the old value to see whether it changed, which throws once APP_KEY
+        // has changed (#6587). Without an old value there is nothing to compare.
+        unset($this->original['share_token']);
         $this->share_token = $token;
         $this->share_token_hash = self::hashShareToken($token);
     }
@@ -182,11 +186,23 @@ class Server extends Model
             ->first();
     }
 
+    /**
+     * The link Admin shows, or null: not link-only, or saved under another APP_KEY.
+     */
     public function shareUrl(): ?string
     {
-        return $this->visibility === Visibility::Link && $this->share_token !== null
-            ? route('share.show', $this->share_token)
-            : null;
+        if ($this->visibility !== Visibility::Link) {
+            return null;
+        }
+
+        try {
+            // The encrypted cast decrypts on read, and throws when APP_KEY changed since.
+            $token = $this->getAttribute('share_token');
+        } catch (DecryptException) {
+            return null;
+        }
+
+        return is_string($token) ? route('share.show', $token) : null;
     }
 
     /**
