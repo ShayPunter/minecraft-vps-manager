@@ -721,6 +721,12 @@ a real paste would use the machine's clipboard.
   the `run` its page showed: a mismatch (started or stopped since) changes nothing. "Restart Minecraft" is
   `systemctl restart --no-block` and sets `restarting_since`; its log line must not start like CrashGuard's own, or it
   counts as a crash.
+  Downloads (#6765): `servers.files.download` sends any file up to `file_download_max_mb` (100) as an attachment of
+  type octet-stream, through a temp file. Stopped: `ZipDirectory::copy()` in pieces of 4 MB; online: `SCRIPT`'s `get`
+  over `RemoteShell::stream()`. The page fetches it, so a refusal shows as a message. Checked for real (Dec 25):
+  `SshRemoteShell` with a 128 MB limit fetched 90 MB from a real sshd in 2 s with the same SHA-256 (30 MB peak).
+  The open folder is in the address (`#manager/config/deep`). `lib/popState.ts` takes Back and Forward within the page
+  before Inertia does, which would build the page again and drop what's typed; it must stay `app.ts`'s first import.
   Conflicts (#6753): reading a file gives its `version` (SHA-256) and a save sends it back. Under the lock (stopped) or
   in `SCRIPT`'s `put` right before the `mv` (online, exit 41) anything else there is a `FileConflict`, which names the
   version there now; "Overwrite" sends that one. An upload to a running server only replaces a file with `replace=1`

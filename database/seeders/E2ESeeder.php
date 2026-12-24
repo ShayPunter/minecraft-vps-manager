@@ -210,6 +210,14 @@ class E2ESeeder extends Seeder
             'email' => 'bureau-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // file-browse.spec (#6765).
+        User::factory()->admin()->create([
+            'name' => 'Shea Shelf',
+            'email' => 'shelf-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
         // server-form.spec (#6732, #6748): one admin per test, for Fortify's login limit.
         foreach (['errors', 'create'] as $name) {
             User::factory()->admin()->create([

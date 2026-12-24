@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { File as FileIcon, Folder, Trash2 } from '@lucide/vue';
-import { computed, onMounted, ref } from 'vue';
+import { Download, File as FileIcon, Folder, Trash2 } from '@lucide/vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import ServerFileController from '@/actions/App/Http/Controllers/Admin/ServerFileController';
 import CopyText from '@/components/CopyText.vue';
 import { Button } from '@/components/ui/button';
@@ -21,7 +21,15 @@ import { Label } from '@/components/ui/label';
 // change says which one it was made on, so it's never put on the other. All calls are fetch() and answer 200 with
 // `error` when something can't be done.
 
-const props = defineProps<{ slug: string; maxUploadMb: number }>();
+const props = defineProps<{
+    slug: string;
+    maxUploadMb: number;
+    maxDownloadMb: number;
+    // The folder in the page's address (#6765): the first one, and where Back goes.
+    folder: string;
+}>();
+// The open folder, and whether the user went there (or it's where they were already).
+const emit = defineEmits<{ folder: [path: string, step: boolean] }>();
 
 type Entry = {
     name: string;
@@ -65,12 +73,17 @@ type Answer = {
     busy?: boolean;
     restarting?: boolean;
     discarded?: number;
+    file?: Blob;
 };
 
 const folder = ref('');
 const entries = ref<Entry[] | null>(null);
 const pending = ref<Pending | null>(null);
 const error = ref<string | null>(null);
+// A file that couldn't be opened: it can still be downloaded.
+const unopened = ref<string | null>(null);
+// The app answered the last call with a reason, so it wasn't the connection.
+let refused = false;
 const status = ref<string | null>(null);
 const busy = ref(false);
 
@@ -110,6 +123,30 @@ const changed = computed(
     () => editor.value !== null && editor.value.text !== editor.value.original,
 );
 
+// Finding a file in a long folder.
+const LONG_FOLDER = 20;
+const filter = ref('');
+watch(folder, () => (filter.value = ''));
+const listed = computed(() => {
+    const needle = filter.value.trim().toLowerCase();
+
+    return (entries.value ?? []).filter(({ name }) =>
+        name.toLowerCase().includes(needle),
+    );
+});
+
+// Back or Forward: the address names another folder than the one shown. Typed text stays until
+// the editor is closed.
+watch(
+    () => props.folder,
+    (path) => {
+        if (path !== folder.value && !changed.value) {
+            status.value = null;
+            void closeEditor();
+        }
+    },
+);
+
 const crumbs = computed(() => {
     const parts = folder.value === '' ? [] : folder.value.split('/');
 
@@ -139,6 +176,8 @@ async function call(
 ): Promise<Answer | null> {
     busy.value = true;
     error.value = null;
+    unopened.value = null;
+    refused = false;
 
     try {
         const isForm = body instanceof FormData;
@@ -165,6 +204,10 @@ async function call(
             return null;
         }
 
+        if (response.headers.has('Content-Disposition')) {
+            return { file: await response.blob() };
+        }
+
         const answer = (await response.json()) as Answer;
         pending.value = answer.pending ?? pending.value;
         restarting.value = answer.restarting ?? false;
@@ -179,6 +222,7 @@ async function call(
 
         if (answer.error !== undefined) {
             error.value = answer.error;
+            refused = true;
 
             return null;
         }
@@ -194,7 +238,7 @@ async function call(
     }
 }
 
-async function open(path: string): Promise<void> {
+async function open(path: string, step = false): Promise<void> {
     const answer = await call(
         ServerFileController.index(props.slug, { query: { folder: path } }),
     );
@@ -203,6 +247,7 @@ async function open(path: string): Promise<void> {
         folder.value = answer.folder ?? '';
         entries.value = answer.entries;
         shownRun.value = answer.run ?? null;
+        emit('folder', folder.value, step);
     }
 }
 
@@ -250,8 +295,52 @@ async function edit(path: string): Promise<void> {
             run: answer.run ?? null,
             version: answer.version ?? '',
         };
+    } else if (refused) {
+        unopened.value = path;
     }
 }
+
+const downloading = ref<string | null>(null);
+
+/** Fetched, not linked to: a refusal is shown here instead of taking the page away. */
+async function download(path: string): Promise<void> {
+    status.value = null;
+    downloading.value = path;
+    const answer = await call(
+        ServerFileController.download(props.slug, { query: { path } }),
+    );
+    downloading.value = null;
+
+    if (answer?.file) {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(answer.file);
+        link.download = path.slice(path.lastIndexOf('/') + 1);
+        link.click();
+        // After the browser has taken it.
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    }
+}
+
+/** Cmd+S or Ctrl+S in the editor. */
+function saveKey(event: KeyboardEvent): void {
+    if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 's'
+    ) {
+        event.preventDefault();
+
+        if (canSave.value) {
+            void save();
+        }
+    }
+}
+
+const canSave = computed(
+    () =>
+        !busy.value && changed.value && !moved.value && conflict.value === null,
+);
 
 async function save(): Promise<void> {
     const file = editor.value;
@@ -304,7 +393,9 @@ async function closeEditor(): Promise<void> {
     conflict.value = null;
     error.value = null;
 
-    if (serverRun.value !== shownRun.value) {
+    if (props.folder !== folder.value) {
+        await open(props.folder);
+    } else if (serverRun.value !== shownRun.value) {
         await refresh();
     }
 }
@@ -552,7 +643,14 @@ function formatSize(bytes: number): string {
     return bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`;
 }
 
-onMounted(() => open(''));
+onMounted(async () => {
+    await open(props.folder);
+
+    // An address from before the folder was deleted: the top one, and still why.
+    if (error.value !== null && props.folder !== '') {
+        await refresh();
+    }
+});
 </script>
 
 <template>
@@ -564,6 +662,15 @@ onMounted(() => open(''));
             data-test="files-error"
         >
             {{ error }}
+            <button
+                v-if="unopened"
+                type="button"
+                class="underline underline-offset-4"
+                data-test="download-unopened"
+                @click="download(unopened)"
+            >
+                Download it instead
+            </button>
         </p>
         <p v-if="status" class="text-sm" role="status" data-test="files-status">
             {{ status }}
@@ -601,6 +708,7 @@ onMounted(() => open(''));
             class="space-y-3"
             data-test="file-editor"
             @submit.prevent="save"
+            @keydown="saveKey"
         >
             <Label for="file-contents" class="font-mono break-all">{{
                 editor.path
@@ -710,7 +818,8 @@ onMounted(() => open(''));
             <div class="flex gap-2">
                 <Button
                     type="submit"
-                    :disabled="busy || !changed || moved || conflict !== null"
+                    :disabled="!canSave"
+                    aria-keyshortcuts="Control+S Meta+S"
                     >Save file</Button
                 >
                 <Button
@@ -733,7 +842,7 @@ onMounted(() => open(''));
                     type="button"
                     class="rounded underline-offset-4 hover:underline"
                     :aria-current="folder === '' ? 'page' : undefined"
-                    @click="open('')"
+                    @click="open('', true)"
                 >
                     Server folder
                 </button>
@@ -747,18 +856,44 @@ onMounted(() => open(''));
                         :aria-current="
                             folder === crumb.path ? 'page' : undefined
                         "
-                        @click="open(crumb.path)"
+                        @click="open(crumb.path, true)"
                     >
                         {{ crumb.name }}
                     </button>
                 </template>
             </nav>
 
-            <p
-                v-if="entries.length === 0"
-                class="text-sm text-muted-foreground"
+            <div
+                v-if="entries.length > LONG_FOLDER"
+                class="flex flex-wrap items-center gap-3"
             >
-                This folder is empty.
+                <Input
+                    v-model="filter"
+                    type="search"
+                    placeholder="Filter this folder"
+                    aria-label="Filter this folder"
+                    autocomplete="off"
+                    class="w-56"
+                    data-test="files-filter"
+                />
+                <span
+                    class="text-sm text-muted-foreground tabular-nums"
+                    role="status"
+                    data-test="files-count"
+                    >{{
+                        filter.trim() === ''
+                            ? `${entries.length} files and folders`
+                            : `${listed.length} of ${entries.length}`
+                    }}</span
+                >
+            </div>
+
+            <p v-if="listed.length === 0" class="text-sm text-muted-foreground">
+                {{
+                    entries.length === 0
+                        ? 'This folder is empty.'
+                        : 'Nothing here has that in its name.'
+                }}
             </p>
             <ul
                 v-else
@@ -767,7 +902,7 @@ onMounted(() => open(''));
                 data-test="files"
             >
                 <li
-                    v-for="entry in entries"
+                    v-for="entry in listed"
                     :key="entry.path"
                     class="flex items-center gap-2 px-3 py-1.5 text-sm"
                     :data-path="entry.path"
@@ -794,7 +929,9 @@ onMounted(() => open(''));
                                   : 'This name has characters the file manager can\'t handle.'
                         "
                         @click="
-                            entry.folder ? open(entry.path) : edit(entry.path)
+                            entry.folder
+                                ? open(entry.path, true)
+                                : edit(entry.path)
                         "
                     >
                         {{ entry.name }}
@@ -810,6 +947,28 @@ onMounted(() => open(''));
                             entry.size === null ? '' : formatSize(entry.size)
                         }}</span
                     >
+                    <Button
+                        v-if="!entry.folder"
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="size-7 shrink-0"
+                        :disabled="busy || !entry.usable"
+                        :aria-label="`Download ${entry.name}`"
+                        :title="
+                            downloading === entry.path
+                                ? 'Downloading…'
+                                : 'Download'
+                        "
+                        @click="download(entry.path)"
+                    >
+                        <Download
+                            class="size-4"
+                            :class="{
+                                'animate-pulse': downloading === entry.path,
+                            }"
+                        />
+                    </Button>
                     <Button
                         type="button"
                         variant="ghost"
@@ -867,7 +1026,8 @@ onMounted(() => open(''));
                 </form>
             </div>
             <p class="text-sm text-muted-foreground">
-                Text files up to 256 KB open here. Uploads go up to
+                Text files up to 256 KB open here. Any file up to
+                {{ props.maxDownloadMb }} MB can be downloaded. Uploads go up to
                 {{ props.maxUploadMb }} MB each and replace a file with the same
                 name.
             </p>

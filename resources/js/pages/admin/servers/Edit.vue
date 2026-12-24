@@ -22,6 +22,7 @@ import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { focusFirstError, problemCount } from '@/lib/formErrors';
+import { onPopState } from '@/lib/popState';
 import { formatSize } from '@/lib/utils';
 import { index, log as serverLog } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
@@ -77,6 +78,7 @@ const props = defineProps<{
         uploadMaxMb: number;
         // What a browser upload can carry through Cloudflare (#6092 follow-up).
         browserUploadMaxMb: number;
+        fileDownloadMaxMb: number;
         direct: { maxGb: number } | null;
         keep: number;
     };
@@ -242,14 +244,74 @@ const sectionsWithErrors = computed(() => {
     return new Set(keys.map(sectionOf));
 });
 
+// The file manager's open folder is in the address too (#6765): #manager/config/deep.
+const managerFolder = ref('');
+
+function address(): string {
+    const folder =
+        section.value === 'manager' && managerFolder.value !== ''
+            ? `/${managerFolder.value.split('/').map(encodeURIComponent).join('/')}`
+            : '';
+
+    return `#${section.value}${folder}`;
+}
+
+function fromAddress(): { key: SectionKey; folder: string } | null {
+    const [key, ...folder] = window.location.hash.slice(1).split('/');
+
+    if (!isSection(key)) {
+        return null;
+    }
+
+    try {
+        return { key, folder: folder.map(decodeURIComponent).join('/') };
+    } catch {
+        // Not something this page wrote.
+        return { key, folder: '' };
+    }
+}
+
 function open(key: SectionKey): void {
     section.value = key;
     window.sessionStorage.setItem(storageKey, key);
-    window.history.replaceState(window.history.state, '', `#${key}`);
+    window.history.replaceState(window.history.state, '', address());
 }
 
+/** A folder opened by the user is a step Back can undo. */
+function showFolder(folder: string, step: boolean): void {
+    managerFolder.value = folder;
+
+    if (section.value === 'manager' && window.location.hash !== address()) {
+        window.history[step ? 'pushState' : 'replaceState'](
+            window.history.state,
+            '',
+            address(),
+        );
+    }
+}
+
+// Back or Forward to another folder of this page. Inertia would build the page again from what
+// it was then, and drop what's typed in the form: so it doesn't get to see these.
+const path = window.location.pathname;
+
+onUnmounted(
+    onPopState(() => {
+        const place = window.location.pathname === path ? fromAddress() : null;
+
+        if (!place) {
+            return false;
+        }
+
+        managerFolder.value = place.folder;
+        section.value = place.key;
+        window.sessionStorage.setItem(storageKey, place.key);
+
+        return true;
+    }),
+);
+
 onMounted(() => {
-    const fromHash = window.location.hash.slice(1);
+    const place = fromAddress();
     const saved = window.sessionStorage.getItem(storageKey);
     const firstError = sections.find((item) =>
         sectionsWithErrors.value.has(item.key),
@@ -257,8 +319,9 @@ onMounted(() => {
 
     if (firstError) {
         open(firstError.key);
-    } else if (isSection(fromHash)) {
-        open(fromHash);
+    } else if (place) {
+        managerFolder.value = place.folder;
+        open(place.key);
     } else if (isSection(saved)) {
         open(saved);
     }
@@ -616,6 +679,9 @@ defineOptions({
                     v-show="section === 'manager'"
                     :slug="props.server.slug"
                     :max-upload-mb="props.world.browserUploadMaxMb"
+                    :max-download-mb="props.world.fileDownloadMaxMb"
+                    :folder="managerFolder"
+                    @folder="showFolder"
                 />
 
                 <section

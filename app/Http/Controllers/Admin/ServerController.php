@@ -136,6 +136,8 @@ class ServerController extends Controller
                 'fileChanges' => ServerFileChange::query()->where('server_id', $server->id)->count(),
                 'uploadMaxMb' => (int) config('world_storage.upload_max_mb'),
                 'browserUploadMaxMb' => min((int) config('world_storage.upload_max_mb'), (int) config('world_storage.browser_upload_max_mb')),
+                // The biggest single file the file manager sends (#6765).
+                'fileDownloadMaxMb' => FileManager::maxDownloadMb(),
                 // S3 storage (#6093): the browser uploads straight to the bucket instead.
                 'direct' => $direct->available() ? ['maxGb' => (int) config('world_storage.s3_max_world_gb')] : null,
                 'keep' => (int) config('world_storage.keep'),

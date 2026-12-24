@@ -1,3 +1,5 @@
+// First: it has to listen for Back before Inertia does.
+import '@/lib/popState';
 import { createInertiaApp } from '@inertiajs/vue3';
 import { defineAsyncComponent } from 'vue';
 import { initializeTheme } from '@/composables/useAppearance';
