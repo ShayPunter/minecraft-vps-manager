@@ -3,6 +3,7 @@ import { Form, Head, Link, router, usePage } from '@inertiajs/vue3';
 import {
     computed,
     defineAsyncComponent,
+    nextTick,
     onMounted,
     onUnmounted,
     ref,
@@ -22,6 +23,7 @@ import VersionUpdate from '@/components/admin/VersionUpdate.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { focusFirstError, problemCount } from '@/lib/formErrors';
 import { formatSize } from '@/lib/utils';
 import { index, log as serverLog } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
@@ -279,6 +281,23 @@ watch(sectionsWithErrors, (withErrors) => {
     }
 });
 
+// A refused save (#6732): the watch above opens the right section, this goes to the field.
+// The browser's own checks are off (novalidate), because they can't show a message in a
+// section that's hidden; ServerRequest checks the same rules.
+async function showFirstError(errors: Record<string, string>): Promise<void> {
+    await nextTick();
+    focusFirstError(document.getElementById('server-form'), errors);
+}
+
+// "Machine and Players": where a refused save's problems are.
+const problemSections = computed(() =>
+    new Intl.ListFormat('en').format(
+        sections
+            .filter((item) => sectionsWithErrors.value.has(item.key))
+            .map((item) => item.title),
+    ),
+);
+
 // While a link import runs, ask for its progress (and the archive list) every 3 s.
 let linkPoll: number | undefined;
 
@@ -487,7 +506,11 @@ defineOptions({
                 <Form
                     v-show="isFormSection"
                     v-bind="ServerController.update.form(props.server.slug)"
+                    id="server-form"
                     class="space-y-6"
+                    novalidate
+                    :options="{ preserveScroll: 'errors' }"
+                    @error="showFirstError"
                     v-slot="{ errors, processing }"
                 >
                     <ServerFields
@@ -511,13 +534,22 @@ defineOptions({
                         :running="world.running"
                     />
 
-                    <div class="flex items-center gap-4">
+                    <div class="flex flex-wrap items-center gap-4">
                         <Button :disabled="processing" data-test="save-server"
                             >Save</Button
                         >
                         <Button variant="ghost" as-child>
                             <Link :href="index()">Cancel</Link>
                         </Button>
+                        <p
+                            v-if="Object.keys(errors).length > 0"
+                            class="text-sm text-destructive"
+                            role="alert"
+                            data-test="form-problems"
+                        >
+                            Not saved: {{ problemCount(errors) }} in
+                            {{ problemSections }}
+                        </p>
                     </div>
                 </Form>
 

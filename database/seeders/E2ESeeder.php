@@ -205,6 +205,15 @@ class E2ESeeder extends Seeder
             'email' => 'worlds-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
+
+        // server-form.spec (#6732, #6748): one admin per test, for Fortify's login limit.
+        foreach (['errors', 'create'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Finn '.ucfirst($name),
+                'email' => "form-{$name}-admin@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */
