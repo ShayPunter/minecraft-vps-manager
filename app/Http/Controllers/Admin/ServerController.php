@@ -15,6 +15,7 @@ use App\Models\ServerFileChange;
 use App\Models\WorldArchive;
 use App\Servers\FileManager;
 use App\Servers\GuestStarts;
+use App\Servers\SavedSettings;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
 use App\Servers\ServerLauncher;
@@ -150,6 +151,7 @@ class ServerController extends Controller
     {
         // Asked now: afterwards the server has no saved world.
         $startsOver = $request->startsOver();
+        $saved = SavedSettings::watch($server);
 
         if ($startsOver) {
             try {
@@ -170,7 +172,7 @@ class ServerController extends Controller
         $this->recordEula($request, $server);
         $this->syncWakerRecord($server);
 
-        $message = "Saved {$server->name}. Changes apply from the next start.";
+        $message = "Saved {$server->name}.{$saved->summary()}";
         $change = $request->softwareChange();
 
         if ($startsOver) {
@@ -186,7 +188,7 @@ class ServerController extends Controller
                 throw ValidationException::withMessages(['minecraft_version' => $e->getMessage()]);
             }
 
-            $message = "Saved {$server->name}. The next start changes it from {$from} to {$server->updatingLabel()}, and keeps the world from before.";
+            $message .= " The next start changes it from {$from} to {$server->updatingLabel()}, and keeps the world from before.";
         }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);

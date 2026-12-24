@@ -229,7 +229,9 @@ a real paste would use the machine's clipboard.
   or upload comes back to it; a failed save opens the first section with an error
   (`fieldSections` in Edit.vue: add new fields there) and dots it in the menu. Both server forms are
   `novalidate` (a browser can't show its message in a hidden section, #6732): `lib/formErrors.ts` focuses
-  the first field with an error, found by its `name`. Uploads are
+  the first field with an error, found by its `name`. When a saved
+  change counts (#6750): `SavedSettings` words the save message, `applies` in Edit.vue's `sections` says it per
+  section; a new setting goes in both. Uploads are
   one button: it opens the file picker and picking a file starts the upload. E2E:
   `openSection(page, key)` and `uploadZip(page, file, scope?)` in `fixtures.ts` (a hidden
   field can't be filled, so open its section first).

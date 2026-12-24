@@ -119,41 +119,58 @@ type SectionKey =
     | 'manager'
     | 'world';
 
-const sections: { key: SectionKey; title: string; description: string }[] = [
+const FROM_NEXT_START = 'Changes apply from the next start.';
+
+const sections: {
+    key: SectionKey;
+    title: string;
+    description: string;
+    // When a saved change counts (#6750): App\Servers\SavedSettings says the same on saving.
+    applies?: string;
+}[] = [
     {
         key: 'general',
         title: 'General',
         description: 'Name, who can see it, and its share link.',
+        applies: "Changes apply at once, also while it's running.",
     },
     {
         key: 'machine',
         title: 'Machine',
         description: 'Where the VPS runs, its size, and when it stops.',
+        applies:
+            'Both time limits apply at once, also to a server that is running now. The location and the server type apply from the next start.',
     },
     {
         key: 'software',
         title: 'Software',
         description: 'What it runs and how it starts.',
+        applies: FROM_NEXT_START,
     },
     {
         key: 'address',
         title: 'Address',
         description: 'A name for the server instead of an IP.',
+        applies:
+            "The name applies from the next start, and Wake on join whenever it's stopped.",
     },
     {
         key: 'properties',
         title: 'server.properties',
         description: 'Minecraft settings, written before every start.',
+        applies: FROM_NEXT_START,
     },
     {
         key: 'players',
         title: 'Players',
         description: 'The whitelist and operators.',
+        applies: FROM_NEXT_START,
     },
     {
         key: 'files',
         title: 'Start files',
         description: 'run.sh and user_jvm_args.txt.',
+        applies: FROM_NEXT_START,
     },
     {
         key: 'manager',
@@ -201,6 +218,10 @@ const fieldSections: Record<string, SectionKey> = {
 };
 
 function sectionOf(field: string): SectionKey {
+    if (field === 'props.white-list') {
+        return 'players';
+    }
+
     if (field.startsWith('props')) {
         return 'properties';
     }
@@ -421,7 +442,7 @@ defineOptions({
     <div class="px-4 py-6">
         <Heading
             :title="`Edit ${props.server.name}`"
-            description="Changes apply from the next start."
+            description="Each section says when its changes apply."
         />
 
         <div class="flex flex-col gap-6 lg:flex-row lg:gap-12">
@@ -479,6 +500,13 @@ defineOptions({
                     :title="current.title"
                     :description="current.description"
                 />
+                <p
+                    v-if="current.applies"
+                    class="text-sm text-muted-foreground"
+                    data-test="section-applies"
+                >
+                    {{ current.applies }}
+                </p>
 
                 <Form
                     v-show="isFormSection"

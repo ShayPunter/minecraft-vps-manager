@@ -39,7 +39,6 @@ const choices: Choice[] = [
         options: ['survival', 'creative', 'adventure', 'spectator'],
     },
     { key: 'pvp', label: 'PvP', options: ['true', 'false'] },
-    { key: 'white-list', label: 'Whitelist', options: ['true', 'false'] },
     {
         key: 'enforce-whitelist',
         label: 'Enforce whitelist',
@@ -48,6 +47,13 @@ const choices: Choice[] = [
     { key: 'allow-flight', label: 'Allow flight', options: ['true', 'false'] },
     { key: 'hardcore', label: 'Hardcore', options: ['true', 'false'] },
 ];
+
+// Shown with the list it switches on (#6762), not with the other settings.
+const whitelistChoice: Choice = {
+    key: 'white-list',
+    label: 'Whitelist',
+    options: ['true', 'false'],
+};
 
 const numbers = [
     { key: 'max-players', label: 'Max players', min: 1, max: 1000 },
@@ -234,6 +240,26 @@ const whitelistIgnored = computed((): 'off' | 'unknown' | null => {
             <h2 v-if="section === undefined" class="pt-2 text-base font-medium">
                 Players
             </h2>
+
+            <div class="grid gap-2">
+                <Label for="prop-white-list">{{ whitelistChoice.label }}</Label>
+                <select
+                    id="prop-white-list"
+                    name="props[white-list]"
+                    v-model="values['white-list']"
+                    :class="selectClass"
+                >
+                    <option value="">{{ defaultLabel('white-list') }}</option>
+                    <option
+                        v-for="option in whitelistChoice.options"
+                        :key="option"
+                        :value="option"
+                    >
+                        {{ optionLabels[option] ?? option }}
+                    </option>
+                </select>
+                <InputError :message="errors['props.white-list']" />
+            </div>
 
             <div class="grid gap-2">
                 <Label for="whitelist_players">Whitelisted players</Label>

@@ -196,6 +196,26 @@ class AdminServerTest extends TestCase
         $this->assertSame('Vanilla 1.21', $server->refresh()->name);
     }
 
+    public function test_saving_says_what_applies_now_and_what_waits(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $server = Server::factory()->create([...$this->valid(['slug' => 'vanilla', 'name' => 'Vanilla']), 'icon_url' => null, 'software' => 'custom']);
+
+        // Stopped: nothing waits, so nothing is said about it.
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'vanilla', 'name' => 'Vanilla', 'idle_minutes' => '30', 'server_type' => 'cx43']))
+            ->assertInertiaFlash('toast.message', 'Saved Vanilla.');
+
+        $this->app->make(ServerLauncher::class)->start($server->refresh(), $admin, null);
+
+        // Running (#6750): the watchdog reads the idle time live, the VPS stays what it is.
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'vanilla', 'name' => 'Vanilla', 'idle_minutes' => '45', 'visibility' => 'private', 'whitelist_players' => 'Steve']))
+            ->assertInertiaFlash('toast.message', 'Saved Vanilla. Applied now: visibility, idle time. From the next start: server type, whitelist.');
+
+        // Nothing changed.
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'vanilla', 'name' => 'Vanilla', 'idle_minutes' => '45', 'visibility' => 'private', 'whitelist_players' => 'Steve']))
+            ->assertInertiaFlash('toast.message', 'Saved Vanilla.');
+    }
+
     public function test_the_boot_timeout_is_optional_and_kept_within_limits(): void
     {
         $admin = User::factory()->admin()->create();
