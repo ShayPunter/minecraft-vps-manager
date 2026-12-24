@@ -8,6 +8,7 @@ use App\Cloud\HetznerCloud;
 use App\Dns\CloudflareDns;
 use App\Dns\DnsProvider;
 use App\Dns\FakeDnsProvider;
+use App\Http\TooManyTries;
 use App\Minecraft\FakePlayers;
 use App\Minecraft\FakeVersions;
 use App\Minecraft\Modrinth\FakeModrinth;
@@ -137,6 +138,8 @@ class AppServiceProvider extends ServiceProvider
         // Start creates a VPS (real money): a few a minute per person, or per IP for guests.
         RateLimiter::for('server-start', fn (Request $request): Limit => Limit::perMinute(5)
             ->by($request->user()?->id !== null ? 'user:'.$request->user()->id : 'ip:'.$request->ip()));
+
+        TooManyTries::register();
 
         // A run's log shipper posts every 2 seconds, or back to back while it catches up on a
         // big modpack's boot (up to 120 × 250 lines a minute; Shay, Nov 29). Counted per run **and**
