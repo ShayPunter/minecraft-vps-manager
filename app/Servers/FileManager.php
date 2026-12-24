@@ -307,16 +307,22 @@ class FileManager
     }
 
     /**
-     * Take back one pending change, or all of them (null). Works without reading the saved
+     * Take back these pending changes, or all of them (null). Works without reading the saved
      * world, so a server whose storage is away can still be tidied up.
+     *
+     * @param  list<int>|null  $ids
+     * @return int how many there were
      *
      * @throws FileRefused
      */
-    public function discard(Server $server, ?int $id): void
+    public function discard(Server $server, ?array $ids): int
     {
-        $this->locked($server, function () use ($server, $id): void {
-            $this->drop($this->changes($server), fn (ServerFileChange $c): bool => $id === null || $c->id === $id);
+        $dropped = 0;
+        $this->locked($server, function () use ($server, $ids, &$dropped): void {
+            $dropped = $this->drop($this->changes($server), fn (ServerFileChange $c): bool => $ids === null || in_array($c->id, $ids, true));
         });
+
+        return $dropped;
     }
 
     /**
@@ -618,7 +624,7 @@ class FileManager
      * @param  list<ServerFileChange>  $changes
      * @param  Closure(ServerFileChange): bool  $which
      */
-    private function drop(array $changes, Closure $which): void
+    private function drop(array $changes, Closure $which): int
     {
         $ids = [];
         $stored = [];
@@ -637,6 +643,8 @@ class FileManager
             ServerFileChange::query()->whereKey($ids)->delete();
             $this->deleteStored($stored);
         }
+
+        return count($ids);
     }
 
     /**

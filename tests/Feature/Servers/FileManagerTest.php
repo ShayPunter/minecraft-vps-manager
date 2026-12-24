@@ -320,6 +320,22 @@ class FileManagerTest extends TestCase
         $this->assertSame([], $this->pending());
     }
 
+    public function test_discarding_all_only_takes_what_the_page_showed(): void
+    {
+        $this->server();
+        $this->send('PUT', '/content', ['path' => 'a.txt', 'contents' => 'a']);
+        $shown = array_column($this->send('POST', '/folder', ['path' => 'one'])['pending']['list'], 'id');
+
+        // Another admin adds one while the first is still reading "Discard all 2 changes?".
+        $this->upload('new.jar', 'jar');
+        $answer = $this->send('DELETE', '/changes', ['ids' => $shown]);
+
+        $this->assertSame(2, $answer['discarded']);
+        $this->assertSame([['upload', 'new.jar']], $this->pending());
+        $this->assertSame(0, $this->send('DELETE', '/changes', ['ids' => []])['discarded']);
+        $this->assertCount(1, $this->pending());
+    }
+
     public function test_another_servers_change_cant_be_discarded(): void
     {
         $this->server();

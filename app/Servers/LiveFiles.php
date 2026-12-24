@@ -219,9 +219,12 @@ class LiveFiles
     }
 
     /**
+     * @param  bool  $replace  the admin said a file with this name may be replaced (#6754)
+     *
+     * @throws FileConflict when there's one and they didn't
      * @throws FileRefused
      */
-    public function upload(ServerRun $run, User $by, string $folder, UploadedFile $file): void
+    public function upload(ServerRun $run, User $by, string $folder, UploadedFile $file, bool $replace = false): void
     {
         $path = FileManager::cleanPath(($folder === '' ? '' : $folder.'/').$file->getClientOriginalName());
         self::assertNotInUse($path);
@@ -231,10 +234,10 @@ class LiveFiles
             throw new FileRefused('The upload didn\'t arrive.');
         }
 
-        $this->change($run, $by, 'put', $path, function () use ($run, $by, $path, $local): void {
+        $this->change($run, $by, 'put', $path, function () use ($run, $by, $path, $local, $replace): void {
             $stage = self::newStage();
             $this->remote(fn () => $this->shell->putLocalFile((string) $run->ipv4, $local, $stage, $run->ssh_private_key, $run->ssh_host_key));
-            $this->run($run, 'put', $path, (int) filesize($local), $stage);
+            $this->run($run, 'put', $path, (int) filesize($local), $stage, $replace ? self::ANY : self::NO_FILE);
             $this->remember($run, $by, $path, (string) hash_file('sha256', $local));
         });
     }

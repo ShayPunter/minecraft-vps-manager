@@ -82,9 +82,9 @@ class LiveFilesTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private function upload(string $name, string $contents, string $folder = ''): array
+    private function upload(string $name, string $contents, string $folder = '', array $data = []): array
     {
-        return $this->post('/admin/servers/survival/files/upload', ['folder' => $folder, 'run' => (string) $this->run->id, 'file' => UploadedFile::fake()->createWithContent($name, $contents)], ['Accept' => 'application/json'])->assertOk()->json();
+        return $this->post('/admin/servers/survival/files/upload', [...$data, 'folder' => $folder, 'run' => (string) $this->run->id, 'file' => UploadedFile::fake()->createWithContent($name, $contents)], ['Accept' => 'application/json'])->assertOk()->json();
     }
 
     /**
@@ -225,6 +225,18 @@ class LiveFilesTest extends TestCase
         $this->shell()->failMatching('mvm-files put', LiveFiles::EXIT_CONFLICT, "conflict:{$theirs}\n");
         $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
         $this->assertSame(['path' => 'shop.yml', 'version' => $theirs, 'by' => null, 'at' => null], $answer['conflict']);
+    }
+
+    public function test_an_upload_only_replaces_a_file_when_told_to(): void
+    {
+        $this->assertArrayNotHasKey('error', $this->upload('shop.yml', "price: 1\n"));
+
+        $answer = $this->upload('shop.yml', "price: 2\n");
+        $this->assertSame('shop.yml', $answer['conflict']['path']);
+        $this->assertSame("price: 1\n", $this->send('GET', '/content?path=shop.yml')['contents']);
+
+        $this->assertArrayNotHasKey('error', $this->upload('shop.yml', "price: 2\n", '', ['replace' => '1']));
+        $this->assertSame("price: 2\n", $this->send('GET', '/content?path=shop.yml')['contents']);
     }
 
     public function test_text_typed_on_the_running_server_can_go_to_the_saved_world(): void

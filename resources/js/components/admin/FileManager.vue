@@ -64,6 +64,7 @@ type Answer = {
     run?: number | null;
     busy?: boolean;
     restarting?: boolean;
+    discarded?: number;
 };
 
 const folder = ref('');
@@ -134,7 +135,7 @@ function xsrfToken(): string {
 /** Null when it was refused or failed; `error` then says why. */
 async function call(
     route: { url: string; method: string },
-    body?: FormData | Record<string, string>,
+    body?: FormData | Record<string, string | number[]>,
 ): Promise<Answer | null> {
     busy.value = true;
     error.value = null;
@@ -343,10 +344,46 @@ const conflictText = computed(() => {
 const picker = ref<HTMLInputElement | null>(null);
 const uploading = ref<string | null>(null);
 
+// On a running server an upload replaces the file at once, so it asks first (#6754). Stopped, it
+// waits as a change that can be discarded.
+const replacing = ref<{ files: File[]; names: string[] } | null>(null);
+
 async function upload(): Promise<void> {
     const files = [...(picker.value?.files ?? [])];
-    let done = 0;
+
+    if (picker.value) {
+        picker.value.value = '';
+    }
+
     status.value = null;
+    const names = live.value
+        ? files
+              .map((file) => file.name)
+              .filter((name) =>
+                  entries.value?.some(
+                      (entry) => entry.name === name && !entry.folder,
+                  ),
+              )
+        : [];
+
+    if (names.length > 0) {
+        replacing.value = { files, names };
+    } else {
+        await send(files, []);
+    }
+}
+
+async function replace(): Promise<void> {
+    const asked = replacing.value;
+    replacing.value = null;
+
+    if (asked) {
+        await send(asked.files, asked.names);
+    }
+}
+
+async function send(files: File[], replaceable: string[]): Promise<void> {
+    let done = 0;
 
     for (const file of files) {
         if (file.size > props.maxUploadMb * 1024 * 1024) {
@@ -358,9 +395,23 @@ async function upload(): Promise<void> {
         form.append('folder', folder.value);
         form.append('file', file);
         form.append('run', runField(shownRun.value));
+
+        if (replaceable.includes(file.name)) {
+            form.append('replace', '1');
+        }
+
         uploading.value = file.name;
 
         if (!(await change(ServerFileController.upload(props.slug), form))) {
+            // It came to the server after this page listed the folder.
+            if (conflict.value) {
+                error.value = null;
+                replacing.value = {
+                    files: files.slice(done),
+                    names: [...replaceable, file.name],
+                };
+            }
+
             break;
         }
 
@@ -368,10 +419,6 @@ async function upload(): Promise<void> {
     }
 
     uploading.value = null;
-
-    if (picker.value) {
-        picker.value.value = '';
-    }
 
     if (done > 0) {
         changedOnServer(shownRun.value);
@@ -447,15 +494,49 @@ async function restart(): Promise<void> {
     }
 }
 
-async function discard(id?: number): Promise<void> {
+// Typed text and uploads are gone after a discard, so it asks (#6754). A waiting delete or new
+// folder is made again in a click.
+const discarding = ref<Pending['list'] | null>(null);
+const discardTitle = computed(() => {
+    const changes = discarding.value ?? [];
+
+    if (changes.length !== 1) {
+        return `Discard all ${changes.length} changes?`;
+    }
+
+    return changes[0].action === 'upload'
+        ? `Discard the upload of ${changes[0].path}?`
+        : `Discard the change to ${changes[0].path}?`;
+});
+
+function askToDiscard(changes: Pending['list']): void {
+    if (
+        changes.length > 1 ||
+        changes.some(({ action }) => action === 'write' || action === 'upload')
+    ) {
+        discarding.value = changes;
+    } else {
+        void discard(changes);
+    }
+}
+
+/** Only what was on screen: a change someone else made meanwhile stays. */
+async function discard(changes: Pending['list']): Promise<void> {
     status.value = null;
-    await call(
-        ServerFileController.discard(
-            id === undefined
-                ? { server: props.slug }
-                : { server: props.slug, change: id },
-        ),
+    discarding.value = null;
+    const answer = await call(
+        ServerFileController.discard({ server: props.slug }),
+        { ids: changes.map(({ id }) => id) },
     );
+
+    if (answer) {
+        const [first] = changes;
+        status.value =
+            changes.length === 1
+                ? `Discarded: ${verbs[first.action]} ${first.path}.`
+                : `Discarded ${answer.discarded ?? changes.length} changes.`;
+    }
+
     await refresh();
 }
 
@@ -600,7 +681,9 @@ onMounted(() => open(''));
                         :disabled="busy"
                         @click="overwrite"
                         >{{
-                            conflict.version === '' ? 'Save anyway' : 'Overwrite'
+                            conflict.version === ''
+                                ? 'Save anyway'
+                                : 'Overwrite'
                         }}</Button
                     >
                     <CopyText
@@ -627,9 +710,7 @@ onMounted(() => open(''));
             <div class="flex gap-2">
                 <Button
                     type="submit"
-                    :disabled="
-                        busy || !changed || moved || conflict !== null
-                    "
+                    :disabled="busy || !changed || moved || conflict !== null"
                     >Save file</Button
                 >
                 <Button
@@ -861,7 +942,7 @@ onMounted(() => open(''));
                         class="ml-auto shrink-0"
                         :disabled="busy"
                         :aria-label="`Discard: ${verbs[change.action]} ${change.path}`"
-                        @click="discard(change.id)"
+                        @click="askToDiscard([change])"
                         >Discard</Button
                     >
                 </li>
@@ -872,7 +953,7 @@ onMounted(() => open(''));
                 variant="outline"
                 size="sm"
                 :disabled="busy"
-                @click="discard()"
+                @click="askToDiscard(pending.list)"
                 >Discard all</Button
             >
         </div>
@@ -905,6 +986,86 @@ onMounted(() => open(''));
                         variant="destructive"
                         @click="deleting && remove(deleting.path)"
                         >Delete</Button
+                    >
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+
+        <Dialog
+            :open="discarding !== null"
+            @update:open="(open) => !open && (discarding = null)"
+        >
+            <DialogContent data-test="discard-dialog">
+                <DialogHeader>
+                    <DialogTitle class="break-all">{{
+                        discardTitle
+                    }}</DialogTitle>
+                    <DialogDescription
+                        >{{
+                            discarding?.length === 1
+                                ? discarding[0].action === 'upload'
+                                    ? 'The uploaded file is deleted.'
+                                    : 'Your edit is deleted.'
+                                : 'Your edits and uploads are deleted.'
+                        }}
+                        The saved world stays as it is.</DialogDescription
+                    >
+                </DialogHeader>
+                <DialogFooter>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        @click="discarding = null"
+                        >{{
+                            discarding?.length === 1 ? 'Keep it' : 'Keep them'
+                        }}</Button
+                    >
+                    <Button
+                        type="button"
+                        variant="destructive"
+                        @click="discarding && discard(discarding)"
+                        >{{
+                            discarding?.length === 1
+                                ? 'Discard change'
+                                : 'Discard changes'
+                        }}</Button
+                    >
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+
+        <Dialog
+            :open="replacing !== null"
+            @update:open="(open) => !open && (replacing = null)"
+        >
+            <DialogContent data-test="replace-dialog">
+                <DialogHeader>
+                    <DialogTitle class="break-all"
+                        >Replace
+                        {{
+                            replacing?.names.length === 1
+                                ? replacing.names[0]
+                                : `${replacing?.names.length} files`
+                        }}
+                        on the running server?</DialogTitle
+                    >
+                    <DialogDescription class="break-words"
+                        ><template v-if="(replacing?.names.length ?? 0) > 1"
+                            >{{ replacing?.names.join(', ') }}. </template
+                        >The upload takes its place at once. The last saved
+                        world still has the old one if it was there when the
+                        server last stopped.</DialogDescription
+                    >
+                </DialogHeader>
+                <DialogFooter>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        @click="replacing = null"
+                        >Cancel</Button
+                    >
+                    <Button type="button" variant="destructive" @click="replace"
+                        >Replace</Button
                     >
                 </DialogFooter>
             </DialogContent>

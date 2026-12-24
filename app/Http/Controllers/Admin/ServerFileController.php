@@ -81,7 +81,7 @@ class ServerFileController extends Controller
             $run = $this->runShown($request, $server);
             $run === null
                 ? $this->files->upload($server, $this->user($request), $folder, $file)
-                : $this->live->upload($run, $this->user($request), $folder, $file);
+                : $this->live->upload($run, $this->user($request), $folder, $file, $request->boolean('replace'));
 
             return [];
         });
@@ -114,14 +114,16 @@ class ServerFileController extends Controller
     }
 
     /**
-     * Take back one pending change, or all of them without an id.
+     * Take back one pending change, or without an id the `ids` the page showed (all of them
+     * when it names none), so one another admin made meanwhile stays.
      */
-    public function discard(Server $server, ?int $change = null): JsonResponse
+    public function discard(Request $request, Server $server, ?int $change = null): JsonResponse
     {
-        return $this->answer($server, function () use ($server, $change): array {
-            $this->files->discard($server, $change);
+        return $this->answer($server, function () use ($request, $server, $change): array {
+            $shown = $request->input('ids');
+            $ids = $change !== null ? [$change] : (is_array($shown) ? array_values(array_map(intval(...), array_filter($shown, is_numeric(...)))) : null);
 
-            return [];
+            return ['discarded' => $this->files->discard($server, $ids)];
         });
     }
 
