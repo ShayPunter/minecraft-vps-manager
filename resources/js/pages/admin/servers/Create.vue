@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Form, Head, Link } from '@inertiajs/vue3';
+import { nextTick } from 'vue';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
 import ServerFields from '@/components/admin/ServerFields.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
+import { focusFirstError, problemCount } from '@/lib/formErrors';
 import { create, index } from '@/routes/admin/servers';
 import type {
     BootTimeouts,
@@ -24,6 +26,12 @@ defineProps<{
     dnsDomain: string | null;
     wakerAddress: string | null;
 }>();
+
+// A refused server (#6748): the mistake can be far above or below the button, so go to it.
+async function showFirstError(errors: Record<string, string>): Promise<void> {
+    await nextTick();
+    focusFirstError(document.getElementById('server-form'), errors);
+}
 
 defineOptions({
     layout: {
@@ -46,7 +54,11 @@ defineOptions({
 
         <Form
             v-bind="ServerController.store.form()"
+            id="server-form"
             class="space-y-6"
+            novalidate
+            :options="{ preserveScroll: 'errors' }"
+            @error="showFirstError"
             v-slot="{ errors, processing }"
         >
             <ServerFields
@@ -61,13 +73,21 @@ defineOptions({
             />
             <ServerConfigFields :errors="errors" :config="config" />
 
-            <div class="flex items-center gap-4">
+            <div class="flex flex-wrap items-center gap-4">
                 <Button :disabled="processing" data-test="save-server"
                     >Create server</Button
                 >
                 <Button variant="ghost" as-child>
                     <Link :href="index()">Cancel</Link>
                 </Button>
+                <p
+                    v-if="Object.keys(errors).length > 0"
+                    class="text-sm text-destructive"
+                    role="alert"
+                    data-test="form-problems"
+                >
+                    Not created: {{ problemCount(errors) }} above
+                </p>
             </div>
         </Form>
     </div>
