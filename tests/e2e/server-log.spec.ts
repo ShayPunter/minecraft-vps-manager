@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, logIn, test } from './fixtures';
 
 // Run logs and the EULA box (#5367). APP_ENV=e2e: the VPS is the fake, whose prepare.sh
@@ -7,7 +8,9 @@ import { expect, logIn, test } from './fixtures';
 
 test('an admin accepts the EULA, starts a server and reads its log', async ({
     page,
+    consoleErrors,
 }) => {
+    test.setTimeout(90_000);
     await logIn(page, 'log-admin@example.com');
 
     await page.goto('/admin/world-storage');
@@ -99,6 +102,75 @@ test('an admin accepts the EULA, starts a server and reads its log', async ({
     await expect(page.locator('[data-test="run-picker"] option')).toHaveCount(
         1,
     );
+
+    // How much the filter found, a copy of just that, and the whole run as a file (#6757).
+    const count = page.locator('[data-test="log-count"]');
+    await expect(count).toHaveText(/^\d+ lines$/);
+    await filter.fill('PREPARED');
+    await expect(count).toHaveText(/^1 of \d+ lines$/);
+    await page.evaluate(() => {
+        const copied: string[] = [];
+        (window as unknown as { copied: string[] }).copied = copied;
+        navigator.clipboard.writeText = async (text: string) => {
+            copied.push(text);
+        };
+    });
+    await page.getByRole('button', { name: 'Copy', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
+    expect(
+        await page.evaluate(
+            () => (window as unknown as { copied: string[] }).copied,
+        ),
+    ).toEqual(['[prepare] prepared']);
+    await filter.fill('');
+    const saving = page.waitForEvent('download');
+    await page.locator('[data-test="log-download"]').click();
+    const file = await saving;
+    expect(file.suggestedFilename()).toMatch(/^paper-logs-run-\d+\.log$/);
+    expect(readFileSync(await file.path(), 'utf8')).toContain(
+        '[prepare] prepared\n',
+    );
+
+    // The box can be reached and scrolled with the keyboard.
+    const box = page.getByRole('region', { name: 'Log lines' });
+    await box.evaluate((el) => (el.style.height = '40px'));
+    await box.focus();
+    const scrolled = (): Promise<number> => box.evaluate((el) => el.scrollTop);
+    await page.keyboard.press('End');
+    await expect.poll(scrolled).toBeGreaterThan(40);
+    await page.keyboard.press('Home');
+    await expect.poll(scrolled).toBe(0);
+    await expect(page.locator('[data-test="log-follow"]')).not.toBeChecked();
+    await page.keyboard.press('End');
+    await expect(page.locator('[data-test="log-follow"]')).toBeChecked();
+
+    // A dead connection says so, and the next good answer clears it.
+    const status = page.locator('[data-test="run-status"]');
+    const notUpdating = page.locator('[data-test="log-not-updating"]');
+    await expect(status).toContainText('updating live');
+    await page.context().setOffline(true);
+    await expect(notUpdating).toHaveText(
+        'Not updating: no connection. Trying again.',
+        { timeout: 15_000 },
+    );
+    await expect(status).not.toContainText('updating live');
+    await page.context().setOffline(false);
+    await expect(notUpdating).toBeEmpty();
+    await expect(status).toContainText('updating live');
+
+    // Signed out (the cookies are kept to come back with).
+    const cookies = await page.context().cookies();
+    await page.context().clearCookies();
+    await expect(notUpdating).toContainText('you were signed out');
+    await page.context().addCookies(cookies);
+    await expect(notUpdating).toBeEmpty();
+    // The failed requests above are the only errors the console may have.
+    expect(
+        consoleErrors.filter(
+            (text) => !/ERR_INTERNET_DISCONNECTED|status of 401/.test(text),
+        ),
+    ).toEqual([]);
+    consoleErrors.length = 0;
 
     // The VPS's endpoint: no session or CSRF (a 419 would mean it never reached the
     // controller), and the same 404 for a wrong token as for an unknown run.

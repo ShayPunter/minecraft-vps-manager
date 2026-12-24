@@ -461,6 +461,8 @@ a real paste would use the machine's clipboard.
   When it isn't heard from for 30 s, `LogPuller` reads the journal over SSH (`servers:watch`, and `PullRunLog` for an open
   log page), writes the reason in the log ("app" line, from `last-code`) and keeps going for that run; the shipper's
   journal lines are dropped from then on. The log page follows the next start (`latest_run`).
+  After three failed polls it says "Not updating" and why, at once when signed out; one poll at a time (#6757).
+  "Download log" (`servers.log.download`) is every kept line as the page writes it, "Copy" what the filter shows.
   Checked for real (Dec 24) in `ubuntu:24.04` + systemd with the app's own scripts: setup lines arrived while cloud-init
   (a stand-in) still ran, and an app that was away or answered 404 for a while lost no line and doubled none. Why
   nothing arrived on Shay's real VPS isn't known: the "app" line will say.

@@ -389,6 +389,35 @@ class RunLogTest extends TestCase
         $this->actingAs($admin)->get("/admin/servers/vanilla/log?run={$other->id}")->assertNotFound();
     }
 
+    public function test_the_whole_run_can_be_downloaded(): void
+    {
+        $run = $this->otherRun();
+        $rows = array_map(fn (int $i): array => ['server_run_id' => $run->id, 'source' => 'minecraft', 'line' => "line {$i} <b>", 'created_at' => now()], range(1, 1200));
+        ServerRunLog::query()->insert($rows);
+        $this->app->make(RunLog::class)->note($run, 'Stopped.');
+        $other = Server::factory()->create(['slug' => 'other']);
+        $url = "/admin/servers/{$run->server->slug}/log/download?run={$run->id}";
+
+        $this->get($url)->assertRedirect('/login');
+        $this->actingAs(User::factory()->create())->get($url)->assertNotFound();
+
+        $this->actingAs(User::factory()->admin()->create());
+        $response = $this->get($url)->assertOk()->assertDownload("{$run->server->slug}-run-{$run->id}.log");
+        $this->assertSame('text/plain; charset=utf-8', $response->headers->get('Content-Type'));
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        $lines = explode("\n", trim($response->streamedContent()));
+        $this->assertCount(1201, $lines);
+        $this->assertSame(['[server] line 1 <b>', '[server] line 1200 <b>', '[app] Stopped.'], [$lines[0], $lines[1199], $lines[1200]]);
+
+        // The page only opens with the newest 1000, and says so.
+        $this->get("/admin/servers/{$run->server->slug}/log?run={$run->id}")
+            ->assertInertia(fn (Assert $page) => $page->has('lines', 1000)->where('older', true)->where('sourceLabels.minecraft', 'server'));
+
+        // Another server's run isn't found under this one, and without a run there's nothing.
+        $this->get("/admin/servers/{$other->slug}/log/download?run={$run->id}")->assertNotFound();
+        $this->get("/admin/servers/{$other->slug}/log/download")->assertNotFound();
+    }
+
     public function test_a_server_never_started_has_an_empty_log_page(): void
     {
         $this->server();
