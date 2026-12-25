@@ -192,21 +192,21 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
-        // mobile-menu.spec and contrast.spec (#6737, #6738).
+        // mobile-menu, contrast and menu.spec (#6737, #6738, #6761).
         User::factory()->create([
             'name' => 'Shelly Player',
             'email' => 'shell-player@example.com',
             'created_at' => now()->subYear(),
         ]);
-        // two-factor-setup.spec and password-hint.spec (#6760, #6759).
-        foreach (['setup', 'password'] as $name) {
+        // two-factor-setup, password-hint and menu.spec (#6760, #6759, #6761).
+        foreach (['setup', 'password', 'wording'] as $name) {
             User::factory()->create([
                 'name' => 'Shelly '.ucfirst($name),
                 'email' => "shell-{$name}@example.com",
                 'created_at' => now()->subYear(),
             ]);
         }
-        foreach (['admin', 'contrast-light', 'contrast-dark'] as $name) {
+        foreach (['admin', 'contrast-light', 'contrast-dark', 'menu'] as $name) {
             User::factory()->admin()->create([
                 'name' => 'Shelly '.ucfirst($name),
                 'email' => "shell-{$name}@example.com",

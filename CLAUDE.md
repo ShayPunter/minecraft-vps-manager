@@ -75,6 +75,11 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   Vue pages in `resources/js/pages/admin/users`, shared fields in
   `components/admin/UserFields.vue` (native select with `:selected` on the options).
 - Shared props: `auth.user` (without relations) and `auth.isAdmin` (sidebar "Users" link).
+- Error page (#6745): `resources/views/errors/page.blade.php` for every status, plain Blade with its own CSS, so it
+  works without the database, a session or a build. It never prints the exception's message, and every 404 is the
+  same page (`ErrorPageTest`). A new status needs its own `errors/<status>.blade.php`: Laravel's own view wins otherwise.
+- Link previews (#6747): `resources/views/link-preview.blade.php`, the same general text and `public/link-preview.png`
+  on every page. A share link's preview must never name the server.
 - `/version` (`App\Support\DeployedVersion`, copied from MDG): outside the web middleware,
   no cookies.
 - Servers (#5282): `Server` (definition, route key = slug, `SLUG_PATTERN`) and `ServerRun`

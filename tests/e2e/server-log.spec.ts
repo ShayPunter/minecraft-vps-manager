@@ -102,6 +102,11 @@ test('an admin accepts the EULA, starts a server and reads its log', async ({
     await expect(page.locator('[data-test="run-picker"] option')).toHaveCount(
         1,
     );
+    // "24 Dec, 21:43", not "12/24/2026, 9:43:15 PM" (#6763).
+    await expect(page.locator('[data-test="run-picker"] option')).toHaveText(
+        /^\s*\d{1,2} \p{L}+, \d{2}:\d{2}\s·/u,
+    );
+    await expect(page.locator('[data-test="log-clock"]')).toContainText('UTC');
 
     // How much the filter found, a copy of just that, and the whole run as a file (#6757).
     const count = page.locator('[data-test="log-count"]');
