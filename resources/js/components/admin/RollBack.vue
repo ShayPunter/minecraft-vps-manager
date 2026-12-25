@@ -65,8 +65,8 @@ function formatDate(iso: string | null): string {
                         >
                         <DialogDescription>
                             {{ name }} goes back to the world saved on
-                            {{ formatDate(rollback.saved_at) }}. Everything
-                            played since then is lost.
+                            {{ formatDate(rollback.saved_at) }}. The world as it
+                            is now is kept: switch back to it under World.
                             <template v-if="rollback.start_over"
                                 >Changes waiting in the file manager are
                                 dropped.</template
@@ -90,7 +90,7 @@ function formatDate(iso: string | null): string {
         </Dialog>
         <p class="text-sm text-muted-foreground">
             Back to {{ rollback.version }} and the world saved on
-            {{ formatDate(rollback.saved_at) }}. Play since then is lost.
+            {{ formatDate(rollback.saved_at) }}. The world as it is now is kept.
             <template v-if="serverRunning">Stop the server first.</template>
         </p>
         <InputError :message="errors.rollback" />

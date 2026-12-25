@@ -63,3 +63,8 @@ export async function uploadZip(
     await scope.locator('[data-test="upload-world"]').click();
     await (await chooser).setFiles(file);
 }
+
+/** The question before another world takes the current one's place (#6731). */
+export async function confirmReplace(page: Page): Promise<void> {
+    await page.locator('[data-test="confirm-replace"]').click();
+}

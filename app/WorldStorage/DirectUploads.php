@@ -197,6 +197,7 @@ class DirectUploads
         }
 
         $archive = $this->archives->record($server, $pending['path'], $stored, null, 'upload', null, $by, null);
+        $this->archives->lookForLevel($archive);
 
         Log::info('Direct world upload finished', ['server' => $server->slug, 'archive' => $archive->id, 'size' => $stored, 'by' => $by->id]);
 

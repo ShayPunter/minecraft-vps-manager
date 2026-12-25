@@ -129,7 +129,12 @@ class ServerController extends Controller
                         'current' => $archive->id === $server->current_world_archive_id,
                         // Kept as the world from before this version update (#6115).
                         'pinned_for' => $archive->pinned_for,
-                        'start_over' => $archive->settings !== null,
+                        'start_over' => $archive->isBeforeStartOver(),
+                        // Kept because another world took its place (#6731).
+                        'replaced' => $archive->wasReplaced(),
+                        'has_level' => $archive->has_level,
+                        // What the server runs once it's the current world again; null = as now.
+                        'software' => $archive->settings['label'] ?? null,
                     ])->all(),
                 'storageProblem' => $storageProblem,
                 'running' => $server->activeRun()->exists(),
