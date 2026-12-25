@@ -18,7 +18,7 @@ const props = defineProps<{
 const ordered = useStableOrder(() => props.servers);
 const title = useStartedTitle(
     () => props.servers,
-    () => 'Welcome',
+    () => 'Minecraft servers',
 );
 const staleSince = useStatusPoll(
     () => props.servers.map((server) => server.status),
@@ -53,10 +53,10 @@ const staleSince = useStatusPoll(
                     Minecraft servers, on when you play
                 </h1>
                 <p class="max-w-prose text-muted-foreground">
-                    Start a server below (or log in for the private ones). It
-                    runs on its own cloud machine and shuts down after 15
-                    minutes with nobody online, so it only costs money while
-                    people play.
+                    Start a server below<template v-if="!$page.props.auth.user"
+                        >, or log in for the private ones</template
+                    >. It runs on its own cloud machine. It stops by itself when
+                    nobody is playing, so it only costs money while people play.
                 </p>
             </div>
 
@@ -81,6 +81,9 @@ const staleSince = useStatusPoll(
                     data-test="no-public-servers"
                 >
                     No public servers yet.
+                    <template v-if="!$page.props.auth.user"
+                        >Log in if you have an account.</template
+                    >
                 </p>
             </section>
         </main>

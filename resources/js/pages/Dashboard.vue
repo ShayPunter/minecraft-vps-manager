@@ -46,7 +46,7 @@ const staleSince = useStatusPoll(
     <div class="flex h-full w-full max-w-6xl flex-1 flex-col gap-6 p-4">
         <Heading
             :title="`Hi ${user.name}`"
-            description="Start a Minecraft server here. It shuts itself down after 15 minutes with nobody online."
+            description="Start a Minecraft server here. It stops by itself when nobody is playing."
         />
 
         <StaleNote :since="staleSince" />
