@@ -4,7 +4,7 @@ import UserController from '@/actions/App/Http/Controllers/Admin/UserController'
 import UserFields from '@/components/admin/UserFields.vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
-import { index } from '@/routes/admin/users';
+import { edit, index } from '@/routes/admin/users';
 
 defineProps<{
     editing: {
@@ -19,9 +19,12 @@ defineProps<{
 }>();
 
 defineOptions({
-    layout: {
-        breadcrumbs: [{ title: 'Users', href: index() }],
-    },
+    layout: (page: { editing: { id: number; name: string } }) => ({
+        breadcrumbs: [
+            { title: 'Users', href: index() },
+            { title: page.editing.name, href: edit(page.editing.id) },
+        ],
+    }),
 });
 </script>
 

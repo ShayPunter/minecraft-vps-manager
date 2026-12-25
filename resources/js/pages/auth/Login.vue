@@ -8,13 +8,13 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
+import { home } from '@/routes';
 import { store } from '@/routes/login';
 import { request } from '@/routes/password';
 
 defineOptions({
     layout: {
         title: 'Log in to your account',
-        description: 'Enter your email and password below to log in',
     },
 });
 
@@ -26,6 +26,11 @@ defineProps<{
 
 <template>
     <Head title="Log in" />
+
+    <p class="-mt-6 mb-8 text-center text-sm text-muted-foreground">
+        Accounts are made by an admin. You don't need one for the
+        <TextLink :href="home()">public servers</TextLink>.
+    </p>
 
     <div
         v-if="status"
