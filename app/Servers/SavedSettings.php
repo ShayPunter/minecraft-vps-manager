@@ -75,7 +75,7 @@ class SavedSettings
             // Its name only points at the waker while it's stopped (#5620).
             'Once it stops' => ['wake_on_join' => 'Wake on join'],
         ] as $when => $labels) {
-            $names = array_unique(array_values(array_intersect_key($labels, array_flip($changed))));
+            $names = array_unique(array_filter($labels, fn (string $key): bool => in_array($key, $changed, true), ARRAY_FILTER_USE_KEY));
 
             if ($names !== []) {
                 $text .= " {$when}: ".implode(', ', $names).'.';
