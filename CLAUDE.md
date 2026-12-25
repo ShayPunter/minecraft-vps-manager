@@ -233,6 +233,11 @@ a real paste would use the machine's clipboard.
   one button: it opens the file picker and picking a file starts the upload. E2E:
   `openSection(page, key)` and `uploadZip(page, file, scope?)` in `fixtures.ts` (a hidden
   field can't be filled, so open its section first).
+- Nothing typed is lost without a question (#6736): `useLeaveGuard({ lost })` names what would be lost, and asks for links,
+  Back, Forward and signing out in `LeaveDialog.vue` (one on each page that has something to lose); a reload gets the
+  browser's own question. `useUnsavedForm(id, text)` compares what a form would send with what it was. Saves and polls
+  aren't asked about, except while an ordinary world upload runs (`onlyRequest`: Inertia stops it for any other request).
+  Saving the settings with text open in the file editor sends `stay=1` and comes back to the edit page instead of the list.
 - Front-end weight (#5753): the layouts are `defineAsyncComponent`s in `app.ts` (own chunks;
   `/` and `/s/{token}` load none), defined once so Inertia keeps the same layout mounted
   across visits. Server lists poll through `useStatusPoll` (`composables/useStatusPoll.ts`):

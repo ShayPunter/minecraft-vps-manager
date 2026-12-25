@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useLeaveGuard } from '@/composables/useLeaveGuard';
 
 // A server's files. Stopped (#6116): nothing here changes the saved world, every edit is a
 // pending change that the next start puts on it. Online (#6496): the folder on its VPS, changed
@@ -29,7 +30,11 @@ const props = defineProps<{
     folder: string;
 }>();
 // The open folder, and whether the user went there (or it's where they were already).
-const emit = defineEmits<{ folder: [path: string, step: boolean] }>();
+const emit = defineEmits<{
+    folder: [path: string, step: boolean];
+    // Text in the editor that isn't saved.
+    unsaved: [unsaved: boolean];
+}>();
 
 type Entry = {
     name: string;
@@ -122,6 +127,13 @@ const moved = computed(
 const changed = computed(
     () => editor.value !== null && editor.value.text !== editor.value.original,
 );
+watch(changed, (value) => emit('unsaved', value));
+useLeaveGuard({
+    lost: () =>
+        changed.value && editor.value
+            ? `Your text in ${editor.value.path} isn't saved.`
+            : null,
+});
 
 // Finding a file in a long folder.
 const LONG_FOLDER = 20;
@@ -434,6 +446,11 @@ const conflictText = computed(() => {
 
 const picker = ref<HTMLInputElement | null>(null);
 const uploading = ref<string | null>(null);
+useLeaveGuard({
+    lost: () =>
+        uploading.value ? `${uploading.value} is still uploading.` : null,
+    onlyUnload: true,
+});
 
 // On a running server an upload replaces the file at once, so it asks first (#6754). Stopped, it
 // waits as a change that can be discarded.
@@ -815,7 +832,7 @@ onMounted(async () => {
                     :text="() => editor?.text ?? ''"
                 />
             </div>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <Button
                     type="submit"
                     :disabled="!canSave"
@@ -828,6 +845,12 @@ onMounted(async () => {
                     :disabled="busy"
                     @click="closeEditor"
                     >{{ changed ? 'Close without saving' : 'Close' }}</Button
+                >
+                <span
+                    v-if="changed"
+                    class="text-sm text-muted-foreground"
+                    data-test="file-unsaved"
+                    >Unsaved changes</span
                 >
             </div>
         </form>

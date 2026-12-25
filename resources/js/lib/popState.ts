@@ -8,7 +8,8 @@ const handlers = new Set<Handler>();
 
 if (typeof window !== 'undefined') {
     window.addEventListener('popstate', (event) => {
-        if ([...handlers].some((handler) => handler())) {
+        // The newest first: a page knows its own steps better than the leave guard does.
+        if ([...handlers].reverse().some((handler) => handler())) {
             event.stopImmediatePropagation();
         }
     });

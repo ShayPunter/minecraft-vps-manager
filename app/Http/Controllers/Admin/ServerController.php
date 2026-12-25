@@ -193,9 +193,11 @@ class ServerController extends Controller
             $message = "Saved {$server->name}. The next start changes it from {$from} to {$server->updatingLabel()}, and keeps the world from before.";
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
+        // The file manager on the same page has text that isn't saved (#6736): leaving would drop it.
+        $stay = $request->boolean('stay');
+        Inertia::flash('toast', ['type' => 'success', 'message' => $message.($stay ? ' Your file is still open in the file manager.' : '')]);
 
-        return to_route('admin.servers.index');
+        return $stay ? to_route('admin.servers.edit', $server) : to_route('admin.servers.index');
     }
 
     /**

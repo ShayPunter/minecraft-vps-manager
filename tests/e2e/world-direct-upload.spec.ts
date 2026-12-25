@@ -94,6 +94,26 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
     const download = await page.request.get(href ?? '');
     expect(Buffer.compare(await download.body(), world)).toBe(0);
 
+    // A reload stops an upload, so the browser asks first (#6736). The app's own links don't.
+    await page.route('**/_fake-s3/**', () => {});
+    await uploadZip(
+        page,
+        { name: 'slow.zip', mimeType: 'application/zip', buffer: world },
+        direct,
+    );
+    await expect(page.locator('[data-test="direct-progress"]')).toContainText(
+        "Keep this page open until it's done",
+    );
+    const asked = page.waitForEvent('dialog');
+    const reload = page.evaluate(() => window.location.reload());
+    const question = await asked;
+    expect(question.type()).toBe('beforeunload');
+    await question.dismiss();
+    await reload.catch(() => null);
+    await page.locator('[data-test="cancel-direct-upload"]').click();
+    await expect(direct.getByText('Upload cancelled.')).toBeVisible();
+    await page.unroute('**/_fake-s3/**');
+
     // A file that isn't a zip is refused before anything is sent.
     await uploadZip(
         page,
