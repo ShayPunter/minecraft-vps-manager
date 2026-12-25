@@ -192,6 +192,28 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
+        // mobile-menu.spec and contrast.spec (#6737, #6738).
+        User::factory()->create([
+            'name' => 'Shelly Player',
+            'email' => 'shell-player@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+        // two-factor-setup.spec and password-hint.spec (#6760, #6759).
+        foreach (['setup', 'password'] as $name) {
+            User::factory()->create([
+                'name' => 'Shelly '.ucfirst($name),
+                'email' => "shell-{$name}@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
+        foreach (['admin', 'contrast-light', 'contrast-dark'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Shelly '.ucfirst($name),
+                'email' => "shell-{$name}@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
+
         // alerts.spec (#6545).
         User::factory()->admin()->create([
             'name' => 'Ada Alert',
@@ -199,7 +221,15 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
-        // server-form.spec (#6732, #6748, #6750, #6762) and the first visit and EULA tests (#6749), and servers.spec's list test (#6739): one admin per test, for Fortify's login limit.
+        // world-switch.spec (#6731).
+        User::factory()->admin()->create([
+            'name' => 'Wes Worlds',
+            'email' => 'worlds-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
+        // server-form.spec (#6732, #6748, #6750, #6762), a-first-visit.spec and servers.spec's EULA and
+        // list tests (#6749, #6739): one admin per test, for Fortify's login limit.
         foreach (['errors', 'create', 'choices', 'first', 'eula', 'lists'] as $name) {
             User::factory()->admin()->create([
                 'name' => 'Finn '.ucfirst($name),

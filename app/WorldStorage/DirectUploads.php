@@ -5,7 +5,9 @@ namespace App\WorldStorage;
 use App\Models\Server;
 use App\Models\User;
 use App\Models\WorldArchive;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -27,6 +29,9 @@ use Throwable;
 class DirectUploads
 {
     private const KEY = 'mvm:direct-upload:';
+
+    /** The archive a finished token became, for a browser that never got the answer (#6756). */
+    private const DONE_KEY = 'mvm:direct-upload-done:';
 
     /** Where the fake part endpoint keeps parts, on the fake world storage. */
     public const FAKE_PARTS_FOLDER = '.fake-s3-parts';
@@ -108,21 +113,16 @@ class DirectUploads
 
         $partBytes = $this->partBytes();
         $parts = (int) ceil($size / $partBytes);
-        $hours = max(1, (int) config('world_storage.direct_upload_hours'));
         $path = $this->archives->newPath($server, 'upload.'.$format);
 
         try {
-            $upload = $this->s3->startUpload($settings, $path, $hours * 3600, $partBytes, $parts);
+            $upload = $this->s3->startUpload($settings, $path, $this->hours() * 3600, $partBytes, $parts);
         } catch (Throwable $e) {
             throw new RuntimeException("The bucket wouldn't start the upload: {$e->getMessage()}", previous: $e);
         }
 
         $token = Str::random(40);
-        $urls = $upload->partUrls;
-
-        if ($this->storage->isFake()) {
-            $urls = array_map(fn (int $n): string => URL::temporarySignedRoute('fake-s3.part', now()->addHours($hours), ['token' => $token, 'part' => $n]), range(1, $parts));
-        }
+        $urls = $this->storage->isFake() ? $this->fakePartUrls($token, $parts) : $upload->partUrls;
 
         $this->cache->put(self::KEY.$token, [
             'server_id' => $server->id,
@@ -132,11 +132,55 @@ class DirectUploads
             'size' => $size,
             'parts' => $parts,
             'part_bytes' => $partBytes,
-        ], now()->addHours($hours));
+        ], now()->addHours($this->hours()));
 
         Log::info('Direct world upload started', ['server' => $server->slug, 'size' => $size, 'parts' => $parts, 'by' => $by->id]);
 
         return ['token' => $token, 'part_bytes' => $partBytes, 'part_urls' => $urls];
+    }
+
+    /**
+     * New links for every part of an upload that's still going (#6756): the old ones expire, and a
+     * laptop can sleep in the middle. The browser asks now and then, which also keeps its session
+     * alive until complete().
+     *
+     * @return array{part_urls: list<string>}
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException with a message for the admin
+     */
+    public function renew(Server $server, string $token): array
+    {
+        $pending = $this->pending($token);
+
+        if ($pending === null || $pending['server_id'] !== $server->id) {
+            throw new RuntimeException('That upload has expired or was cancelled: start it again.');
+        }
+
+        $settings = $this->storage->settings();
+
+        if (! $settings->isS3()) {
+            throw new RuntimeException('World storage was changed during the upload: start it again.');
+        }
+
+        $this->cache->put(self::KEY.$token, $pending, now()->addHours($this->hours()));
+
+        return ['part_urls' => $this->storage->isFake()
+            ? $this->fakePartUrls($token, $pending['parts'])
+            : $this->s3->partUrls($settings, $pending['path'], $pending['upload_id'], $this->hours() * 3600, $pending['parts'])];
+    }
+
+    private function hours(): int
+    {
+        return max(1, (int) config('world_storage.direct_upload_hours'));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function fakePartUrls(string $token, int $parts): array
+    {
+        return array_map(fn (int $n): string => URL::temporarySignedRoute('fake-s3.part', now()->addHours($this->hours()), ['token' => $token, 'part' => $n]), range(1, $parts));
     }
 
     /**
@@ -152,7 +196,8 @@ class DirectUploads
 
     /**
      * Finish the upload with the ETags the bucket gave the browser for each part, check the
-     * object's size and make it the server's current (unchecked) archive.
+     * object's size and make it the server's current (unchecked) archive. A browser whose
+     * connection dropped before the answer asks again and gets the same archive.
      *
      * @param  array<int, string>  $etags  part number => ETag
      *
@@ -160,6 +205,31 @@ class DirectUploads
      * @throws RuntimeException with a message for the admin
      */
     public function complete(Server $server, User $by, string $token, array $etags): WorldArchive
+    {
+        try {
+            // Longer than any bucket takes; waiting stays under Cloudflare's 100 s.
+            return Cache::lock('mvm:direct-upload-complete:'.$token, 600)
+                ->block(60, fn (): WorldArchive => $this->finished($server, $token) ?? $this->finish($server, $by, $token, $etags));
+        } catch (LockTimeoutException) {
+            throw new RuntimeException('The bucket is still putting the parts together. Reload this page in a few minutes.');
+        }
+    }
+
+    /** What an earlier complete() with this token made. */
+    public function finished(Server $server, string $token): ?WorldArchive
+    {
+        $id = preg_match('/^[A-Za-z0-9]{40}$/', $token) === 1 ? $this->cache->get(self::DONE_KEY.$token) : null;
+
+        return is_int($id) ? $server->worldArchives()->whereKey($id)->first() : null;
+    }
+
+    /**
+     * @param  array<int, string>  $etags
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException
+     */
+    private function finish(Server $server, User $by, string $token, array $etags): WorldArchive
     {
         $pending = $this->pending($token);
 
@@ -197,6 +267,8 @@ class DirectUploads
         }
 
         $archive = $this->archives->record($server, $pending['path'], $stored, null, 'upload', null, $by, null);
+        $this->cache->put(self::DONE_KEY.$token, $archive->id, now()->addDay());
+        $this->archives->lookForLevel($archive);
 
         Log::info('Direct world upload finished', ['server' => $server->slug, 'archive' => $archive->id, 'size' => $stored, 'by' => $by->id]);
 

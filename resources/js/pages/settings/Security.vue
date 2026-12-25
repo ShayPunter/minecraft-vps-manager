@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { FormComponentRef } from '@inertiajs/core';
 import { Form, Head } from '@inertiajs/vue3';
+import { useTemplateRef } from 'vue';
 import SecurityController from '@/actions/App/Http/Controllers/Settings/SecurityController';
 import Heading from '@/components/Heading.vue';
 import InputError from '@/components/InputError.vue';
@@ -13,10 +15,20 @@ import ManageTwoFactor from '@/components/ManageTwoFactor.vue';
 // oxfmt-ignore
 type Props = {
     passwordRules: string;
+    passwordHint: string;
 } &
     ManageTwoFactorProps;
 
 const props = defineProps<Props>();
+
+const form = useTemplateRef<FormComponentRef>('form');
+
+// The current password stays when only the new one was refused (#6759).
+const onError = (errors: Record<string, string>) => {
+    if (errors.current_password) {
+        form.value?.reset('current_password');
+    }
+};
 
 defineOptions({
     layout: {
@@ -43,16 +55,14 @@ defineOptions({
         />
 
         <Form
+            ref="form"
             v-bind="SecurityController.update.form()"
             :options="{
                 preserveScroll: true,
             }"
             reset-on-success
-            :reset-on-error="[
-                'password',
-                'password_confirmation',
-                'current_password',
-            ]"
+            :reset-on-error="['password', 'password_confirmation']"
+            @error="onError"
             class="space-y-6"
             v-slot="{ errors, processing }"
         >
@@ -77,7 +87,15 @@ defineOptions({
                     autocomplete="new-password"
                     placeholder="New password"
                     :passwordrules="props.passwordRules"
+                    aria-describedby="password-hint"
                 />
+                <p
+                    id="password-hint"
+                    class="text-sm text-muted-foreground"
+                    data-test="password-hint"
+                >
+                    {{ passwordHint }}
+                </p>
                 <InputError :message="errors.password" />
             </div>
 

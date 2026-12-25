@@ -12,6 +12,18 @@ export function toUrl(href: NonNullable<InertiaLinkProps['href']>) {
 }
 
 /** A file size as people read it. */
+/** "24 Dec, 22:54" for a question about a saved world. */
+export function formatMoment(iso: string | null | undefined): string {
+    return iso
+        ? new Date(iso).toLocaleString(undefined, {
+              day: 'numeric',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+          })
+        : '';
+}
+
 export function formatSize(bytes: number): string {
     if (bytes >= 1024 ** 3) {
         return `${(bytes / 1024 ** 3).toFixed(1)} GB`;

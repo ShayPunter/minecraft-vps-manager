@@ -2,10 +2,21 @@
 import { Form } from '@inertiajs/vue3';
 import { ShieldCheck } from '@lucide/vue';
 import { onUnmounted, ref } from 'vue';
+import { toast } from 'vue-sonner';
 import Heading from '@/components/Heading.vue';
 import TwoFactorRecoveryCodes from '@/components/TwoFactorRecoveryCodes.vue';
 import TwoFactorSetupModal from '@/components/TwoFactorSetupModal.vue';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@/components/ui/dialog';
 import { useTwoFactorAuth } from '@/composables/useTwoFactorAuth';
 import { disable, enable } from '@/routes/two-factor';
 
@@ -23,6 +34,21 @@ withDefaults(defineProps<Props>(), {
 
 const { hasSetupData, clearTwoFactorAuthData } = useTwoFactorAuth();
 const showSetupModal = ref<boolean>(false);
+const confirmingDisable = ref<boolean>(false);
+const saveCodesNow = ref<boolean>(false);
+
+const onEnabled = () => {
+    toast.success('Two-factor authentication is on.');
+    saveCodesNow.value = true;
+};
+
+const onDisabled = () => {
+    toast.success('Two-factor authentication is off.');
+    confirmingDisable.value = false;
+    saveCodesNow.value = false;
+    // These codes no longer work: turning 2FA on again makes new ones.
+    clearTwoFactorAuthData();
+};
 
 onUnmounted(() => clearTwoFactorAuthData());
 </script>
@@ -69,25 +95,56 @@ onUnmounted(() => clearTwoFactorAuthData());
                 your phone.
             </p>
 
-            <div class="relative inline">
-                <Form v-bind="disable.form()" #default="{ processing }">
-                    <Button
-                        variant="destructive"
-                        type="submit"
-                        :disabled="processing"
+            <Dialog v-model:open="confirmingDisable">
+                <DialogTrigger as-child>
+                    <Button variant="destructive" data-test="disable-two-factor"
+                        >Disable 2FA</Button
                     >
-                        Disable 2FA
-                    </Button>
-                </Form>
-            </div>
+                </DialogTrigger>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle
+                            >Turn off two-factor authentication?</DialogTitle
+                        >
+                        <DialogDescription>
+                            From then on your password is enough to log in, and
+                            your recovery codes stop working. You can turn it on
+                            again here at any time.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <Form
+                        v-bind="disable.form()"
+                        :options="{ preserveScroll: true }"
+                        @success="onDisabled"
+                        #default="{ processing }"
+                    >
+                        <DialogFooter class="gap-2">
+                            <DialogClose as-child>
+                                <Button variant="secondary" type="button"
+                                    >Cancel</Button
+                                >
+                            </DialogClose>
+                            <Button
+                                variant="destructive"
+                                type="submit"
+                                :disabled="processing"
+                                data-test="confirm-disable-two-factor"
+                            >
+                                Turn off
+                            </Button>
+                        </DialogFooter>
+                    </Form>
+                </DialogContent>
+            </Dialog>
 
-            <TwoFactorRecoveryCodes />
+            <TwoFactorRecoveryCodes :save-now="saveCodesNow" />
         </div>
 
         <TwoFactorSetupModal
             v-model:isOpen="showSetupModal"
             :requiresConfirmation="requiresConfirmation"
             :twoFactorEnabled="twoFactorEnabled"
+            @enabled="onEnabled"
         />
     </div>
 </template>

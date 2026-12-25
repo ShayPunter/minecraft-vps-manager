@@ -6,7 +6,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * A deleted server's world, still in storage until `delete_after` (#6559). Only
+ * A deleted server's world, still in storage until `delete_after` (#6559), or until an admin
+ * deletes it when that's null (#6755). Only
  * App\WorldStorage\DeletedWorlds writes these, so nothing is mass assigned.
  *
  * @property int $id
@@ -18,7 +19,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $size bytes
  * @property array<string, mixed> $archive the rest of its WorldArchive row
  * @property CarbonImmutable|null $saved_at
- * @property CarbonImmutable $delete_after
+ * @property CarbonImmutable|null $delete_after null = kept until an admin deletes it
  * @property CarbonImmutable|null $created_at when the server was deleted
  */
 class DeletedWorld extends Model
