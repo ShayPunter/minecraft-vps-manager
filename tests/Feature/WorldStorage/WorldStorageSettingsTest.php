@@ -113,6 +113,25 @@ class WorldStorageSettingsTest extends WorldStorageTestCase
         $this->assertSame('hunter2-secret', WorldStorageSetting::query()->sole()->password);
     }
 
+    public function test_a_saved_secret_is_only_used_for_the_type_it_was_saved_for(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->saveSettings();
+        $s3 = ['driver' => 's3', 'region' => 'fsn1', 'bucket' => 'mvm-worlds', 'username' => 'AKIAEXAMPLE', 'password' => ''];
+
+        $this->actingAs($admin)->post('/admin/world-storage/test', $this->form($s3))->assertSessionHasErrors(['password' => 'S3 needs the secret key.']);
+        $this->put('/admin/world-storage', $this->form($s3))->assertSessionHasErrors('password');
+        $this->put('/admin/world-storage', $this->form(['driver' => 'ftp', 'password' => '']))->assertSessionHasErrors(['password' => 'FTP needs a password.']);
+
+        $this->assertSame(['sftp', 'hunter2-secret'], [WorldStorageSetting::query()->sole()->driver, WorldStorageSetting::query()->sole()->password]);
+    }
+
+    public function test_the_page_doesnt_send_you_to_itself(): void
+    {
+        $this->actingAs(User::factory()->admin()->create())->get('/admin/world-storage')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('problem', 'World storage isn\'t set up yet: fill in the form below.'));
+    }
+
     public function test_a_private_key_is_accepted_and_a_public_key_refused(): void
     {
         $admin = User::factory()->admin()->create();
@@ -183,7 +202,11 @@ class WorldStorageSettingsTest extends WorldStorageTestCase
         $admin = User::factory()->admin()->create();
 
         $this->actingAs($admin)->from('/admin/world-storage')->post('/admin/world-storage/test', $this->form())
-            ->assertRedirect('/admin/world-storage');
+            ->assertRedirect('/admin/world-storage')
+            ->assertInertiaFlash('connectionTest.ok', true)
+            ->assertInertiaFlashMissing('toast');
+        $this->actingAs($admin)->post('/admin/world-storage/test', $this->form(['host' => WorldStorage::FAKE_UNREACHABLE_HOST]))
+            ->assertInertiaFlash('connectionTest.ok', false);
 
         $this->assertSame(0, WorldStorageSetting::query()->count());
     }
@@ -280,6 +303,11 @@ class WorldStorageSettingsTest extends WorldStorageTestCase
                 ->where('storage.host', 'env-storage.example.com')
                 ->where('storage.has_password', true)
                 ->where('problem', fn (string $problem) => str_contains($problem, 'host key isn\'t pinned')));
+
+        // "Leave empty to keep it" holds for the env's password too.
+        $this->put('/admin/world-storage', $this->form(['password' => '']))->assertSessionHasNoErrors();
+        $this->assertSame('env-password', WorldStorageSetting::query()->sole()->password);
+        WorldStorageSetting::query()->delete();
 
         config(['world_storage.env.host_key' => WorldStorage::FAKE_HOST_KEY]);
         $this->assertSame('env-storage.example.com', app(WorldStorage::class)->settings()->host);
