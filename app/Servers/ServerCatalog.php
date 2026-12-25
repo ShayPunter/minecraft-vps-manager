@@ -17,6 +17,9 @@ class ServerCatalog
     // v2: ServerType gained category, hourly prices and per-location retirement (#5321).
     private const CACHE_KEY = 'mvm:catalog:v2';
 
+    /** The types of the last list that loaded, for their prices once the list has expired (#6744). */
+    private const LAST_TYPES_KEY = 'mvm:catalog:last-types:v2';
+
     /** @var array{types: list<ServerType>, locations: list<Location>}|null */
     private ?array $loaded = null;
 
@@ -54,6 +57,30 @@ class ServerCatalog
         }
 
         return null;
+    }
+
+    /**
+     * What a type costs an hour in a location, VAT included, from the last list that was loaded:
+     * null when it isn't known. Never waits for the provider (#5752): an expired list is loaded
+     * after the answer has gone out, at most once a minute, so the next look has it.
+     */
+    public function hourlyPrice(string $type, string $location): ?float
+    {
+        if (! Cache::has(self::CACHE_KEY) && Cache::add('mvm:catalog:refreshing', true, 60)) {
+            defer(function (): void {
+                try {
+                    $this->types();
+                } catch (CloudException) {
+                    // The old prices stay; tried again on a later look.
+                }
+            });
+        }
+
+        /** @var list<array{name: string, grossPrices: array<string, array{hourly: string}>}> $types */
+        $types = Cache::get(self::CACHE_KEY)['types'] ?? Cache::get(self::LAST_TYPES_KEY, []);
+        $price = array_column($types, 'grossPrices', 'name')[$type][$location]['hourly'] ?? null;
+
+        return $price === null ? null : (float) $price;
     }
 
     /**
@@ -145,10 +172,15 @@ class ServerCatalog
 
         // Plain arrays in the cache: config/cache.php allows no serialized objects.
         /** @var array{types: list<array<string, mixed>>, locations: list<array<string, mixed>>} $cached */
-        $cached = Cache::remember(self::CACHE_KEY, now()->addHour(), fn (): array => [
-            'types' => array_map(fn (ServerType $type): array => get_object_vars($type), $this->cloud->serverTypes()),
-            'locations' => array_map(fn (Location $location): array => get_object_vars($location), $this->cloud->locations()),
-        ]);
+        $cached = Cache::remember(self::CACHE_KEY, now()->addHour(), function (): array {
+            $types = array_map(fn (ServerType $type): array => get_object_vars($type), $this->cloud->serverTypes());
+            Cache::forever(self::LAST_TYPES_KEY, $types);
+
+            return [
+                'types' => $types,
+                'locations' => array_map(fn (Location $location): array => get_object_vars($location), $this->cloud->locations()),
+            ];
+        });
 
         return $this->loaded = [
             'types' => array_map(fn (array $type): ServerType => new ServerType(...$type), $cached['types']),

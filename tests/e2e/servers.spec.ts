@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, logIn, pressStop, test } from './fixtures';
 
 // The cloud provider is the fake (APP_ENV=e2e): no real VPS is created. A fake VPS boots
@@ -287,6 +287,16 @@ test('a link-only server opens and starts only through its share link', async ({
     await stopServer(page, 'Community Realm', 'community-realm');
     await page.getByRole('link', { name: 'Edit Community Realm' }).click();
     await page.locator('[data-test="new-share-link"]').click();
+    // It asks first (#6746), and "Keep it" keeps it.
+    const question = page.getByRole('dialog', {
+        name: 'Replace the share link of Community Realm?',
+    });
+    await question.getByRole('button', { name: 'Keep it' }).click();
+    await expect(question).toBeHidden();
+    await expect(page.locator('[data-test="share-url"]')).toHaveText(shareUrl!);
+    await page.locator('[data-test="new-share-link"]').click();
+    await question.getByRole('button', { name: 'Replace link' }).click();
+    await expect(question).toBeHidden();
     await expect(
         page.getByText('New link made. The old one no longer works.'),
     ).toBeVisible();
@@ -297,7 +307,128 @@ test('a link-only server opens and starts only through its share link', async ({
     expect(newUrl).not.toBe(shareUrl);
     expect((await guest.request.get(shareUrl!)).status()).toBe(404);
     expect((await guest.request.get(newUrl!)).status()).toBe(200);
+
+    // Leaving Link only says that it ends the link, before saving.
+    const ends = page.locator('[data-test="share-link-ends"]');
+    await expect(ends).toHaveCount(0);
+    await page.getByLabel('Visibility').selectOption('private');
+    await expect(ends).toHaveText(
+        'Its share link stops working when you save. Link only later makes a new one.',
+    );
+    await page.getByLabel('Visibility').selectOption('link');
+    await expect(ends).toHaveCount(0);
     await guestContext.close();
+});
+
+/** No control of the row is cut off or needs a sideways swipe. */
+async function expectRowFits(page: Page, row: Locator): Promise<void> {
+    const width = page.viewportSize()!.width;
+
+    for (const control of await row
+        .locator('a:visible, button:visible')
+        .all()) {
+        const box = (await control.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+
+    expect(
+        await row
+            .locator('xpath=ancestor::table/..')
+            .evaluate((box) => box.scrollWidth - box.clientWidth),
+    ).toBeLessThanOrEqual(0);
+}
+
+test('the admin lists fit a phone, and say what runs now', async ({ page }) => {
+    // #6739, #6744.
+    await logIn(page, 'form-lists-admin@example.com');
+    await ensureWorldStorage(page);
+    await createServer(page, 'Pocket Realm', 'pocket-realm', 'public');
+    const row = page.locator('[data-test="server-row-pocket-realm"]');
+    const now = page.locator('[data-test="running-now"]');
+    await expect(now).toHaveText(/^0 of \d+ running\.$/);
+
+    await page.goto('/dashboard');
+    await page.getByRole('button', { name: 'Start Pocket Realm' }).click();
+    await expect(
+        page
+            .locator('[data-test="server-pocket-realm"]')
+            .locator('[data-test="server-status"]'),
+    ).toHaveText('Online', { timeout: 20_000 });
+
+    await page.goto('/admin/servers');
+    await expect(now).toHaveText(
+        /^1 of \d+ running, about €0\.010 an hour including VAT\.$/,
+    );
+    await expect(row.locator('[data-test="server-run"]')).toHaveText(
+        /^since .*\d+:\d\d.*, started by Finn Lists$/,
+    );
+
+    for (const width of [390, 767, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(
+            row.getByRole('button', { name: 'Stop Pocket Realm' }),
+        ).toBeVisible();
+        await expectRowFits(page, row);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await stopServer(page, 'Pocket Realm', 'pocket-realm');
+    await expect(
+        row.getByRole('button', { name: 'Delete Pocket Realm' }),
+    ).toBeVisible();
+    await expectRowFits(page, row);
+    await row.getByRole('link', { name: 'Pocket Realm', exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\/servers\/pocket-realm\/edit/);
+
+    await page.goto('/admin/users');
+    const user = page.locator(
+        '[data-test="user-row-form-lists-admin@example.com"]',
+    );
+    for (const width of [390, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(
+            user.getByRole('link', { name: 'Edit Finn Lists' }),
+        ).toBeVisible();
+        await expectRowFits(page, user);
+    }
+    await user.getByRole('link', { name: 'Finn Lists', exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\/users\/\d+\/edit/);
+});
+
+test('a new server without the EULA says so and does not start', async ({
+    page,
+}) => {
+    // #6749: it would make a VPS that can't run Minecraft.
+    await logIn(page, 'form-eula-admin@example.com');
+    await ensureWorldStorage(page);
+    await page.goto('/admin/servers/create');
+    await page.getByLabel('Name').fill('Unticked Box');
+    await page.getByLabel('Slug').fill('unticked-box');
+    const box = page.getByLabel('I accept the Minecraft EULA for this server');
+    const missing = page.locator('[data-test="eula-missing"]');
+    await expect(page.getByLabel('Software')).toHaveValue('vanilla');
+    await expect(missing).toContainText('Needed before the first start');
+    await box.check();
+    await expect(missing).toHaveCount(0);
+    await box.uncheck();
+    await page.getByLabel('Software').selectOption('custom');
+    await expect(missing).toHaveCount(0);
+    await page.getByLabel('Software').selectOption('vanilla');
+    await page.locator('[data-test="save-server"]').click();
+    await expect(page.getByText('Created Unticked Box.')).toBeVisible();
+
+    await page.goto('/dashboard');
+    const card = page.locator('[data-test="server-unticked-box"]');
+    await expect(
+        card.getByRole('button', { name: 'Start Unticked Box' }),
+    ).toBeDisabled();
+    await expect(card.locator('[data-test="start-blocked"]')).toContainText(
+        'accept the Minecraft EULA first, under Software on its edit page',
+    );
+    await expect(card.locator('[data-test="server-status"]')).toHaveText(
+        'Stopped',
+    );
 });
 
 test('the player who started a server stops it from the dashboard', async ({

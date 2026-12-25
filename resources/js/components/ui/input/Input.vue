@@ -13,6 +13,16 @@ const emits = defineEmits<{
   (e: "update:modelValue", payload: string | number): void
 }>()
 
+// A focused number field changes with the mouse wheel in Chrome (#6762): let go of it, so
+// the page scrolls and the number stays.
+function keepNumber(event: WheelEvent): void {
+  const input = event.target as HTMLInputElement
+
+  if (input.type === "number") {
+    input.blur()
+  }
+}
+
 const modelValue = useVModel(props, "modelValue", emits, {
   passive: true,
   defaultValue: props.defaultValue,
@@ -23,6 +33,7 @@ const modelValue = useVModel(props, "modelValue", emits, {
   <input
     v-model="modelValue"
     data-slot="input"
+    @wheel.passive="keepNumber"
     :class="cn(
       'file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-secondary/30 border-input h-9 w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
       'focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]',

@@ -45,6 +45,15 @@ class StartRefused extends RuntimeException
         return new self("Servers can't start until world storage is set up (an admin does that in Admin → World storage), because the world couldn't be saved when it stops.");
     }
 
+    public static function eulaNotAccepted(string $name, ?User $viewer): self
+    {
+        if ($viewer?->isAdmin() !== true) {
+            return new self("{$name} can't be started yet: an admin has to accept the Minecraft EULA first.");
+        }
+
+        return new self("{$name} can't start yet: accept the Minecraft EULA first, under Software on its edit page.");
+    }
+
     public static function busy(): self
     {
         return new self('Another server is starting right now. Try again in a few seconds.');

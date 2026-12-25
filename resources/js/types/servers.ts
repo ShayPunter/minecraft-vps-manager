@@ -94,6 +94,16 @@ export type ServerSummary = {
     can_force_delete: boolean;
 };
 
+/** App\Servers\RunningNow (#6744), admins only. */
+export type RunningNow = {
+    count: number;
+    /** EUR an hour, VAT included, of the VPSes whose price is known; null when none is. */
+    hourly: number | null;
+    unpriced: number;
+    /** By server id. PHP sends an empty map as []. */
+    runs: Record<number, { since: string | null; by: string | null }> | [];
+};
+
 export type ServerTypePrice = {
     hourly: string;
     monthly: string;

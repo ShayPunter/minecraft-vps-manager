@@ -8,6 +8,7 @@ use App\Enums\RunStatus;
 use App\Enums\Visibility;
 use App\Models\Server;
 use App\Models\User;
+use App\Models\WorldStorageSetting;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerLauncher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -94,6 +95,19 @@ class AdminServerTest extends TestCase
             ['server_type' => 'cx33', 'location' => 'fsn1'],
             $this->app->make(ServerCatalog::class)->defaults(),
         );
+    }
+
+    public function test_the_list_and_the_new_server_page_say_when_world_storage_is_missing(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->get('/admin/servers')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', null));
+        $this->actingAs($admin)->get('/admin/servers/create')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', null));
+
+        WorldStorageSetting::query()->delete();
+        config(['world_storage.env' => []]);
+        $problem = "World storage isn't set up yet: fill it in under Admin → World storage.";
+        $this->actingAs($admin)->get('/admin/servers')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', $problem));
+        $this->actingAs($admin)->get('/admin/servers/create')->assertInertia(fn (AssertableInertia $page) => $page->where('storageProblem', $problem));
     }
 
     public function test_an_admin_creates_a_server(): void
@@ -194,6 +208,26 @@ class AdminServerTest extends TestCase
             ->assertRedirect('/admin/servers');
 
         $this->assertSame('Vanilla 1.21', $server->refresh()->name);
+    }
+
+    public function test_saving_says_what_applies_now_and_what_waits(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $server = Server::factory()->create([...$this->valid(['slug' => 'vanilla', 'name' => 'Vanilla']), 'icon_url' => null, 'software' => 'custom']);
+
+        // Stopped: nothing waits, so nothing is said about it.
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'vanilla', 'name' => 'Vanilla', 'idle_minutes' => '30', 'server_type' => 'cx43']))
+            ->assertInertiaFlash('toast.message', 'Saved Vanilla.');
+
+        $this->app->make(ServerLauncher::class)->start($server->refresh(), $admin, null);
+
+        // Running (#6750): the watchdog reads the idle time live, the VPS stays what it is.
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'vanilla', 'name' => 'Vanilla', 'idle_minutes' => '45', 'visibility' => 'private', 'whitelist_players' => 'Steve']))
+            ->assertInertiaFlash('toast.message', 'Saved Vanilla. Applied now: visibility, idle time. From the next start: server type, whitelist.');
+
+        // Nothing changed.
+        $this->actingAs($admin)->put('/admin/servers/vanilla', $this->valid(['slug' => 'vanilla', 'name' => 'Vanilla', 'idle_minutes' => '45', 'visibility' => 'private', 'whitelist_players' => 'Steve']))
+            ->assertInertiaFlash('toast.message', 'Saved Vanilla.');
     }
 
     public function test_a_save_stays_on_the_page_while_a_file_is_open(): void

@@ -111,8 +111,27 @@ const versionLocked = computed(
         props.server.software === chosen.value,
 );
 
+// What was picked or typed for each software stays while the page is open (#6762), so a look
+// at another one doesn't lose it.
+const pickedVersions: Partial<Record<SoftwareValue, string>> = {};
+const packUrl = ref(props.server?.pack_url ?? '');
+const startCommand = ref(props.server?.start_command ?? './run.sh');
+const javaVersion = ref(props.server?.java_version ?? 21);
+
+function pickVersion(version: string): void {
+    minecraftVersion.value = version;
+    pickedVersions[chosen.value] = version;
+}
+
 function chooseSoftware(value: SoftwareValue): void {
     chosen.value = value;
+    const picked = pickedVersions[value];
+
+    if (picked && versionsHere.value.includes(picked)) {
+        minecraftVersion.value = picked;
+
+        return;
+    }
 
     if (!versionsHere.value.includes(minecraftVersion.value)) {
         minecraftVersion.value = versionsHere.value[0] ?? '';
@@ -197,6 +216,13 @@ const guestStartsText = computed((): string | null => {
 // In the script, not a template attribute: vue-tsc 3.3.13 misreads "https://" there.
 const eulaUrl = 'https://aka.ms/MinecraftEULA';
 
+// Everything the app installs itself needs it before the first start (#6749): Start refuses
+// without it, as App\Models\Server::needsEula() does.
+const eula = ref(!!props.server?.eula_accepted_at);
+const eulaMissing = computed(
+    () => !eula.value && chosen.value !== 'custom' && !keepsWorld.value,
+);
+
 const eulaAcceptedOn = computed(() =>
     props.server?.eula_accepted_at
         ? new Date(props.server.eula_accepted_at).toLocaleDateString()
@@ -238,15 +264,58 @@ const groupsHere = computed(() => {
     return [...groups].map(([name, types]) => ({ name, types }));
 });
 
-// The type the list really has selected: the chosen one if it's offered here, else the
-// first option (what the browser shows).
-const typeHere = computed((): string => {
-    const all = groupsHere.value.flatMap((group) => group.types);
+// An existing server whose type has since been retired here keeps it until edited.
+const currentTypeRetired = computed(
+    () =>
+        props.server !== undefined &&
+        serverType !== '' &&
+        props.catalog.types.length > 0 &&
+        !groupsHere.value.some((group) =>
+            group.types.some((type) => type.name === serverType),
+        ),
+);
 
-    return all.some((type) => type.name === chosenType.value)
-        ? chosenType.value
-        : (all[0]?.name ?? chosenType.value);
+// The type the list has selected: the chosen one if it's offered here, else the saved or
+// default one, else the cheapest. The choice is remembered, so going back to a location that
+// sells it brings it back.
+const typeHere = computed({
+    get: (): string => {
+        const all = groupsHere.value
+            .flatMap((group) => group.types)
+            .map((type) => type.name);
+
+        if (currentTypeRetired.value) {
+            all.push(serverType);
+        }
+
+        return (
+            [chosenType.value, serverType].find((name) => all.includes(name)) ??
+            all[0] ??
+            chosenType.value
+        );
+    },
+    set: (name: string) => (chosenType.value = name),
 });
+const priceHere = computed(
+    () =>
+        props.catalog.types.find((type) => type.name === typeHere.value)
+            ?.prices[location.value],
+);
+
+function typeLabel(name: string): string {
+    return (
+        props.catalog.types
+            .find((type) => type.name === name)
+            ?.label.split(' · ')[0] ?? name
+    );
+}
+
+// The location changed the type (#6762): say so, or the wrong size slips through.
+const typeSwap = computed((): string | null =>
+    props.catalog.types.length === 0 || typeHere.value === chosenType.value
+        ? null
+        : `${typeLabel(chosenType.value)} isn't sold in ${locationLabel.value.split(',')[0]}. Now ${typeLabel(typeHere.value)}.`,
+);
 
 // Fallback locations (Shay, Nov 29): every other location, in the provider's order, and
 // whether the selected type is sold there. Ticked ones are tried in this order.
@@ -272,17 +341,6 @@ function toggleFallback(name: string, on: boolean): void {
         ? [...fallbacks.value.filter((n) => n !== name), name]
         : fallbacks.value.filter((n) => n !== name);
 }
-
-// An existing server whose type has since been retired here keeps it until edited.
-const currentTypeRetired = computed(
-    () =>
-        props.server !== undefined &&
-        serverType !== '' &&
-        props.catalog.types.length > 0 &&
-        !groupsHere.value.some((group) =>
-            group.types.some((type) => type.name === serverType),
-        ),
-);
 </script>
 
 <template>
@@ -366,6 +424,15 @@ const currentTypeRetired = computed(
                     visibilityOptions.find((o) => o.value === visibility)
                         ?.description
                 }}
+            </p>
+            <p
+                v-if="server?.visibility === 'link' && visibility !== 'link'"
+                class="text-sm text-amber-700 dark:text-amber-400"
+                role="status"
+                data-test="share-link-ends"
+            >
+                Its share link stops working when you save. Link only later
+                makes a new one.
             </p>
             <p
                 v-if="guestStartsText"
@@ -489,13 +556,11 @@ const currentTypeRetired = computed(
             <select
                 v-if="catalog.types.length > 0"
                 id="server_type"
+                v-model="typeHere"
                 name="server_type"
                 :class="selectClass"
-                @change="
-                    chosenType = ($event.target as HTMLSelectElement).value
-                "
             >
-                <option v-if="currentTypeRetired" :value="serverType" selected>
+                <option v-if="currentTypeRetired" :value="serverType">
                     {{ serverType }} (can't be ordered here)
                 </option>
                 <optgroup
@@ -507,7 +572,6 @@ const currentTypeRetired = computed(
                         v-for="option in group.types"
                         :key="option.name"
                         :value="option.name"
-                        :selected="option.name === serverType"
                     >
                         {{ option.label }} ·
                         {{ option.prices[location].hourly }} ·
@@ -523,16 +587,29 @@ const currentTypeRetired = computed(
                 required
             />
             <p
-                v-if="currentTypeRetired"
+                v-if="currentTypeRetired && typeHere === serverType"
                 class="text-sm text-destructive"
                 data-test="type-retired"
             >
                 {{ serverType }} can't be ordered in this location any more.
                 Pick another type before saving.
             </p>
-            <p class="text-sm text-muted-foreground">
-                Billed by the hour, only while the server runs.
-            </p>
+            <div class="grid gap-2 text-sm" role="status">
+                <p
+                    v-if="typeSwap"
+                    class="text-amber-700 dark:text-amber-400"
+                    data-test="type-swap"
+                >
+                    {{ typeSwap }}
+                </p>
+                <p class="text-muted-foreground" data-test="type-price">
+                    <template v-if="priceHere"
+                        >{{ priceHere.hourly }} or {{ priceHere.monthly }},
+                        including VAT.
+                    </template>
+                    Billed by the hour, only while the server runs.
+                </p>
+            </div>
             <InputError :message="errors.server_type" />
         </div>
 
@@ -691,8 +768,7 @@ const currentTypeRetired = computed(
                 name="minecraft_version"
                 :class="selectClass"
                 @change="
-                    minecraftVersion = ($event.target as HTMLSelectElement)
-                        .value
+                    pickVersion(($event.target as HTMLSelectElement).value)
                 "
             >
                 <option
@@ -761,7 +837,7 @@ const currentTypeRetired = computed(
                 id="pack_url"
                 name="pack_url"
                 type="url"
-                :default-value="server?.pack_url ?? ''"
+                v-model="packUrl"
                 :placeholder="packUrlPlaceholder"
                 required
                 autocomplete="off"
@@ -775,14 +851,16 @@ const currentTypeRetired = computed(
             <InputError :message="errors.pack_url" />
         </div>
 
-        <ModrinthPicker
-            v-if="chosen === 'modrinth'"
-            :project-id="server?.modrinth_project_id"
-            :version-id="server?.modrinth_version_id"
-            :title="server?.modrinth_title"
-            :errors="errors"
-            :select-class="selectClass"
-        />
+        <KeepAlive>
+            <ModrinthPicker
+                v-if="chosen === 'modrinth'"
+                :project-id="server?.modrinth_project_id"
+                :version-id="server?.modrinth_version_id"
+                :title="server?.modrinth_title"
+                :errors="errors"
+                :select-class="selectClass"
+            />
+        </KeepAlive>
 
         <p
             v-if="isPack"
@@ -809,7 +887,7 @@ const currentTypeRetired = computed(
             <Input
                 id="start_command"
                 name="start_command"
-                :default-value="server?.start_command ?? './run.sh'"
+                v-model="startCommand"
                 required
                 autocomplete="off"
                 class="font-mono"
@@ -825,12 +903,16 @@ const currentTypeRetired = computed(
             class="grid gap-2"
         >
             <Label for="java_version">Java version</Label>
-            <select id="java_version" name="java_version" :class="selectClass">
+            <select
+                id="java_version"
+                v-model="javaVersion"
+                name="java_version"
+                :class="selectClass"
+            >
                 <option
                     v-for="version in javaVersions"
                     :key="version"
                     :value="version"
-                    :selected="version === (server?.java_version ?? 21)"
                 >
                     Java {{ version }}
                 </option>
@@ -842,16 +924,26 @@ const currentTypeRetired = computed(
             <div class="flex items-center gap-2">
                 <input
                     id="eula"
+                    v-model="eula"
                     type="checkbox"
                     name="eula"
                     value="1"
-                    :checked="!!server?.eula_accepted_at"
+                    :aria-describedby="eulaMissing ? 'eula-missing' : undefined"
                     class="size-4"
                 />
                 <Label for="eula"
                     >I accept the Minecraft EULA for this server</Label
                 >
             </div>
+            <p
+                v-if="eulaMissing"
+                id="eula-missing"
+                class="text-sm text-amber-700 dark:text-amber-400"
+                data-test="eula-missing"
+            >
+                Needed before the first start: until you tick this, the server
+                can be saved but not started.
+            </p>
             <p class="text-sm text-muted-foreground" data-test="eula-hint">
                 Minecraft won't start until its EULA is accepted. Ticked, every
                 start writes eula.txt with eula=true. Read it at

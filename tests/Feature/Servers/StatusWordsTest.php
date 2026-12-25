@@ -307,7 +307,7 @@ class StatusWordsTest extends TestCase
 
     public function test_a_modpacks_first_start_and_a_failed_one_are_marked(): void
     {
-        $pack = Server::factory()->public()->create(['name' => 'Big Pack', 'slug' => 'big-pack', 'software' => 'modrinth', 'modrinth_title' => 'Cobble Pack']);
+        $pack = Server::factory()->public()->create(['name' => 'Big Pack', 'slug' => 'big-pack', 'eula_accepted_at' => now(), 'software' => 'modrinth', 'modrinth_title' => 'Cobble Pack']);
         $this->assertTrue($this->card($pack)['installs_pack']);
         $this->assertFalse($this->card($pack)['start_failed']);
         $this->assertFalse($this->card(Server::factory()->create(['software' => 'paper']))['installs_pack']);

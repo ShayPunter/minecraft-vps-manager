@@ -15,6 +15,8 @@ use App\Models\ServerFileChange;
 use App\Models\WorldArchive;
 use App\Servers\FileManager;
 use App\Servers\GuestStarts;
+use App\Servers\RunningNow;
+use App\Servers\SavedSettings;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
 use App\Servers\ServerLauncher;
@@ -42,18 +44,22 @@ use Throwable;
  */
 class ServerController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, WorldStorage $storage, RunningNow $running): Response
     {
         return Inertia::render('admin/servers/Index', [
+            'storageProblem' => $this->storageProblem($storage),
             'servers' => ServerPresenter::list(Server::query(), $request->user()),
+            // Polled with the servers.
+            'running' => fn (): array => $running->props(),
             'maxRunning' => (int) config('minecraft.max_running'),
             'keepDeletedDays' => DeletedWorlds::days(),
         ]);
     }
 
-    public function create(ServerCatalog $catalog): Response
+    public function create(ServerCatalog $catalog, WorldStorage $storage): Response
     {
         return Inertia::render('admin/servers/Create', [
+            'storageProblem' => $this->storageProblem($storage),
             'catalog' => $catalog->formOptions(),
             'javaVersions' => config('minecraft.java_versions'),
             'dnsDomain' => app(Dns::class)->saved()?->domain,
@@ -83,13 +89,6 @@ class ServerController extends Controller
         if ($request->hasHeader('X-Inertia-Partial-Data')) {
             $launcher->advanceSoon();
             $server->refresh();
-        }
-
-        try {
-            $storage->settings();
-            $storageProblem = null;
-        } catch (StorageUnavailable $e) {
-            $storageProblem = $e->getMessage();
         }
 
         return Inertia::render('admin/servers/Edit', [
@@ -136,7 +135,7 @@ class ServerController extends Controller
                         // What the server runs once it's the current world again; null = as now.
                         'software' => $archive->settings['label'] ?? null,
                     ])->all(),
-                'storageProblem' => $storageProblem,
+                'storageProblem' => $this->storageProblem($storage),
                 'running' => $server->activeRun()->exists(),
                 'fileChanges' => ServerFileChange::query()->where('server_id', $server->id)->count(),
                 'uploadMaxMb' => (int) config('world_storage.upload_max_mb'),
@@ -159,6 +158,7 @@ class ServerController extends Controller
     {
         // Asked now: afterwards the server has no saved world.
         $startsOver = $request->startsOver();
+        $saved = SavedSettings::watch($server);
 
         if ($startsOver) {
             try {
@@ -179,7 +179,7 @@ class ServerController extends Controller
         $this->recordEula($request, $server);
         $this->syncWakerRecord($server);
 
-        $message = "Saved {$server->name}. Changes apply from the next start.";
+        $message = "Saved {$server->name}.{$saved->summary()}";
         $change = $request->softwareChange();
 
         if ($startsOver) {
@@ -195,7 +195,7 @@ class ServerController extends Controller
                 throw ValidationException::withMessages(['minecraft_version' => $e->getMessage()]);
             }
 
-            $message = "Saved {$server->name}. The next start changes it from {$from} to {$server->updatingLabel()}, and keeps the world from before.";
+            $message .= " The next start changes it from {$from} to {$server->updatingLabel()}, and keeps the world from before.";
         }
 
         // The file manager on the same page has text that isn't saved (#6736): leaving would drop it.
@@ -253,6 +253,18 @@ class ServerController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'New link made. The old one no longer works.']);
 
         return back();
+    }
+
+    /** Why no server can start yet (#5288, #6749): shown before anyone presses Start. */
+    private function storageProblem(WorldStorage $storage): ?string
+    {
+        try {
+            $storage->settings();
+
+            return null;
+        } catch (StorageUnavailable $e) {
+            return $e->getMessage();
+        }
     }
 
     /**

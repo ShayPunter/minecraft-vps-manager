@@ -38,6 +38,10 @@ class StartLimits
             return ['reason' => StartRefused::noWorldStorage($this->viewer)->getMessage(), 'login' => false];
         }
 
+        if ($server->needsEula()) {
+            return ['reason' => StartRefused::eulaNotAccepted($server->name, $this->viewer)->getMessage(), 'login' => false];
+        }
+
         $cap = (int) config('minecraft.max_running');
         $this->active ??= ServerRun::query()->active()->count();
 

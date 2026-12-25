@@ -35,3 +35,7 @@ export function formatSize(bytes: number): string {
 
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+/** A Delete in a list (#6739), with the ghost button: solid red is for the confirmation. */
+export const quietDelete =
+    'text-red-700 hover:text-red-700 dark:text-red-400 dark:hover:text-red-400';

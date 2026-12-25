@@ -53,6 +53,8 @@ export async function serverWithWorld(
     await page.getByLabel('Name').fill(name);
     await page.getByLabel('Slug').fill(slug);
     await page.getByLabel('Minecraft version').selectOption('1.21.11');
+    // A first start needs it (#6749).
+    await page.getByLabel('I accept the Minecraft EULA').check();
     await page.locator('[data-test="save-server"]').click();
     await expect(page.getByText(`Created ${name}.`)).toBeVisible();
     await startAndStop(page, name, slug);

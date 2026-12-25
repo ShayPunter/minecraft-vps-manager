@@ -89,13 +89,10 @@ test('an admin edits a pack server.properties, whitelist and user_jvm_args.txt',
     await expect(whitelistWarning).toContainText(
         'Whitelist is off, so anyone can join',
     );
-    await openSection(page, 'properties');
+    // The switch is right above the list (#6762).
     await page.getByLabel('Whitelist', { exact: true }).selectOption('true');
-    await openSection(page, 'players');
     await expect(whitelistWarning).toBeHidden();
-    await openSection(page, 'properties');
     await page.getByLabel('Whitelist', { exact: true }).selectOption('');
-    await openSection(page, 'players');
     await expect(whitelistWarning).toBeVisible();
     await page.getByLabel('Whitelisted players').fill('');
     await expect(whitelistWarning).toBeHidden();
@@ -104,7 +101,9 @@ test('an admin edits a pack server.properties, whitelist and user_jvm_args.txt',
     // with the error and marks it in the menu.
     await openSection(page, 'properties');
     await page.getByLabel('MOTD').fill('Friends only');
+    await openSection(page, 'players');
     await page.getByLabel('Whitelist', { exact: true }).selectOption('true');
+    await openSection(page, 'properties');
     await page.locator('[data-test="save-server"]').click();
     await expect(
         page.getByText(
@@ -146,6 +145,7 @@ test('an admin edits a pack server.properties, whitelist and user_jvm_args.txt',
     await page.goto('/admin/servers/pack-config/edit');
     await openSection(page, 'properties');
     await expect(page.getByLabel('MOTD')).toHaveValue('Friends only');
+    await openSection(page, 'players');
     await expect(page.getByLabel('Whitelist', { exact: true })).toHaveValue(
         'true',
     );

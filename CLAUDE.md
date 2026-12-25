@@ -232,6 +232,10 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   `<optgroup>`s, cheapest first. The cache key is versioned (`mvm:catalog:v2`): bump it when
   `ServerType`'s fields change, or the cached arrays no longer fit the constructor.
   E2E's `server-types.spec` signs in as `catalog-admin@example.com` (Fortify's login limit).
+- Admin → Servers (#6744): `RunningNow` sends the count, the hourly sum and who started each run (admins only, polled).
+  `server_runs.server_type` is what the VPS was made with, since the form's type is for the next start.
+  `ServerCatalog::hourlyPrice()` never waits for Hetzner: an expired list reloads after the answer, and until then the
+  last one's prices are used. The two admin lists are tables from `lg` up and cards below it, one markup (#6739).
 - The welcome page has no app layout, so it mounts its own `<Toaster />`.
 - Server edit page sections (Shay, Nov 28: "hard to navigate"): a side menu like Settings
   (General, Machine, Software, Address, server.properties, Players, Start files (key
@@ -242,7 +246,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   or upload comes back to it; a failed save opens the first section with an error
   (`fieldSections` in Edit.vue: add new fields there) and dots it in the menu. Both server forms are
   `novalidate` (a browser can't show its message in a hidden section, #6732): `lib/formErrors.ts` focuses
-  the first field with an error, found by its `name`. Uploads are
+  the first field with an error, found by its `name`. When a saved
+  change counts (#6750): `SavedSettings` words the save message, `applies` in Edit.vue's `sections` says it per
+  section; a new setting goes in both. Uploads are
   one button: it opens the file picker and picking a file starts the upload. E2E:
   `openSection(page, key)` and `uploadZip(page, file, scope?)` in `fixtures.ts` (a hidden
   field can't be filled, so open its section first).
@@ -545,7 +551,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
 - EULA (#5367, from #5351's criteria): `servers.eula_accepted_at/by`, the "I accept the
   Minecraft EULA for this server" box in the server form (ticking again keeps the first
   acceptance, unticking clears it). Ticked, prepare.sh writes `eula.txt` with `eula=true`
-  before every start; unticked, it leaves the folder's own eula.txt alone. prepare.sh also
+  before every start; unticked, it leaves the folder's own eula.txt alone. `Server::needsEula()` (#6749) makes
+  Start refuse a first start of anything the app installs without it, before a VPS exists; custom servers,
+  any saved or uploaded world and an eula.txt waiting in the file manager pass. prepare.sh also
   `chmod 0755`s top-level `*.sh` files, since the default start command is `./run.sh` and zips
   made on Windows lose the executable bit.
 - Software installs (#5351, `App\Minecraft`): `servers.software` (`Software` enum: custom,

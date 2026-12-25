@@ -254,8 +254,9 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
-        // server-form.spec (#6732, #6748): one admin per test, for Fortify's login limit.
-        foreach (['errors', 'create'] as $name) {
+        // server-form.spec (#6732, #6748, #6750, #6762), a-first-visit.spec and servers.spec's EULA and
+        // list tests (#6749, #6739): one admin per test, for Fortify's login limit.
+        foreach (['errors', 'create', 'choices', 'first', 'eula', 'lists'] as $name) {
             User::factory()->admin()->create([
                 'name' => 'Finn '.ucfirst($name),
                 'email' => "form-{$name}-admin@example.com",

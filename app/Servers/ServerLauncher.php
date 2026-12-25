@@ -93,6 +93,11 @@ class ServerLauncher
             throw StartRefused::noWorldStorage($user);
         }
 
+        // Minecraft would stop at once, after a VPS was made and paid for (#6749).
+        if ($server->needsEula()) {
+            throw StartRefused::eulaNotAccepted($server->name, $user);
+        }
+
         try {
             $run = Cache::lock('mvm:start', 15)->block(5, fn (): ServerRun => DB::transaction(function () use ($server, $user, $ip, $byJoin, $maintenance): ServerRun {
                 if ($server->activeRun()->exists()) {
@@ -250,6 +255,7 @@ class ServerLauncher
 
         $run->provider_server_id = $vps->id;
         $run->location = $madeIn;
+        $run->server_type = $server->server_type;
         $run->ipv4 = $vps->ipv4;
         $run->status = RunStatus::Booting;
         $run->checked_at = now();
