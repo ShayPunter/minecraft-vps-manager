@@ -236,6 +236,15 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
+
+        // status.spec (#6733, #6734): one admin per test, for the limits on logins and starts.
+        foreach (['checks', 'start', 'stop', 'words', 'share', 'wait', 'notice', 'layout'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Stat '.ucfirst($name),
+                'email' => "status-{$name}-admin@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

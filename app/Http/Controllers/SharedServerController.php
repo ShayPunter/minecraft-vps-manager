@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Server;
 use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
+use App\Servers\Whitelists;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -27,7 +28,7 @@ class SharedServerController extends Controller
         $server->load(['activeRun', 'latestRun']);
 
         $response = Inertia::render('Shared', [
-            'server' => ServerPresenter::one($server, $request->user()),
+            'server' => ServerPresenter::one($server, $request->user(), whitelist: Whitelists::on(collect([$server]))[$server->id]),
             'token' => $token,
         ])->toResponse($request);
 
@@ -41,6 +42,18 @@ class SharedServerController extends Controller
     public function start(Request $request, string $token, ServerLauncher $launcher): RedirectResponse
     {
         return ServerStartController::launch($request, $this->find($token), $launcher);
+    }
+
+    /**
+     * "Log in" on the share page (#6742): the login page, which then comes back to this server.
+     * The link stays in the session, not in the login page's address.
+     */
+    public function login(string $token): RedirectResponse
+    {
+        $this->find($token);
+        redirect()->setIntendedUrl(route('share.show', $token));
+
+        return to_route('login')->withHeaders(['Referrer-Policy' => 'no-referrer']);
     }
 
     private function find(string $token): Server

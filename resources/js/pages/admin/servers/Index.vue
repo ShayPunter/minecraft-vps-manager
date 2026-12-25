@@ -4,8 +4,10 @@ import ServerController from '@/actions/App/Http/Controllers/Admin/ServerControl
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import CopyAddress from '@/components/CopyAddress.vue';
 import Heading from '@/components/Heading.vue';
-import IdleStopNote from '@/components/IdleStopNote.vue';
-import { Badge } from '@/components/ui/badge';
+import ServerStatusBadge from '@/components/ServerStatusBadge.vue';
+import ServerStatusLine from '@/components/ServerStatusLine.vue';
+import StaleNote from '@/components/StaleNote.vue';
+import StopServerButton from '@/components/StopServerButton.vue';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -17,6 +19,7 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '@/components/ui/dialog';
+import { useStableOrder } from '@/composables/useStableOrder';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { create, edit, index } from '@/routes/admin/servers';
 import type { ServerSummary } from '@/types/servers';
@@ -34,7 +37,11 @@ defineOptions({
     },
 });
 
-useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
+const ordered = useStableOrder(() => props.servers);
+const staleSince = useStatusPoll(
+    () => props.servers.map((server) => server.status),
+    ['servers'],
+);
 </script>
 
 <template>
@@ -50,6 +57,8 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                 <Link :href="create()">New server</Link>
             </Button>
         </div>
+
+        <StaleNote :since="staleSince" />
 
         <div
             v-if="servers.length === 0"
@@ -75,7 +84,7 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                 </thead>
                 <tbody>
                     <tr
-                        v-for="server in servers"
+                        v-for="server in ordered"
                         :key="server.id"
                         class="border-b last:border-0"
                         :data-test="`server-row-${server.slug}`"
@@ -96,14 +105,7 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                             }}
                         </td>
                         <td class="px-4 py-2">
-                            <Badge
-                                :variant="
-                                    server.status === 'online'
-                                        ? 'default'
-                                        : 'secondary'
-                                "
-                                >{{ server.status_label }}</Badge
-                            >
+                            <ServerStatusBadge :server="server" />
                             <span
                                 v-if="server.address"
                                 class="ml-2 font-mono text-xs"
@@ -115,20 +117,10 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                 :server-name="server.name"
                                 class="ml-1"
                             />
-                            <p
-                                v-if="server.status === 'online'"
-                                class="mt-1 text-xs text-muted-foreground"
-                                data-test="server-idle"
-                            >
-                                <IdleStopNote :server="server" />
-                            </p>
-                            <p
-                                v-if="server.error"
-                                class="mt-1 max-w-md text-xs text-destructive"
-                                data-test="server-error"
-                            >
-                                {{ server.error_label }}: {{ server.error }}
-                            </p>
+                            <ServerStatusLine
+                                :server="server"
+                                class="mt-1 max-w-md"
+                            />
                         </td>
                         <td class="px-4 py-2">
                             <div class="flex justify-end gap-2">
@@ -148,27 +140,11 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                         >Log</Link
                                     >
                                 </Button>
-                                <Form
+                                <StopServerButton
                                     v-if="server.can_stop"
-                                    v-bind="
-                                        ServerController.stop.form(server.slug)
-                                    "
-                                    :options="{ preserveScroll: true }"
-                                    v-slot="{ processing }"
-                                >
-                                    <Button
-                                        type="submit"
-                                        variant="outline"
-                                        size="sm"
-                                        :disabled="processing"
-                                        :aria-label="`Stop ${server.name}`"
-                                        >{{
-                                            server.status === 'stop_failed'
-                                                ? 'Retry stop'
-                                                : 'Stop'
-                                        }}</Button
-                                    >
-                                </Form>
+                                    :server="server"
+                                    admin
+                                />
                                 <Dialog v-if="server.can_force_delete">
                                     <DialogTrigger as-child>
                                         <Button

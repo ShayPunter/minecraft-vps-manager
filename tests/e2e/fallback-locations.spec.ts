@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, logIn, openSection, test } from './fixtures';
+import { expect, logIn, openSection, pressStop, test } from './fixtures';
 
 // Fallback locations (Shay, Nov 29): when Hetzner has no room for the type in a server's
 // location, the start tries the ticked fallbacks in order. The fake provider has no room in
@@ -78,6 +78,6 @@ test('a server whose location is full starts in its fallback', async ({
 
     await page.goto('/admin/servers');
     const row = page.locator('[data-test="server-row-full-nbg1"]');
-    await row.getByRole('button', { name: 'Stop Full Nuremberg' }).click();
+    await pressStop(row, 'Full Nuremberg');
     await expect(row).toContainText('Stopped');
 });

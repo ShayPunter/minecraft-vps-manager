@@ -2,7 +2,10 @@
 import { Head, Link } from '@inertiajs/vue3';
 import AppLogoIcon from '@/components/AppLogoIcon.vue';
 import ServerCard from '@/components/ServerCard.vue';
+import StaleNote from '@/components/StaleNote.vue';
 import { Button } from '@/components/ui/button';
+import { useStableOrder } from '@/composables/useStableOrder';
+import { useStartedTitle } from '@/composables/useStartedTitle';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { Toaster } from '@/components/ui/sonner';
 import { dashboard, login } from '@/routes';
@@ -12,11 +15,19 @@ const props = defineProps<{
     servers: ServerSummary[];
 }>();
 
-useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
+const ordered = useStableOrder(() => props.servers);
+const title = useStartedTitle(
+    () => props.servers,
+    () => 'Minecraft servers',
+);
+const staleSince = useStatusPoll(
+    () => props.servers.map((server) => server.status),
+    ['servers'],
+);
 </script>
 
 <template>
-    <Head title="Minecraft servers" />
+    <Head :title="title" />
 
     <div
         class="flex min-h-screen flex-col items-center bg-background p-6 text-foreground lg:p-8"
@@ -41,7 +52,7 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                 <h1 class="text-3xl font-semibold tracking-tight">
                     Minecraft servers, on when you play
                 </h1>
-                <p class="text-muted-foreground">
+                <p class="max-w-prose text-muted-foreground">
                     Start a server below<template v-if="!$page.props.auth.user"
                         >, or log in for the private ones</template
                     >. It runs on its own cloud machine. It stops by itself when
@@ -53,9 +64,13 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                 <h2 id="servers-heading" class="text-lg font-medium">
                     Servers
                 </h2>
-                <ul v-if="servers.length > 0" class="grid gap-3 sm:grid-cols-2">
+                <StaleNote :since="staleSince" />
+                <ul
+                    v-if="servers.length > 0"
+                    class="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                >
                     <ServerCard
-                        v-for="server in servers"
+                        v-for="server in ordered"
                         :key="server.id"
                         :server="server"
                     />

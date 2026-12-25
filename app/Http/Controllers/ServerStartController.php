@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\Visibility;
 use App\Models\Server;
 use App\Models\User;
+use App\Servers\BootEstimate;
 use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
 use App\Servers\StartRefused;
@@ -59,8 +60,22 @@ class ServerStartController extends Controller
 
         Inertia::flash('toast', $failed !== null
             ? ['type' => 'error', 'message' => "{$server->name} couldn't start. {$failed}"]
-            : ['type' => 'success', 'message' => "Starting {$server->name}. It takes a few minutes."]);
+            : ['type' => 'success', 'message' => "Starting {$server->name}. ".self::howLong($server)]);
 
         return back();
+    }
+
+    /**
+     * The same time as the card says (#6743, BootEstimateNote).
+     */
+    private static function howLong(Server $server): string
+    {
+        $seconds = BootEstimate::typicalSeconds($server);
+
+        return match (true) {
+            $seconds !== null => 'Usually ready in about '.max(1, (int) round($seconds / 60)).' min.',
+            $server->software->isPack() && BootEstimate::installs($server) => 'The first start of a modpack can take up to an hour.',
+            default => 'It takes a few minutes.',
+        };
     }
 }
