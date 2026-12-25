@@ -740,6 +740,10 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   after checking the file on storage, and pins the one it leaves; a rollback does the same. Kept until the server is
   deleted. `has_level` false = no level.dat (a warning; zips are looked into with `ArchiveIndex`, null = not known).
   The page asks first (`ReplaceWorld.vue`; E2E: `confirmReplace(page)` after a second upload). E2E: `world-switch.spec`.
+- Deleting a kept world (#6842, `Archives::deleteKept()`): any world but the current one, never while a run is active, looked
+  up again under the `mvm:start` lock, which also claims it (`mvm:world-delete:<id>`) while storage deletes the file. Refused when another row has the same path, and the row only goes once storage says the
+  file is gone; a file that isn't found is a refusal too (storage may have been changed). `switchTo()` refuses a
+  claimed or deleted world.
 - Deleted servers' worlds (#6559, `App\WorldStorage\DeletedWorlds`, `deleted_worlds`): deleting a server with
   `delete_archives` ticked removes its older saves at once and keeps the current one (else the newest), plus worlds from
   before a start over, for `world_storage.keep_deleted_days` (30). The files never move. A row holds the server's settings

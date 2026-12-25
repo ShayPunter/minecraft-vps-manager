@@ -58,6 +58,16 @@ test('a server is updated on its next start, then now, and rolled back', async (
     await expect(page.locator('[data-test="archives"]')).toContainText(
         'before update to 26.3',
     );
+    // Deleting that one says what goes with it (#6842).
+    await page
+        .locator('[data-test="archives"] li')
+        .filter({ hasText: 'before update to 26.3' })
+        .getByRole('button', { name: /^Delete this world/ })
+        .click();
+    await expect(
+        page.locator('[data-test="delete-world-rollback"]'),
+    ).toContainText("that update can't be rolled back");
+    await page.getByRole('button', { name: 'Cancel' }).click();
     await openSection(page, 'software');
     await update.locator('[data-test="rollback"]').click();
     await expect(

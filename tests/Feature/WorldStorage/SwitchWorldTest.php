@@ -9,10 +9,14 @@ use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
 use App\Models\WorldArchive;
+use App\Models\WorldStorageSetting;
+use App\Servers\UpdateRefused;
 use App\Servers\VersionUpdates;
 use App\WorldStorage\Archives;
 use App\WorldStorage\WorldStorage;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Sleep;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia;
 
@@ -200,6 +204,176 @@ class SwitchWorldTest extends WorldStorageTestCase
         }
     }
 
+    private function deleteWorld(WorldArchive $archive, string $slug = 'survival'): TestResponse
+    {
+        return $this->actingAs($this->admin)->delete("/admin/servers/{$slug}/world/{$archive->id}");
+    }
+
+    private function assertNotDeleted(WorldArchive $archive, TestResponse $response, string $why): void
+    {
+        $response->assertSessionHasErrors('delete_world');
+        $this->assertStringContainsString($why, (string) session('errors')->first('delete_world'));
+        $this->assertNotNull($archive->fresh());
+    }
+
+    public function test_an_admin_deletes_a_kept_world_and_nothing_else(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $wrong = $this->upload();
+
+        $this->deleteWorld($played)->assertSessionHasNoErrors()
+            ->assertInertiaFlash('toast.message', "Deleted {$played->fileName()} for good.");
+
+        $this->assertNull($played->fresh());
+        $this->assertFalse($this->onStorage($played));
+        $this->assertSame($wrong->id, $server->refresh()->current_world_archive_id);
+        $this->assertTrue($this->onStorage($wrong));
+
+        // From a page that still lists it.
+        $this->deleteWorld($played)->assertSessionHasErrors(['delete_world' => "Not deleted: That world isn't in the list any more."]);
+    }
+
+    public function test_the_current_world_is_never_deleted_not_even_from_an_old_page(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $wrong = $this->upload();
+        $this->assertNotDeleted($wrong, $this->deleteWorld($wrong), 'is the current world now');
+
+        // Switched back in another tab.
+        $this->useWorld($played)->assertSessionHasNoErrors();
+        $this->assertNotDeleted($played, $this->deleteWorld($played), 'is the current world now');
+
+        $this->assertTrue($this->onStorage($played) && $this->onStorage($wrong));
+    }
+
+    public function test_nothing_is_deleted_while_a_run_is_active_or_a_start_has_the_lock(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $this->upload();
+        $run = new ServerRun;
+        $run->server_id = $server->id;
+        $run->active_server_id = $server->id;
+
+        foreach ([RunStatus::Provisioning, RunStatus::Online, RunStatus::Stopping, RunStatus::StopFailed] as $status) {
+            $run->status = $status;
+            $run->save();
+            $this->assertNotDeleted($played, $this->deleteWorld($played), 'Stop Survival first.');
+        }
+
+        $run->active_server_id = null;
+        $run->save();
+        $lock = Cache::lock('mvm:start', 60);
+        $this->assertTrue($lock->get());
+        Sleep::fake(syncWithCarbon: true);
+        $this->assertNotDeleted($played, $this->deleteWorld($played), 'Another server is being started right now');
+        $lock->release();
+
+        $this->assertTrue($this->onStorage($played));
+        $this->deleteWorld($played)->assertSessionHasNoErrors();
+    }
+
+    public function test_a_file_another_row_points_to_stays(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $this->upload();
+        $world = new DeletedWorld;
+        $world->forceFill(['server_name' => 'Old', 'server_slug' => 'old', 'server' => [], 'path' => $played->path, 'size' => $played->size, 'archive' => []])->save();
+
+        $this->assertNotDeleted($played, $this->deleteWorld($played), 'of another or a deleted server');
+        $world->delete();
+        $other = Server::factory()->create(['slug' => 'other']);
+        $twin = $played->replicate();
+        $twin->server_id = $other->id;
+        $twin->save();
+        $this->assertNotDeleted($played, $this->deleteWorld($played), 'of another or a deleted server');
+
+        $this->assertTrue($this->onStorage($played));
+    }
+
+    public function test_the_row_stays_until_storage_has_really_deleted_the_file(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $this->upload();
+        $folder = dirname($this->storageRoot.'/'.$played->path);
+
+        // Storage refuses.
+        chmod($folder, 0555);
+
+        try {
+            $this->assertNotDeleted($played, $this->deleteWorld($played), "World storage didn't delete");
+        } finally {
+            chmod($folder, 0755);
+        }
+
+        $this->assertTrue($this->onStorage($played));
+        $this->assertFalse(Archives::isBeingDeleted($played->id));
+
+        // Not set up any more.
+        WorldStorageSetting::query()->delete();
+        $this->assertNotDeleted($played, $this->deleteWorld($played), "World storage isn't set up yet");
+
+        // Another storage server, where the file never was.
+        $this->saveSettings();
+        rename($this->storageRoot.'/'.$played->path, $this->storageRoot.'/elsewhere.zip');
+        $this->assertNotDeleted($played, $this->deleteWorld($played), 'Was the storage server changed?');
+    }
+
+    public function test_a_switch_to_a_world_that_was_just_deleted_is_refused(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $wrong = $this->upload();
+        $this->deleteWorld($played)->assertSessionHasNoErrors();
+
+        // Its page's check passed just before the delete; the switch got the lock after it.
+        try {
+            app(VersionUpdates::class)->useWorld($server->refresh(), $played);
+            $this->fail('Expected a refusal.');
+        } catch (UpdateRefused $e) {
+            $this->assertSame('That world has just been deleted.', $e->getMessage());
+        }
+
+        $this->assertSame($wrong->id, $server->refresh()->current_world_archive_id);
+    }
+
+    public function test_a_world_that_is_being_deleted_cant_be_used_or_deleted_again(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $wrong = $this->upload();
+        // Storage is still busy with it: the start lock is free again by then.
+        $claim = Cache::lock("mvm:world-delete:{$played->id}", 60);
+        $this->assertTrue($claim->get());
+
+        $this->useWorld($played)->assertSessionHasErrors(['use' => 'That world has just been deleted.']);
+        $this->assertNotDeleted($played, $this->deleteWorld($played), 'is being deleted already');
+        $this->assertSame($wrong->id, $server->refresh()->current_world_archive_id);
+
+        // Storage refused after all: it can be used again.
+        $claim->release();
+        $this->useWorld($played)->assertSessionHasNoErrors();
+        $this->assertSame($played->id, $server->refresh()->current_world_archive_id);
+    }
+
+    public function test_deleting_the_world_from_before_a_start_over_takes_the_way_back(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        app(VersionUpdates::class)->startOver($server, ['software' => 'paper', 'minecraft_version' => '26.4']);
+        $this->actingAs($this->admin)->get('/admin/servers/survival/edit')->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('rollback.version', 'Vanilla 26.3')
+            ->where('world.archives.0.pinned_for', 'Paper 26.4')->where('world.archives.0.start_over', true));
+
+        $this->deleteWorld($played)->assertSessionHasNoErrors();
+
+        $this->get('/admin/servers/survival/edit')->assertInertia(fn (AssertableInertia $page) => $page->where('rollback', null)->has('world.archives', 0));
+    }
+
     public function test_an_import_keeps_the_world_it_replaces(): void
     {
         $server = $this->server();
@@ -285,6 +459,13 @@ class SwitchWorldTest extends WorldStorageTestCase
         $this->actingAs(User::factory()->create())->post("/admin/servers/survival/world/{$played->id}/use")->assertNotFound();
         $this->actingAs($this->admin)->post("/admin/servers/other/world/{$played->id}/use")->assertNotFound();
         $this->assertNull($other->refresh()->current_world_archive_id);
+
+        $this->upload();
+        $this->assertNotDeleted($played, $this->deleteWorld($played, 'other'), "isn't in the list");
+        $this->actingAs(User::factory()->create())->delete("/admin/servers/survival/world/{$played->id}")->assertNotFound();
+        $this->app['auth']->logout();
+        $this->delete("/admin/servers/survival/world/{$played->id}")->assertRedirect('/login');
+        $this->assertTrue($this->onStorage($played));
     }
 
     public function test_a_zip_without_a_world_gets_a_warning(): void

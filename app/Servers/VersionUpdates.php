@@ -14,6 +14,7 @@ use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
 use App\Models\WorldArchive;
+use App\WorldStorage\Archives;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -263,6 +264,12 @@ class VersionUpdates
                     throw new UpdateRefused("Stop {$server->name} first: its stop would save over the world you go back to.");
                 }
 
+                // Deleted meanwhile, or about to be (#6842)?
+                if (Archives::isBeingDeleted($archive->id) || ! WorldArchive::query()->whereKey($archive->id)->exists()) {
+                    throw new UpdateRefused('That world has just been deleted.');
+                }
+
+                $archive->refresh();
                 $server->refresh();
                 $settings = $archive->settings;
 
