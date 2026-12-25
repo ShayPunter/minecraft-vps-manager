@@ -235,13 +235,27 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
     await expect(archives).toHaveCount(1);
     await expect(archives.first()).toContainText('current');
 
-    // Once more, and this time the world goes at once.
+    // Once more, without the box (#6755): the dialog says where its world is, and it's there.
     await page.goto('/admin/servers');
     await page.getByRole('button', { name: 'Delete Storage Test' }).click();
-    await page.getByLabel(/Also delete its saved worlds from storage/).check();
+    await expect(page.getByRole('dialog')).toContainText(
+        'Its saved worlds stay in Admin → World storage until you delete them there, unless you tick the box.',
+    );
     await page.locator('[data-test="confirm-delete-server"]').click();
-    await expect(page.getByText(/^Deleted Storage Test\./)).toBeVisible();
+    await expect(
+        page.getByText(
+            'Deleted Storage Test. Its saved worlds stay in Admin → World storage until you delete them there.',
+        ),
+    ).toBeVisible();
     await page.goto('/admin/world-storage');
+    await expect(
+        keptWorld.locator('[data-test="deleted-world-day"]'),
+    ).toHaveText('Kept until you delete it');
+    await expect(
+        keptWorld.getByRole('button', {
+            name: 'Restore Storage Test as a new server',
+        }),
+    ).toBeVisible();
     await keptWorld
         .getByRole('button', { name: "Delete Storage Test's world now" })
         .click();

@@ -17,7 +17,8 @@ export type DeletedWorld = {
     file_name: string;
     size: number;
     saved_at: string | null;
-    delete_after: string;
+    /** null = kept until an admin deletes it (#6755). */
+    delete_after: string | null;
 };
 
 /** Who sees a server (#5462): App\Enums\Visibility. */

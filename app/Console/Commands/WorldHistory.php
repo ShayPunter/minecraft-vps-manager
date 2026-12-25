@@ -57,7 +57,7 @@ class WorldHistory extends Command
             $this->newLine();
         }
 
-        $this->line('## worlds of deleted servers, kept for a while');
+        $this->line('## worlds of deleted servers');
         $deleted = DeletedWorld::query()->orderBy('id')->get();
 
         foreach ($deleted as $world) {

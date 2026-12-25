@@ -97,17 +97,53 @@ class DeletedWorldsTest extends WorldStorageTestCase
         $this->assertSame(0, DeletedWorld::query()->count());
     }
 
-    public function test_without_the_box_every_world_stays_in_storage_as_before(): void
+    public function test_without_the_box_every_world_is_listed_and_never_goes_by_itself(): void
     {
         $server = $this->server();
         $this->save($server, 'a.zip');
+        $server->forceFill(['minecraft_version' => '26.3'])->save();
         $this->save($server, 'b.zip');
 
-        $this->actingAs($this->admin)->delete('/admin/servers/survival')->assertRedirect('/admin/servers');
+        $this->actingAs($this->admin)->delete('/admin/servers/survival')->assertRedirect('/admin/servers')
+            ->assertInertiaFlash('toast.message', 'Deleted Survival. Its saved worlds stay in Admin → World storage until you delete them there.');
 
-        $this->assertSame(0, DeletedWorld::query()->count());
+        // One that does have a day comes first.
+        $other = $this->server(['name' => 'Timed', 'slug' => 'timed']);
+        $this->save($other, 'c.zip');
+        $this->deleteWithWorlds($other);
+        $this->get('/admin/world-storage')->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('deletedWorlds', 3)
+            ->where('deletedWorlds.0.server_name', 'Timed')
+            ->where('deletedWorlds.1.file_name', 'b.zip')->where('deletedWorlds.1.delete_after', null)->where('deletedWorlds.1.label', 'Paper 26.3')
+            ->where('deletedWorlds.2.file_name', 'a.zip')->where('deletedWorlds.2.delete_after', null)->where('deletedWorlds.2.label', 'Paper 26.2'));
+
+        $this->travel(5)->years();
+        $this->artisan('worlds:purge-deleted')->assertSuccessful();
+        $this->assertSame(['survival/a.zip', 'survival/b.zip'], DeletedWorld::query()->orderBy('path')->pluck('path')->all());
         $this->assertFileExists($this->storageRoot.'/survival/a.zip');
         $this->assertFileExists($this->storageRoot.'/survival/b.zip');
+        Artisan::call('app:world-history');
+        $this->assertStringContainsString('survival/a.zip, goes never', Artisan::output());
+
+        // The older one comes back with the version it was saved on, and the other one stays.
+        $this->post('/admin/world-storage/deleted/'.DeletedWorld::query()->where('path', 'survival/a.zip')->sole()->id.'/restore');
+        $restored = Server::query()->sole();
+        $this->assertSame(['survival', '26.2', 'survival/a.zip'], [$restored->slug, $restored->minecraft_version, $restored->currentWorldArchive?->path]);
+        $this->assertSame('survival/b.zip', DeletedWorld::query()->sole()->path);
+
+        // Until an admin says so.
+        $this->delete('/admin/world-storage/deleted/'.DeletedWorld::query()->sole()->id)->assertRedirect('/admin/world-storage');
+        $this->assertFileDoesNotExist($this->storageRoot.'/survival/b.zip');
+        $this->assertFileExists($this->storageRoot.'/survival/a.zip');
+    }
+
+    public function test_a_server_without_a_world_leaves_nothing_to_list(): void
+    {
+        $this->server();
+
+        $this->actingAs($this->admin)->delete('/admin/servers/survival')->assertInertiaFlash('toast.message', 'Deleted Survival.');
+
+        $this->assertSame(0, DeletedWorld::query()->count());
     }
 
     public function test_nothing_goes_when_an_older_world_cant_be_removed(): void
