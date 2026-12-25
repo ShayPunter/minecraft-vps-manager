@@ -170,6 +170,8 @@ test('on a phone, the buttons people tap are 44 px high', async ({ page }) => {
             name,
         ).toBeGreaterThanOrEqual(44);
     };
+    await tall('Start Friday Survival');
+    await tall('Stop Skyblock');
     await tall('Copy the address of Skyblock');
     await tall('Toggle sidebar');
     await page.getByRole('button', { name: 'Toggle sidebar' }).click();

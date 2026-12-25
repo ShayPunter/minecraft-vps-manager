@@ -77,8 +77,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
 - Shared props: `auth.user` (without relations) and `auth.isAdmin` (sidebar "Users" link).
 - Accessibility (#6758, #6767): `InputError` ties itself to the first control in its group (`lib/fieldErrors.ts`:
   `aria-invalid`, `aria-describedby`, `role="alert"`), so put it next to its field. `app.ts` focuses the first wrong
-  field after any refused form. `Button` takes the focus back after it was disabled for sending. `Heading` is the
-  page's `h1`; `variant="small"` an `h2`. `accessibility.spec` runs axe over the pages.
+  field after any refused form. `Button` takes the focus back after it was disabled for sending; `useActionFocus`
+  hands it from Start to Stop on a card (`data-server-action`). `ServerAnnouncer` says "X is online." once per list.
+  `Heading` is the page's `h1`; `variant="small"` an `h2`. `accessibility.spec` runs axe over the pages.
 - Error page (#6745): `resources/views/errors/page.blade.php` for every status, plain Blade with its own CSS, so it
   works without the database, a session or a build. It never prints the exception's message, and every 404 is the
   same page (`ErrorPageTest`). A new status needs its own `errors/<status>.blade.php`: Laravel's own view wins otherwise.
@@ -146,8 +147,7 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   starts (Shay, Nov 29: a fallback to the newest 20 across all servers made every server
   without history show, and change with, the others' times).
   The presenter sends `typical_boot_seconds` (stopped or starting) and
-  `boot_elapsed_seconds` (starting); `ServerCard` shows "Usually ready in about N min.",
-  "About N min left." and "Any moment now.".
+  `boot_elapsed_seconds` (starting); `BootEstimateNote` shows them (#6743).
   `servers:sweep` every 10 minutes (stuck `stopping` → `stop_failed`; retry
   `stop_failed`; delete managed VPSes no active run knows, matching the run id at the end of
   the VPS name so a run still provisioning isn't hit; one alert per run older than
@@ -255,6 +255,27 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   `local()`: no font download during `vp build`, so a Bunny timeout can't fail a Forge
   deploy. `performance.spec` drives the polls with `page.clock` (paused, and each poll
   answered before the clock moves on: overlapping polls cancel each other).
+- When a request fails (#6733): `useStatusPoll` never lets a failed check reach the page (Inertia would cover it with the
+  server's error page); it returns when the list was last right after 3 missed checks, for `StaleNote`, and reloads the list
+  when the tab becomes visible. Start and Stop forms spread `serverActionErrors` (`lib/serverActions.ts`): toasts, or the page
+  again on a 404/419 (the dashboard then goes to the login page).
+- Status on the pages (#6740, #6741): `ServerStatusBadge` + `ServerStatusLine` on the cards and in Admin → Servers. The presenter
+  sends `look` (online, moving, attention, off: colour and list order) and, for players and guests, plain words: `Starting` +
+  `progress` ("Step 2 of 3: …") and a next step (`nextStep()`) as `error`, with `error_label` null. Admins keep the exact label and
+  error. `last_stop` says why and when it stopped, never who. `useStableOrder` keeps the order the page was opened with.
+- `start_blocked` (#6742, `App\Servers\StartLimits`): why Start can't work now, the same limits in the same order as
+  `ServerLauncher::start()`. A new limit goes in both. One object per page, so a poll costs the same however many servers
+  there are. `/s/{token}/login` puts the share page in the session as the intended URL. Error toasts stay until closed
+  (`errorToast`).
+- Joining (#6735): the presenter's `game` ("Java Edition · Paper 26.2"; a run that updates shows its new version) and
+  `HowToJoin.vue`'s steps. `whitelist` comes from `App\Servers\Whitelists` (own setting, else the saved world's
+  server.properties, cached per archive) and is null for guests on the home page.
+- Waiting (#6743): `BootEstimateNote` ("About 3 min left", "Taking longer than usual (18 min so far)", a modpack's first start),
+  `useStartedTitle` (the tab's title follows the server this tab started, `sessionStorage`), `ReadyNotice` /
+  `useReadyNotice` (#6766: a browser notification and a sound from the open page; hidden on phones, where pages can't).
+- Large text (#6764): cards must fit 390 px with 200% text, so nothing in `ServerCard` may be `nowrap` (`status.spec`).
+- Stop is `StopServerButton` everywhere (#6734). It asks first when `players_online` isn't 0 on an online server, so also right
+  after it came online (no ping yet): E2E uses `pressStop(scope, name)` from `fixtures.ts`.
 - Limits (#6751, `App\Http\TooManyTries`): every throttled route has its own named limiter. Laravel counts all unnamed
   ones (`throttle:10,1`) of a user in one counter; a test refuses them. Over the limit: a toast on Inertia visits, a 200 with
   `error` on the fetch() routes, else the plain 429.

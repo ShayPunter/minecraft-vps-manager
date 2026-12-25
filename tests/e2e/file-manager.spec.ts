@@ -1,4 +1,11 @@
-import { expect, logIn, openSection, test, uploadZip } from './fixtures';
+import {
+    expect,
+    logIn,
+    openSection,
+    pressStop,
+    test,
+    uploadZip,
+} from './fixtures';
 import { zip } from './zip';
 
 // The file manager (#6116): browse a stopped server's saved folder, change it, and find the
@@ -207,7 +214,7 @@ test('an admin edits, uploads and deletes files, and a start and stop save them'
     ).toBeDisabled();
 
     await page.goto('/dashboard');
-    await card.getByRole('button', { name: 'Stop Filing Cabinet' }).click();
+    await pressStop(card, 'Filing Cabinet');
     await expect(card).toContainText('Stopped', { timeout: 30_000 });
 
     // The world the stop saved has them, and nothing waits any more.

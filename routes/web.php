@@ -56,6 +56,9 @@ Route::post('servers/{server}/start', ServerStartController::class)
 Route::get('s/{token}', [SharedServerController::class, 'show'])
     ->where('token', SharedServerController::TOKEN_PATTERN)
     ->name('share.show');
+Route::get('s/{token}/login', [SharedServerController::class, 'login'])
+    ->where('token', SharedServerController::TOKEN_PATTERN)
+    ->name('share.login');
 Route::post('s/{token}/start', [SharedServerController::class, 'start'])
     ->where('token', SharedServerController::TOKEN_PATTERN)
     ->middleware('throttle:server-start')

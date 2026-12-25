@@ -1,5 +1,5 @@
 import type { Page, Request } from '@playwright/test';
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, pressStop, test } from './fixtures';
 
 // #5753: slow polls when nothing is moving, a capped live log, layouts in their own chunks.
 // One seeded admin per test (Fortify's 5 logins a minute per email).
@@ -161,7 +161,7 @@ test('the live log keeps the newest 5,000 lines', async ({ page }) => {
     // Stop it again, so later specs see the usual number of running servers.
     await page.goto('/admin/servers');
     const row = page.locator('[data-test="server-row-perf-log"]');
-    await row.getByRole('button', { name: 'Stop Perf Log' }).click();
+    await pressStop(row, 'Perf Log');
     await expect(row).toContainText('Stopped', { timeout: 30_000 });
 });
 

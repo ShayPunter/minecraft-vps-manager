@@ -1,45 +1,50 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useCountdown } from '@/composables/useCountdown';
+import { useElapsed } from '@/composables/useCountdown';
 import type { ServerSummary } from '@/types/servers';
 
 /**
- * How long a start usually takes, and while starting how long is left (#5379).
+ * How long a start usually takes, and while it's going how long is left (#5379), or that it
+ * takes longer than usual (#6743). The usual time is the middle of the last few starts, so
+ * about half of them go past it.
  */
 const props = defineProps<{
     server: ServerSummary;
 }>();
 
-const left = useCountdown(() =>
-    props.server.typical_boot_seconds === null ||
-    props.server.boot_elapsed_seconds === null
-        ? null
-        : Math.max(
-              0,
-              props.server.typical_boot_seconds -
-                  props.server.boot_elapsed_seconds,
-          ),
-);
+/** Without a usual time, when "a few minutes" stops being true. */
+const A_WHILE = 600;
 
-const typicalMinutes = computed(() =>
-    props.server.typical_boot_seconds === null
-        ? null
-        : Math.max(1, Math.round(props.server.typical_boot_seconds / 60)),
-);
+const elapsed = useElapsed(() => props.server.boot_elapsed_seconds);
 
-const minutesLeft = computed(() =>
-    left.value === null ? null : Math.ceil(left.value / 60),
-);
+// Rounded the same way before and after Start, so the time doesn't jump when it's pressed.
+const minutes = (seconds: number): number =>
+    Math.max(1, Math.round(seconds / 60));
+
+const text = computed(() => {
+    const typical = props.server.typical_boot_seconds;
+    const soFar = elapsed.value;
+
+    if (typical !== null) {
+        if (soFar === null) {
+            return `Usually ready in about ${minutes(typical)} min.`;
+        }
+
+        return soFar < typical
+            ? `About ${minutes(typical - soFar)} min left.`
+            : `Taking longer than usual (${minutes(soFar)} min so far).`;
+    }
+
+    if (props.server.installs_pack) {
+        return `The first start of a modpack can take up to an hour${soFar === null ? '' : ` (${minutes(soFar)} min so far)`}.`;
+    }
+
+    return soFar !== null && soFar >= A_WHILE
+        ? `This can take a while (${minutes(soFar)} min so far).`
+        : 'This takes a few minutes.';
+});
 </script>
 
 <template>
-    <template v-if="server.boot_elapsed_seconds !== null">
-        <template v-if="minutesLeft !== null && minutesLeft > 0"
-            >About {{ minutesLeft }} min left.</template
-        >
-        <template v-else-if="minutesLeft === 0">Any moment now.</template>
-    </template>
-    <template v-else-if="typicalMinutes !== null"
-        >Usually ready in about {{ typicalMinutes }} min.</template
-    >
+    {{ text }}
 </template>

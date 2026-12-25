@@ -203,6 +203,22 @@ class ServerStartTest extends TestCase
         $this->post('/servers/open-world/start')->assertTooManyRequests();
     }
 
+    public function test_too_many_starts_on_the_page_answer_with_the_usual_message(): void
+    {
+        // #6733: Inertia would show the bare 429 page in a box over the servers.
+        Server::factory()->public()->create(['slug' => 'open-world']);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->from('/')->post('/servers/open-world/start', [], ['X-Inertia' => 'true'])->assertRedirect('/');
+        }
+
+        $this->from('/')->post('/servers/open-world/start', [], ['X-Inertia' => 'true'])
+            ->assertRedirect('/')
+            ->assertInertiaFlash('toast', ['type' => 'error', 'message' => 'Too many tries. Wait a minute, then press Start again.']);
+
+        $this->assertSame(1, ServerRun::query()->count());
+    }
+
     public function test_start_is_post_only_and_the_old_provision_url_is_gone(): void
     {
         Server::factory()->public()->create(['slug' => 'open-world']);
@@ -227,7 +243,7 @@ class ServerStartTest extends TestCase
 
         $this->actingAs($player)->post('/servers/vanilla/start')
             ->assertInertiaFlash('toast.type', 'error')
-            ->assertInertiaFlash('toast.message', "Vanilla couldn't start. ".ServerPresenter::PUBLIC_ERROR);
+            ->assertInertiaFlash('toast.message', "Vanilla couldn't start. ".ServerPresenter::PUBLIC_START_ERROR);
 
         $run = ServerRun::query()->sole();
         $this->assertSame(RunStatus::Failed, $run->status);
@@ -235,13 +251,13 @@ class ServerStartTest extends TestCase
         $this->assertStringContainsString('server limit reached', (string) $run->error);
         $this->assertFalse($server->activeRun()->exists());
 
-        // The provider's message is for admins (#5527); a player gets the label and a plain line.
+        // The provider's message is for admins (#5527); a player gets the next step (#6741).
         $this->actingAs($player)->get('/dashboard')
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('servers.0.status', 'stopped')
                 ->where('servers.0.can_start', true)
-                ->where('servers.0.error_label', 'Last start failed')
-                ->where('servers.0.error', ServerPresenter::PUBLIC_ERROR));
+                ->where('servers.0.error_label', null)
+                ->where('servers.0.error', "It didn't start. You can try once more. If it fails again, tell an admin."));
 
         $this->actingAs(User::factory()->admin()->create())->get('/dashboard')
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -263,11 +279,11 @@ class ServerStartTest extends TestCase
         Server::factory()->public()->create(['name' => 'Open', 'slug' => 'open-world']);
 
         $this->from('/')->post('/servers/open-world/start')
-            ->assertInertiaFlash('toast.message', "Open couldn't start. ".ServerPresenter::PUBLIC_ERROR);
+            ->assertInertiaFlash('toast.message', "Open couldn't start. ".ServerPresenter::PUBLIC_START_ERROR);
 
         $this->get('/')->assertInertia(fn (AssertableInertia $page) => $page
-            ->where('servers.0.error_label', 'Last start failed')
-            ->where('servers.0.error', ServerPresenter::PUBLIC_ERROR));
+            ->where('servers.0.error_label', null)
+            ->where('servers.0.error', "It didn't start. You can try once more. If it fails again, tell an admin."));
         $this->assertStringNotContainsString('203.0.113.5', (string) $this->get('/')->getContent());
 
         $this->app->forgetInstance(CloudProvider::class);
