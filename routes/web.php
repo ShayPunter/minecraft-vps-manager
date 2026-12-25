@@ -14,12 +14,14 @@ use App\Http\Controllers\Admin\WorldStorageController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FakeS3PartController;
 use App\Http\Controllers\HomeController;
+use App\Http\Controllers\PasswordLinkController;
 use App\Http\Controllers\RunLogIntakeController;
 use App\Http\Controllers\ServerStartController;
 use App\Http\Controllers\ServerStopController;
 use App\Http\Controllers\SharedServerController;
 use App\Http\Controllers\VersionController;
 use App\Http\Middleware\EnsureUserIsAdmin;
+use App\Models\PasswordLink;
 use Illuminate\Support\Facades\Route;
 
 // Public servers, which anyone may start.
@@ -64,6 +66,15 @@ Route::post('s/{token}/start', [SharedServerController::class, 'start'])
     ->middleware('throttle:server-start')
     ->name('share.start');
 
+// A one-time link to choose your password (#6768), made by an admin.
+Route::get('password-link/{token}', [PasswordLinkController::class, 'show'])
+    ->where('token', PasswordLink::TOKEN_PATTERN)
+    ->name('password-link.show');
+Route::post('password-link/{token}', [PasswordLinkController::class, 'store'])
+    ->where('token', PasswordLink::TOKEN_PATTERN)
+    ->middleware('throttle:password-link')
+    ->name('password-link.store');
+
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
     // Admins, or whoever started the run (the controller 404s everyone else).
@@ -76,6 +87,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
     ->group(function () {
         Route::redirect('/', '/admin/users');
         Route::resource('users', UserController::class)->except(['show']);
+        Route::post('users/{user}/password-link', [UserController::class, 'passwordLink'])->name('users.password-link');
         Route::resource('servers', ServerController::class)->except(['show']);
         Route::post('servers/{server}/stop', [ServerController::class, 'stop'])->name('servers.stop');
         Route::post('servers/{server}/share-link', [ServerController::class, 'regenerateShareLink'])->name('servers.share-link');

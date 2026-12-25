@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import InputError from '@/components/InputError.vue';
-import PasswordInput from '@/components/PasswordInput.vue';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
@@ -10,18 +9,15 @@ withDefaults(
     defineProps<{
         errors: Record<string, string | undefined>;
         roles: RoleOption[];
-        passwordHint: string;
         name?: string;
         email?: string;
         role?: string;
-        passwordRequired?: boolean;
         roleLocked?: boolean;
     }>(),
     {
         name: '',
         email: '',
         role: 'player',
-        passwordRequired: true,
         roleLocked: false,
     },
 );
@@ -77,38 +73,5 @@ withDefaults(
             You can't remove your own admin role.
         </p>
         <InputError :message="errors.role" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="password">{{
-            passwordRequired ? 'Password' : 'New password'
-        }}</Label>
-        <PasswordInput
-            id="password"
-            name="password"
-            :required="passwordRequired"
-            autocomplete="new-password"
-            :placeholder="passwordRequired ? '' : 'Leave blank to keep it'"
-            aria-describedby="password-hint"
-        />
-        <p
-            id="password-hint"
-            class="text-sm text-muted-foreground"
-            data-test="password-hint"
-        >
-            {{ passwordHint }}
-        </p>
-        <InputError :message="errors.password" />
-    </div>
-
-    <div class="grid gap-2">
-        <Label for="password_confirmation">Confirm password</Label>
-        <PasswordInput
-            id="password_confirmation"
-            name="password_confirmation"
-            :required="passwordRequired"
-            autocomplete="new-password"
-        />
-        <InputError :message="errors.password_confirmation" />
     </div>
 </template>

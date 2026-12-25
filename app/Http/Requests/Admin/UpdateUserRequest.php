@@ -7,7 +7,6 @@ use App\Models\User;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Password;
 
 class UpdateUserRequest extends FormRequest
 {
@@ -39,8 +38,6 @@ class UpdateUserRequest extends FormRequest
                     }
                 },
             ],
-            // Leave blank to keep the current password.
-            'password' => ['nullable', 'string', Password::defaults(), 'confirmed'],
         ];
     }
 }

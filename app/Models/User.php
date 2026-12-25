@@ -8,6 +8,7 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
@@ -17,6 +18,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property string $name
  * @property string $email
  * @property Role $role
+ * @property bool $awaiting_password made by an admin, no password chosen yet (#6768)
  * @property CarbonImmutable|null $email_verified_at
  * @property string $password
  * @property string|null $two_factor_secret
@@ -42,6 +44,33 @@ class User extends Authenticatable
         'role' => 'player',
     ];
 
+    /**
+     * A new password, wherever it was set (a link, a reset by email, Settings), ends the wait
+     * for one and any link that could still change it (#6768).
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (User $user): void {
+            if ($user->isDirty('password')) {
+                $user->awaiting_password = false;
+            }
+        });
+
+        static::updated(function (User $user): void {
+            if ($user->wasChanged('password')) {
+                $user->passwordLink()->delete();
+            }
+        });
+    }
+
+    /**
+     * @return HasOne<PasswordLink, $this>
+     */
+    public function passwordLink(): HasOne
+    {
+        return $this->hasOne(PasswordLink::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === Role::Admin;
@@ -55,6 +84,7 @@ class User extends Authenticatable
     protected function casts(): array
     {
         return [
+            'awaiting_password' => 'boolean',
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'role' => Role::class,

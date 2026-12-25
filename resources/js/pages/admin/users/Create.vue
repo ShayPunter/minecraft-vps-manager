@@ -8,7 +8,6 @@ import { create, index } from '@/routes/admin/users';
 
 defineProps<{
     roles: { value: string; label: string }[];
-    passwordHint: string;
 }>();
 
 defineOptions({
@@ -27,7 +26,7 @@ defineOptions({
     <div class="flex max-w-xl flex-col gap-6 p-4">
         <Heading
             title="New user"
-            description="They log in with this email and password. Tell them the password yourself; no email is sent."
+            description="Next you get a link to send them, with which they choose their own password. No email is sent."
         />
 
         <Form
@@ -35,11 +34,7 @@ defineOptions({
             class="space-y-6"
             v-slot="{ errors, processing }"
         >
-            <UserFields
-                :errors="errors"
-                :roles="roles"
-                :password-hint="passwordHint"
-            />
+            <UserFields :errors="errors" :roles="roles" />
 
             <div class="flex items-center gap-4">
                 <Button :disabled="processing" data-test="save-user"

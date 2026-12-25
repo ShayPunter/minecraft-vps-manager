@@ -1,4 +1,5 @@
 import { expect, logIn, logOut, test } from './fixtures';
+import { axe } from './shell';
 
 test('the welcome page has no sign-up and lists public servers', async ({
     page,
@@ -19,7 +20,7 @@ test('the welcome page has no sign-up and lists public servers', async ({
     await expect(page.getByRole('link', { name: /sign up/i })).toHaveCount(0);
 });
 
-test('an admin creates a player, who signs in and is kept out of admin pages', async ({
+test('an admin creates a player, who chooses a password with the link and is kept out of admin pages', async ({
     page,
 }) => {
     await logIn(page, 'admin@example.com');
@@ -35,16 +36,38 @@ test('an admin creates a player, who signs in and is kept out of admin pages', a
     await page.getByLabel('Name').fill('Sam Friend');
     await page.getByLabel('Email address').fill('sam@example.com');
     await page.getByLabel('Role').selectOption('player');
-    await page.getByLabel('Password', { exact: true }).fill('sam-password-1');
-    await page.getByLabel('Confirm password').fill('sam-password-1');
+    await expect(page.getByLabel('Password')).toHaveCount(0);
     await page.locator('[data-test="save-user"]').click();
 
-    await expect(page).toHaveURL(/\/admin\/users$/);
+    // The link to send, shown once (#6768).
+    await expect(page).toHaveURL(/\/admin\/users\/\d+\/edit$/);
     await expect(page.getByText('Created Sam Friend.')).toBeVisible();
+    const url = page.locator('[data-test="password-link-url"]');
+    const first = await url.innerText();
+    await page.locator('[data-test="make-password-link"]').click();
+    await expect(url).not.toHaveText(first);
+    const link = await url.innerText();
+    expect(link).toMatch(/\/password-link\/[A-Za-z0-9]{40}$/);
+
+    // A refused form doesn't take the link away.
+    await page.getByLabel('Email address').fill('admin@example.com');
+    await page.locator('[data-test="save-user"]').click();
+    await expect(page.getByText('already been taken')).toBeVisible();
+    await expect(url).toHaveText(link);
+
+    await page.reload();
+    await expect(page.locator('[data-test="password-section"]')).toContainText(
+        'The link you made earlier works until',
+    );
+    await expect(url).toHaveCount(0);
+    expect(await axe(page)).toEqual([]);
+
+    await page.goto('/admin/users');
     const row = page.locator('[data-test="user-row-sam@example.com"]');
     await expect(row).toContainText('Player');
+    await expect(row).toContainText('No password yet');
 
-    // Edit: rename, password left blank so it stays the same.
+    // Edit: rename, the link still works afterwards.
     await row.getByRole('link', { name: 'Edit Sam Friend' }).click();
     await expect(page.getByLabel('Role')).toHaveValue('player');
     await page.getByLabel('Name').fill('Sam Pal');
@@ -62,6 +85,38 @@ test('an admin creates a player, who signs in and is kept out of admin pages', a
     ).toHaveCount(0);
 
     await logOut(page);
+    // The earlier link is off.
+    await page.goto(first);
+    await expect(
+        page.getByRole('heading', { name: "This link doesn't work" }),
+    ).toBeVisible();
+
+    await page.goto(link);
+    await expect(
+        page.getByRole('heading', {
+            name: 'Hi Sam Pal, choose your password',
+        }),
+    ).toBeVisible();
+    await expect(page.getByLabel('Email address')).toHaveValue(
+        'sam@example.com',
+    );
+    expect(await axe(page)).toEqual([]);
+    await page.getByLabel('Password', { exact: true }).fill('sam-password-1');
+    await page.getByLabel('Confirm password').fill('not-the-same');
+    await page.locator('[data-test="save-password"]').click();
+    await expect(page.getByText('confirmation does not match')).toBeVisible();
+    await page.getByLabel('Password', { exact: true }).fill('sam-password-1');
+    await page.getByLabel('Confirm password').fill('sam-password-1');
+    await page.locator('[data-test="save-password"]').click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(
+        page.getByRole('heading', { name: 'Hi Sam Pal' }),
+    ).toBeVisible();
+
+    // Used up, and the password works.
+    await logOut(page);
+    await page.goto(link);
+    await expect(page.locator('[data-test="link-refused"]')).toBeVisible();
     await logIn(page, 'sam@example.com', 'sam-password-1');
     await expect(
         page.getByRole('heading', { name: 'Hi Sam Pal' }),

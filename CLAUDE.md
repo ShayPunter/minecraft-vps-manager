@@ -74,6 +74,11 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   (admins can't delete themselves; `UpdateUserRequest` stops them demoting themselves).
   Vue pages in `resources/js/pages/admin/users`, shared fields in
   `components/admin/UserFields.vue` (native select with `:selected` on the options).
+- Password links (#6768, `PasswordLink`): admins never type a password. "New user" makes the account with a random one
+  (`users.awaiting_password`, badge "No password yet") and flashes a one-time link (`Inertia::flash('passwordLink')`, shown
+  once on the edit page; the table only has its SHA-256). `GET/POST /password-link/{token}` (`PasswordLinkController`): 7 days,
+  one per account, a GET uses nothing up, the POST logs in, except with 2FA on (then the login page). Any password change
+  ends the link (`User::booted()`). Limiter `password-link` answers next to the field.
 - Shared props: `auth.user` (without relations) and `auth.isAdmin` (sidebar "Users" link).
 - Accessibility (#6758, #6767): `InputError` ties itself to the first control in its group (`lib/fieldErrors.ts`:
   `aria-invalid`, `aria-describedby`, `role="alert"`), so put it next to its field. `app.ts` focuses the first wrong

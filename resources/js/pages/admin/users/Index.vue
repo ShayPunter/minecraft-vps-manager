@@ -24,6 +24,7 @@ type AdminUser = {
     role: 'admin' | 'player';
     role_label: string;
     two_factor: boolean;
+    awaiting_password: boolean;
     created_at: string | null;
     can_delete: boolean;
 };
@@ -101,6 +102,13 @@ defineOptions({
                                         : 'secondary'
                                 "
                                 >{{ user.role_label }}</Badge
+                            >
+                            <Badge
+                                v-if="user.awaiting_password"
+                                variant="outline"
+                                class="ml-2"
+                                data-test="awaiting-password"
+                                >No password yet</Badge
                             >
                         </td>
                         <td

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Settings;
 
+use App\Models\PasswordLink;
 use App\Models\User;
 use App\Support\PasswordHint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -40,7 +41,7 @@ class PasswordHintTest extends TestCase
 
         $this->actingAs($admin)->withSession(['auth.password_confirmed_at' => time()]);
 
-        foreach (['/settings/security', '/admin/users/create', "/admin/users/{$admin->id}/edit"] as $url) {
+        foreach (['/settings/security', PasswordLink::issue(User::factory()->create())] as $url) {
             $this->get($url)->assertInertia(fn (Assert $page) => $page->where('passwordHint', PasswordHint::text()));
         }
     }
@@ -48,20 +49,15 @@ class PasswordHintTest extends TestCase
     public function test_a_refused_password_names_every_broken_rule(): void
     {
         Password::defaults(fn () => Password::min(12)->mixedCase()->numbers()->symbols());
-        $admin = User::factory()->admin()->create();
+        $url = PasswordLink::issue(User::factory()->create());
 
-        $this->actingAs($admin)
-            ->from('/admin/users/create')
+        $this->from($url)
             ->followingRedirects()
-            ->post('/admin/users', [
-                'name' => '',
-                'email' => 'new@example.com',
-                'role' => 'player',
+            ->post($url, [
                 'password' => 'sunflower',
                 'password_confirmation' => 'sunflowers',
             ])
             ->assertInertia(fn (Assert $page) => $page
-                ->where('errors.name', 'The name field is required.')
                 ->where('errors.password', fn (string $message): bool => str_contains($message, 'at least 12 characters')
                     && str_contains($message, 'one uppercase and one lowercase letter')
                     && str_contains($message, 'at least one number')
