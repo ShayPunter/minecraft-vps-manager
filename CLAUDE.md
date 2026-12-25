@@ -267,7 +267,7 @@ a real paste would use the machine's clipboard.
   `WorldStorage::FAKE_HOST_KEY` and host `unreachable.invalid` fails the test.
   `Archives`: `WorldArchive` rows + files under `<slug>/` (`Ymd-His-<rand>-upload.zip`),
   `servers.current_world_archive_id` = what the next start downloads, only the newest 3
-  kept (`prune()`, never the current one). Uploads go through `ZipInspector` (no absolute
+  kept (`prune()`, never the current one or a pinned one). Uploads go through `ZipInspector` (no absolute
   paths, `..`, backslashes, drive letters or symlinks), are refused while a run is active,
   and are size-checked on storage before they count. Downloads stream through the app.
   Deleting a server keeps its archives unless `delete_archives` is ticked (then see Deleted servers' worlds).
@@ -687,6 +687,14 @@ a real paste would use the machine's clipboard.
   `settings`), so old worlds add up in storage until the server is deleted. `rollback()` puts world and settings back,
   for packs and custom servers too (`RollBack.vue`). Properties and players on the form stay; run.sh,
   user_jvm_args.txt and waiting file manager changes go. Refused while a run is active.
+- Replaced worlds (#6731): an upload, import, link or direct upload pins the world it takes over from
+  (`WorldArchive::keepReplaced()`, called in `Archives::record()` for every source but `save`), with the server's
+  `SOFTWARE_SETTINGS`. `world_archives.settings['reason']`: `save` (noted on every save, not pinned), `replaced`, or none for a
+  start over. A world keeps the note of its own stop when it's replaced or current again: the form may already be set for the
+  next world. "Use this world" (`VersionUpdates::useWorld()`) switches to any archive with the software it was saved with,
+  after checking the file on storage, and pins the one it leaves; a rollback does the same. Kept until the server is
+  deleted. `has_level` false = no level.dat (a warning; zips are looked into with `ArchiveIndex`, null = not known).
+  The page asks first (`ReplaceWorld.vue`; E2E: `confirmReplace(page)` after a second upload). E2E: `world-switch.spec`.
 - Deleted servers' worlds (#6559, `App\WorldStorage\DeletedWorlds`, `deleted_worlds`): deleting a server with
   `delete_archives` ticked removes its older saves at once and keeps the current one (else the newest), plus worlds from
   before a start over, for `world_storage.keep_deleted_days` (30). The files never move. A row holds the server's settings

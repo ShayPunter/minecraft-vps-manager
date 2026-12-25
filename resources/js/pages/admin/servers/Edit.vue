@@ -18,8 +18,10 @@ import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldAr
 import CopyAddress from '@/components/CopyAddress.vue';
 import InputError from '@/components/InputError.vue';
 import RollBack from '@/components/admin/RollBack.vue';
+import ReplaceWorld from '@/components/admin/ReplaceWorld.vue';
 import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
 import ServerFields from '@/components/admin/ServerFields.vue';
+import UseWorld from '@/components/admin/UseWorld.vue';
 import VersionUpdate from '@/components/admin/VersionUpdate.vue';
 import Heading from '@/components/Heading.vue';
 import LeaveDialog from '@/components/LeaveDialog.vue';
@@ -74,6 +76,11 @@ const props = defineProps<{
             // The world from before the update to this version (#6115).
             pinned_for: string | null;
             start_over: boolean;
+            // Kept because another world took its place (#6731).
+            replaced: boolean;
+            // null = not known.
+            has_level: boolean | null;
+            software: string | null;
         }[];
         storageProblem: string | null;
         running: boolean;
@@ -170,7 +177,7 @@ const sections: { key: SectionKey; title: string; description: string }[] = [
     {
         key: 'world',
         title: 'World',
-        description: `Saved worlds, uploads and imports. The newest ${props.world.keep} archives are kept; the current one is what the next start downloads.`,
+        description: `Saved worlds, uploads and imports. The current one is what the next start downloads. The newest ${props.world.keep} are kept, and so is every world that another one replaced.`,
     },
 ];
 
@@ -237,6 +244,7 @@ const sectionsWithErrors = computed(() => {
         (key) =>
             ![
                 'archive',
+                'use',
                 'import',
                 'url',
                 'direct',
@@ -398,6 +406,12 @@ watch(
 );
 onUnmounted(() => window.clearInterval(linkPoll));
 
+// Asks before another world takes the current one's place (#6731).
+const replaceWorld = ref<InstanceType<typeof ReplaceWorld> | null>(null);
+const currentWorld = computed(
+    () => props.world.archives.find((archive) => archive.current) ?? null,
+);
+
 // S3 world storage (#6093): straight from the browser to the bucket.
 const direct = useDirectUpload({
     start: WorldArchiveController.startDirect.url(props.server.slug),
@@ -416,9 +430,14 @@ function startDirectUpload(): void {
         return;
     }
 
-    pickedName.value = file.name;
-    // Cleared now, so picking the same file again (after an error) still starts an upload.
-    void direct.upload(file).finally(() => (input.value = ''));
+    // Emptied, so picking the same file again (after an error) still starts an upload.
+    replaceWorld.value?.ask(
+        () => {
+            pickedName.value = file.name;
+            void direct.upload(file).finally(() => (input.value = ''));
+        },
+        () => (input.value = ''),
+    );
 }
 
 const pickedName = ref<string | null>(null);
@@ -456,7 +475,11 @@ function beforeUpload(): boolean {
 
     uploadError.value = null;
 
-    return true;
+    return (
+        replaceWorld.value?.guard('upload-form', () => {
+            uploadFile.value!.value = '';
+        }) ?? true
+    );
 }
 
 function uploadCancelled(): void {
@@ -754,6 +777,7 @@ defineOptions({
                         >
                     </p>
 
+                    <ReplaceWorld ref="replaceWorld" :current="currentWorld" />
                     <p
                         v-if="props.world.archives.length === 0"
                         class="text-sm text-muted-foreground"
@@ -790,6 +814,11 @@ defineOptions({
                                         }}
                                         {{ archive.pinned_for }}</span
                                     >
+                                    <span
+                                        v-if="archive.replaced"
+                                        class="ml-1 rounded bg-muted px-1.5 py-0.5 font-sans"
+                                        >kept: replaced by another world</span
+                                    >
                                 </p>
                                 <p class="text-xs text-muted-foreground">
                                     {{ formatSize(archive.size) }} ·
@@ -804,22 +833,52 @@ defineOptions({
                                     Not checked yet: its next start checks the
                                     zip and works out its SHA-256.
                                 </p>
-                            </div>
-                            <Button variant="outline" size="sm" as-child>
-                                <a
-                                    :href="
-                                        WorldArchiveController.show.url([
-                                            props.server.slug,
-                                            archive.id,
-                                        ])
-                                    "
-                                    :aria-label="`Download ${archive.file_name}`"
-                                    download
-                                    >Download</a
+                                <p
+                                    v-if="archive.has_level === false"
+                                    class="text-xs text-amber-700 dark:text-amber-400"
+                                    data-test="archive-no-level"
                                 >
-                            </Button>
+                                    No level.dat in it, so there may be no
+                                    world. That's fine for a server pack.
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap gap-2">
+                                <UseWorld
+                                    v-if="!archive.current"
+                                    :slug="props.server.slug"
+                                    :archive="archive"
+                                    :file-changes="props.world.fileChanges"
+                                    :disabled="props.world.running"
+                                />
+                                <Button variant="outline" size="sm" as-child>
+                                    <a
+                                        :href="
+                                            WorldArchiveController.show.url([
+                                                props.server.slug,
+                                                archive.id,
+                                            ])
+                                        "
+                                        :aria-label="`Download ${archive.file_name}`"
+                                        download
+                                        >Download</a
+                                    >
+                                </Button>
+                            </div>
                         </li>
                     </ul>
+                    <InputError
+                        :message="$page.props.errors?.use"
+                        data-test="use-world-error"
+                    />
+                    <p
+                        v-if="
+                            props.world.running &&
+                            props.world.archives.length > 1
+                        "
+                        class="text-sm text-muted-foreground"
+                    >
+                        Stop the server to use another world.
+                    </p>
 
                     <div
                         v-if="props.world.direct"
@@ -909,6 +968,7 @@ defineOptions({
 
                     <Form
                         v-else
+                        id="upload-form"
                         v-bind="
                             WorldArchiveController.store.form(props.server.slug)
                         "
@@ -1071,6 +1131,13 @@ defineOptions({
                                 </div>
                                 <Form
                                     v-if="file.usable"
+                                    :id="`import-form-${file.name}`"
+                                    :on-before="
+                                        () =>
+                                            replaceWorld?.guard(
+                                                `import-form-${file.name}`,
+                                            ) ?? true
+                                    "
                                     v-bind="
                                         WorldArchiveController.import.form(
                                             props.server.slug,
@@ -1113,6 +1180,10 @@ defineOptions({
                             The link isn't kept.
                         </p>
                         <Form
+                            id="link-form"
+                            :on-before="
+                                () => replaceWorld?.guard('link-form') ?? true
+                            "
                             v-bind="
                                 WorldArchiveController.importLink.form(
                                     props.server.slug,

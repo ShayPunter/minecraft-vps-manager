@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import {
+    confirmReplace,
     ensureWorldStorage,
     expect,
     logIn,
@@ -196,6 +197,7 @@ test('a running upload is not stopped without a question', async ({ page }) => {
         buffer: zip({ 'world/level.dat': 'slow' }),
     };
     await uploadZip(page, world);
+    await confirmReplace(page);
     const progress = page.locator('[data-test="upload-progress"]');
     await expect(progress).toContainText("Keep this page open until it's done");
     await expect(progress).toContainText(/\d+%/);
@@ -217,6 +219,7 @@ test('a running upload is not stopped without a question', async ({ page }) => {
     );
     await expect(progress).toHaveCount(0);
     await uploadZip(page, world);
+    await confirmReplace(page);
     await expect(progress).toBeVisible();
     await page.getByRole('link', { name: 'Users', exact: true }).click();
     await leave(page, lost);

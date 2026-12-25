@@ -1,4 +1,11 @@
-import { expect, logIn, openSection, test, uploadZip } from './fixtures';
+import {
+    confirmReplace,
+    expect,
+    logIn,
+    openSection,
+    test,
+    uploadZip,
+} from './fixtures';
 import { tarGz } from './tar';
 import { zip } from './zip';
 
@@ -111,9 +118,10 @@ test('the upload button picks a file, uploads it, and says why when it cannot', 
             'Backup/world/level.dat': 'level',
         }),
     });
+    await confirmReplace(page);
     await expect(
         page.getByText(
-            /Uploaded .*-upload\.tar\.gz\. Upload Limits starts with it next time\./,
+            /Uploaded .*-upload\.tar\.gz\. Upload Limits starts with it next time\. The world from before is kept\./,
         ),
     ).toBeVisible();
     await expect(page.locator('[data-test="archives"] li')).toHaveCount(2);

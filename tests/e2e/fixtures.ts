@@ -80,3 +80,8 @@ export async function ensureWorldStorage(page: Page): Promise<void> {
         await expect(storage).toContainText('Saved here');
     }
 }
+
+/** The question before another world takes the current one's place (#6731). */
+export async function confirmReplace(page: Page): Promise<void> {
+    await page.locator('[data-test="confirm-replace"]').click();
+}

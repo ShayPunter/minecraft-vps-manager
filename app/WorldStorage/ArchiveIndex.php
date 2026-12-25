@@ -152,6 +152,18 @@ final class ArchiveIndex
         return $this->files[$path]['size'] ?? null;
     }
 
+    /** Whether there's a world anywhere in it (#6731). */
+    public function hasLevel(): bool
+    {
+        foreach (array_keys($this->files) as $path) {
+            if (basename((string) $path) === 'level.dat') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function isFile(string $path): bool
     {
         return isset($this->files[$path]);
