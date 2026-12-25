@@ -259,8 +259,10 @@ useStatusPoll(() => props.servers.map((server) => server.status), ['servers']);
                                                 <DialogDescription>
                                                     The server's settings and
                                                     run history go. Its saved
-                                                    worlds stay in storage
-                                                    unless you tick the box.
+                                                    worlds stay in Admin → World
+                                                    storage until you delete
+                                                    them there, unless you tick
+                                                    the box.
                                                 </DialogDescription>
                                             </DialogHeader>
                                             <div class="flex items-start gap-2">
