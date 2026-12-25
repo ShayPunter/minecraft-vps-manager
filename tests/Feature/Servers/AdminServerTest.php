@@ -196,6 +196,17 @@ class AdminServerTest extends TestCase
         $this->assertSame('Vanilla 1.21', $server->refresh()->name);
     }
 
+    public function test_a_save_stays_on_the_page_while_a_file_is_open(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $server = Server::factory()->create(['slug' => 'atm9']);
+
+        // Text in the file manager isn't saved (#6736): back to the same page, under the new slug.
+        $this->actingAs($admin)->put("/admin/servers/{$server->slug}", $this->valid(['slug' => 'atm10', 'stay' => 1]))
+            ->assertSessionHasNoErrors()->assertRedirect('/admin/servers/atm10/edit');
+        $this->put('/admin/servers/atm10', $this->valid(['slug' => 'atm10']))->assertSessionHasNoErrors()->assertRedirect('/admin/servers');
+    }
+
     public function test_a_running_servers_slug_cant_change_but_the_rest_can(): void
     {
         $admin = User::factory()->admin()->create();

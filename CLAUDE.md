@@ -246,6 +246,11 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   one button: it opens the file picker and picking a file starts the upload. E2E:
   `openSection(page, key)` and `uploadZip(page, file, scope?)` in `fixtures.ts` (a hidden
   field can't be filled, so open its section first).
+- Nothing typed is lost without a question (#6736): `useLeaveGuard({ lost })` names what would be lost, and asks for links,
+  Back, Forward and signing out in `LeaveDialog.vue` (one on each page that has something to lose); a reload gets the
+  browser's own question. `useUnsavedForm(id, text)` compares what a form would send with what it was. Saves and polls
+  aren't asked about, except while an ordinary world upload runs (`onlyRequest`: Inertia stops it for any other request).
+  Saving the settings with text open in the file editor sends `stay=1` and comes back to the edit page instead of the list.
 - Front-end weight (#5753): the layouts are `defineAsyncComponent`s in `app.ts` (own chunks;
   `/` and `/s/{token}` load none), defined once so Inertia keeps the same layout mounted
   across visits. Server lists poll through `useStatusPoll` (`composables/useStatusPoll.ts`):
@@ -505,6 +510,8 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   When it isn't heard from for 30 s, `LogPuller` reads the journal over SSH (`servers:watch`, and `PullRunLog` for an open
   log page), writes the reason in the log ("app" line, from `last-code`) and keeps going for that run; the shipper's
   journal lines are dropped from then on. The log page follows the next start (`latest_run`).
+  After three failed polls it says "Not updating" and why, at once when signed out; one poll at a time (#6757).
+  "Download log" (`servers.log.download`) is every kept line as the page writes it, "Copy" what the filter shows.
   Checked for real (Dec 24) in `ubuntu:24.04` + systemd with the app's own scripts: setup lines arrived while cloud-init
   (a stand-in) still ran, and an app that was away or answered 404 for a while lost no line and doubled none. Why
   nothing arrived on Shay's real VPS isn't known: the "app" line will say.
@@ -768,7 +775,18 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   (`IN_USE`, and the same names in the script's `delete`) are refused. Every answer has `run`, and every change sends
   the `run` its page showed: a mismatch (started or stopped since) changes nothing. "Restart Minecraft" is
   `systemctl restart --no-block` and sets `restarting_since`; its log line must not start like CrashGuard's own, or it
-  counts as a crash. `LiveFilesScriptTest` runs the script with real sh (Linux only: GNU find/stat/base64).
+  counts as a crash.
+  Downloads (#6765): `servers.files.download` sends any file up to `file_download_max_mb` (100) as an attachment of
+  type octet-stream, through a temp file. Stopped: `ZipDirectory::copy()` in pieces of 4 MB; online: `SCRIPT`'s `get`
+  over `RemoteShell::stream()`. The page fetches it, so a refusal shows as a message. Checked for real (Dec 25):
+  `SshRemoteShell` with a 128 MB limit fetched 90 MB from a real sshd in 2 s with the same SHA-256 (30 MB peak).
+  The open folder is in the address (`#manager/config/deep`). `lib/popState.ts` takes Back and Forward within the page
+  before Inertia does, which would build the page again and drop what's typed; it must stay `app.ts`'s first import.
+  Conflicts (#6753): reading a file gives its `version` (SHA-256) and a save sends it back. Under the lock (stopped) or
+  in `SCRIPT`'s `put` right before the `mv` (online, exit 41) anything else there is a `FileConflict`, which names the
+  version there now; "Overwrite" sends that one. An upload to a running server only replaces a file with `replace=1`
+  (#6754). "Discard all" sends the ids the page showed. E2E: `file-conflicts.spec` (two admins).
+  `LiveFilesScriptTest` runs the script with real sh (Linux only: GNU find/stat/base64).
   Checked for real (Dec 24): `SshRemoteShell` from `php:8.4-cli` (128 MB limit, 45 MB peak) to sshd in `ubuntu:24.04`,
   a 95 MB upload with the same SHA-256, links to `/etc` refused. `systemctl` was a stand-in, and no real VPS was tried.
 - Alert webhook (#6545, Admin → Alerts, `AlertController`, `AlertSetting` one row, `App\Servers\AlertWebhook`):

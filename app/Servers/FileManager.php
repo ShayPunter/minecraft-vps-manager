@@ -73,6 +73,78 @@ class FileManager
         return min((int) config('world_storage.upload_max_mb'), (int) config('world_storage.browser_upload_max_mb'));
     }
 
+    /** The biggest file it sends to the browser (#6765). */
+    public static function maxDownloadMb(): int
+    {
+        return (int) config('world_storage.file_download_max_mb');
+    }
+
+    /**
+     * A file on the app's disk for the browser, made by $fill. It's gone again when that fails.
+     *
+     * @param  Closure(resource): void  $fill
+     */
+    public static function localCopy(Closure $fill): string
+    {
+        $local = tempnam(sys_get_temp_dir(), 'mvm-file');
+        $stream = $local === false ? false : fopen($local, 'wb');
+
+        if ($local === false || $stream === false) {
+            throw new FileRefused('The app couldn\'t make a temporary file for this download.');
+        }
+
+        try {
+            $fill($stream);
+        } catch (Throwable $e) {
+            @unlink($local);
+
+            throw $e;
+        } finally {
+            fclose($stream);
+        }
+
+        return $local;
+    }
+
+    /**
+     * Any file as the next start will leave it, copied to the app's disk: delete it after sending.
+     *
+     * @return string where the copy is
+     *
+     * @throws FileRefused
+     */
+    public function download(Server $server, string $path): string
+    {
+        $path = self::cleanPath($path);
+        $index = $this->index($server);
+        $change = $this->latest($this->changes($server), $path);
+        $size = $change === null ? $index->size($path) : ($change->action->putsFile() ? $change->size : null);
+
+        if ($size === null) {
+            throw new FileRefused("There's no file {$path}.");
+        }
+
+        if ($size > self::maxDownloadMb() * 1024 * 1024) {
+            throw new FileRefused(basename($path).' is too big to download here (the limit is '.self::maxDownloadMb().' MB). It\'s in the whole world\'s download, in the World section.');
+        }
+
+        return self::localCopy(fn ($to) => $this->fromStorage(function () use ($server, $path, $index, $change, $size, $to): void {
+            if ($change?->action === FileAction::Write) {
+                fwrite($to, (string) $change->contents);
+            } elseif ($change !== null) {
+                $from = $this->storage->disk()->readStream((string) $change->storage_path);
+
+                if (! is_resource($from) || stream_copy_to_stream($from, $to) !== $size) {
+                    throw new FileRefused('World storage didn\'t return the whole file. Try again.');
+                }
+
+                fclose($from);
+            } else {
+                $index->copy($path, $this->archive($server), $this->storage, $this->ranges, $to);
+            }
+        }));
+    }
+
     /**
      * A folder as the next start will leave it.
      *
@@ -147,7 +219,7 @@ class FileManager
     /**
      * A text file as the next start will leave it.
      *
-     * @return array{path: string, contents: string, note: string|null}
+     * @return array{path: string, contents: string, version: string, note: string|null}
      *
      * @throws FileRefused
      */
@@ -179,20 +251,26 @@ class FileManager
             throw new FileRefused(basename($path).' isn\'t a text file.');
         }
 
-        return ['path' => $path, 'contents' => $contents, 'note' => self::note($path)];
+        return ['path' => $path, 'contents' => $contents, 'version' => hash('sha256', $contents), 'note' => self::note($path)];
     }
 
     /**
+     * @param  string  $version  SHA-256 of the file as the page opened it, '' for one that wasn't there
+     *
+     * @throws FileConflict when it has changed since (#6753)
      * @throws FileRefused
      */
-    public function write(Server $server, User $by, string $path, string $contents): void
+    public function write(Server $server, User $by, string $path, string $contents, string $version): void
     {
         $path = self::cleanPath($path);
 
         self::assertSavableText($contents);
+        // Read outside the lock, like the index: it's a download.
+        $saved = $this->latest($this->changes($server), $path) === null ? $this->savedVersion($server, $path) : null;
 
-        $this->change($server, function (ArchiveIndex $index, array $changes) use ($server, $by, $path, $contents): void {
+        $this->change($server, function (ArchiveIndex $index, array $changes) use ($server, $by, $path, $contents, $version, $saved): void {
             $this->assertFileFits($index, $changes, $path);
+            $this->assertUnchanged($server, $this->latest($changes, $path), $saved, $path, $contents, $version);
             $this->drop($changes, fn (ServerFileChange $c): bool => $c->path === $path);
 
             $change = $this->newChange($server, $by, FileAction::Write, $path);
@@ -301,16 +379,22 @@ class FileManager
     }
 
     /**
-     * Take back one pending change, or all of them (null). Works without reading the saved
+     * Take back these pending changes, or all of them (null). Works without reading the saved
      * world, so a server whose storage is away can still be tidied up.
+     *
+     * @param  list<int>|null  $ids
+     * @return int how many there were
      *
      * @throws FileRefused
      */
-    public function discard(Server $server, ?int $id): void
+    public function discard(Server $server, ?array $ids): int
     {
-        $this->locked($server, function () use ($server, $id): void {
-            $this->drop($this->changes($server), fn (ServerFileChange $c): bool => $id === null || $c->id === $id);
+        $dropped = 0;
+        $this->locked($server, function () use ($server, $ids, &$dropped): void {
+            $dropped = $this->drop($this->changes($server), fn (ServerFileChange $c): bool => $ids === null || in_array($c->id, $ids, true));
         });
+
+        return $dropped;
     }
 
     /**
@@ -400,6 +484,18 @@ class FileManager
         }
     }
 
+    /**
+     * What a page may send back as the version it opened.
+     *
+     * @throws FileRefused
+     */
+    public static function assertVersion(string $version): void
+    {
+        if (preg_match('/^(?:[0-9a-f]{64})?$/D', $version) !== 1) {
+            throw new FileRefused('The request didn\'t arrive whole. Try again.');
+        }
+    }
+
     public static function isText(string $contents): bool
     {
         return ! str_contains($contents, "\0") && mb_check_encoding($contents, 'UTF-8');
@@ -457,6 +553,53 @@ class FileManager
         $archive = $this->archive($server);
 
         return $this->fromStorage(fn (): ArchiveIndex => ArchiveIndex::of($archive, $this->storage, $this->ranges, $this->cache));
+    }
+
+    /**
+     * SHA-256 of a file as the saved world has it, '' when it isn't in there.
+     *
+     * @throws FileRefused
+     */
+    private function savedVersion(Server $server, string $path): string
+    {
+        $index = $this->index($server);
+        $size = $index->size($path);
+
+        if ($size === null) {
+            return '';
+        }
+
+        if ($size > self::MAX_TEXT_BYTES) {
+            throw new FileRefused(basename($path).' has become too big to change here (the limit is '.(self::MAX_TEXT_BYTES / 1024).' KB).');
+        }
+
+        return hash('sha256', $this->fromStorage(fn (): string => $index->read($path, $this->archive($server), $this->storage, $this->ranges)));
+    }
+
+    /**
+     * Under the lock: the file is still what the page opened, or already what's being saved.
+     *
+     * @param  string|null  $saved  savedVersion(), null when a pending change stood in for it
+     *
+     * @throws FileRefused
+     */
+    private function assertUnchanged(Server $server, ?ServerFileChange $latest, ?string $saved, string $path, string $contents, string $version): void
+    {
+        if (Server::query()->whereKey($server->id)->value('current_world_archive_id') !== $server->current_world_archive_id
+            || ($latest === null && $saved === null)) {
+            throw new FileRefused('These files were changed just now. Nothing was saved: try again.');
+        }
+
+        $now = match ($latest?->action) {
+            null => (string) $saved,
+            FileAction::Write => hash('sha256', (string) $latest->contents),
+            FileAction::Upload => (string) $latest->sha256,
+            default => '',
+        };
+
+        if ($now !== $version && $now !== hash('sha256', $contents)) {
+            throw new FileConflict($path, $now, $latest?->author?->name, $latest?->created_at?->toIso8601String());
+        }
     }
 
     /**
@@ -553,7 +696,7 @@ class FileManager
      * @param  list<ServerFileChange>  $changes
      * @param  Closure(ServerFileChange): bool  $which
      */
-    private function drop(array $changes, Closure $which): void
+    private function drop(array $changes, Closure $which): int
     {
         $ids = [];
         $stored = [];
@@ -572,6 +715,8 @@ class FileManager
             ServerFileChange::query()->whereKey($ids)->delete();
             $this->deleteStored($stored);
         }
+
+        return count($ids);
     }
 
     /**

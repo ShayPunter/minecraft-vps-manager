@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
+use App\Servers\FileConflict;
 use App\Servers\FileManager;
 use App\Servers\FileRefused;
 use App\Servers\LiveFiles;
@@ -13,6 +14,8 @@ use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * The file manager on a server's page (#6116): the saved world of a stopped server, or the folder
@@ -46,15 +49,40 @@ class ServerFileController extends Controller
         });
     }
 
+    /**
+     * One file as it is, whatever is in it (#6765). Always sent as a download of unknown type, so
+     * a browser never shows an HTML or SVG file from a server as a page of this app. A refusal
+     * is the usual JSON answer.
+     */
+    public function download(Request $request, Server $server): Response
+    {
+        $file = null;
+        $answer = $this->answer($server, function () use ($request, $server, &$file): array {
+            $path = $request->string('path')->toString();
+            $run = LiveFiles::runOf($server);
+            $local = $run === null ? $this->files->download($server, $path) : $this->live->download($run, $path);
+            $file = response()->download($local, Str::afterLast($path, '/'), [
+                'Content-Type' => 'application/octet-stream',
+                'Cache-Control' => 'no-store, private',
+            ])->deleteFileAfterSend();
+
+            return [];
+        });
+
+        return $file ?? $answer;
+    }
+
     public function update(Request $request, Server $server): JsonResponse
     {
         return $this->answer($server, function () use ($request, $server): array {
             $path = $this->raw($request, 'path');
             $contents = $this->raw($request, 'contents');
+            $version = $this->raw($request, 'version');
+            FileManager::assertVersion($version);
             $run = $this->runShown($request, $server);
             $run === null
-                ? $this->files->write($server, $this->user($request), $path, $contents)
-                : $this->live->write($run, $this->user($request), $path, $contents);
+                ? $this->files->write($server, $this->user($request), $path, $contents, $version)
+                : $this->live->write($run, $this->user($request), $path, $contents, $version);
 
             return [];
         });
@@ -78,7 +106,7 @@ class ServerFileController extends Controller
             $run = $this->runShown($request, $server);
             $run === null
                 ? $this->files->upload($server, $this->user($request), $folder, $file)
-                : $this->live->upload($run, $this->user($request), $folder, $file);
+                : $this->live->upload($run, $this->user($request), $folder, $file, $request->boolean('replace'));
 
             return [];
         });
@@ -111,14 +139,16 @@ class ServerFileController extends Controller
     }
 
     /**
-     * Take back one pending change, or all of them without an id.
+     * Take back one pending change, or without an id the `ids` the page showed (all of them
+     * when it names none), so one another admin made meanwhile stays.
      */
-    public function discard(Server $server, ?int $change = null): JsonResponse
+    public function discard(Request $request, Server $server, ?int $change = null): JsonResponse
     {
-        return $this->answer($server, function () use ($server, $change): array {
-            $this->files->discard($server, $change);
+        return $this->answer($server, function () use ($request, $server, $change): array {
+            $shown = $request->input('ids');
+            $ids = $change !== null ? [$change] : (is_array($shown) ? array_values(array_map(intval(...), array_filter($shown, is_numeric(...)))) : null);
 
-            return [];
+            return ['discarded' => $this->files->discard($server, $ids)];
         });
     }
 
@@ -158,6 +188,8 @@ class ServerFileController extends Controller
     {
         try {
             $answer = $do();
+        } catch (FileConflict $e) {
+            $answer = ['error' => $e->getMessage(), 'conflict' => $e->toArray()];
         } catch (FileRefused $e) {
             $answer = ['error' => $e->getMessage()];
         }
@@ -169,6 +201,8 @@ class ServerFileController extends Controller
             'pending' => $this->files->pending($server),
             // The run whose folder this is, null = the saved world.
             'run' => $run?->id,
+            // Starting, stopping or updating: neither can be changed now.
+            'busy' => $run === null && $server->activeRun()->exists(),
             'restarting' => $run?->restarting_since !== null,
         ]);
     }

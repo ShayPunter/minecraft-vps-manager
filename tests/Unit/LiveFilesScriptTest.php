@@ -58,9 +58,9 @@ class LiveFilesScriptTest extends TestCase
     /**
      * @return array{0: int, 1: string} exit code, and what it answered (or why it refused)
      */
-    private function script(string $what, string $path, int $bytes = 0, string $stdin = ''): array
+    private function script(string $what, string $path, int $bytes = 0, string $stdin = '', string $version = 'any', bool $raw = false): array
     {
-        $process = proc_open(['sh', '-c', LiveFiles::SCRIPT, 'mvm-files', $what, "{$this->root}/dir", $path, (string) $bytes],
+        $process = proc_open(['sh', '-c', LiveFiles::SCRIPT, 'mvm-files', $what, "{$this->root}/dir", $path, (string) $bytes, $version],
             [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
         $this->assertIsResource($process);
         fwrite($pipes[0], $stdin);
@@ -69,12 +69,16 @@ class LiveFilesScriptTest extends TestCase
         $err = (string) stream_get_contents($pipes[2]);
         $exit = proc_close($process);
 
+        if ($raw) {
+            return [$exit, $out];
+        }
+
         return [$exit, preg_match('/^ok:(.*)$/m', $out, $m) === 1 ? (string) base64_decode($m[1], true) : trim($out.$err)];
     }
 
-    private function put(string $path, string $contents): array
+    private function put(string $path, string $contents, string $version = 'any'): array
     {
-        return $this->script('put', $path, strlen($contents), $contents);
+        return $this->script('put', $path, strlen($contents), $contents, $version);
     }
 
     private function contents(string $path): string
@@ -109,6 +113,19 @@ class LiveFilesScriptTest extends TestCase
         $this->assertRefused('There is no file config', $this->script('read', 'config', 9));
     }
 
+    public function test_it_sends_any_file_as_it_is(): void
+    {
+        file_put_contents("{$this->root}/dir/plugins/shop.jar", "PK\0\xff\n");
+
+        $this->assertSame([0, "ok:5\nPK\0\xff\n"], $this->script('get', 'plugins/shop.jar', 5, raw: true));
+        $this->assertSame([0, "ok:5\nlevel"], $this->script('get', 'world/level.dat', 1 << 20, raw: true));
+        $this->assertRefused('too big to download', $this->script('get', 'plugins/shop.jar', 4));
+        $this->assertRefused('There is no file config', $this->script('get', 'config', 100));
+        $this->assertRefused('There is no file nope', $this->script('get', 'nope', 100));
+        $this->assertRefused('is a link', $this->script('get', 'config/link.txt', 100));
+        $this->assertRefused('goes through a link', $this->script('get', 'plugins/out/keep.txt', 100));
+    }
+
     public function test_it_writes_files_whole_and_keeps_their_mode(): void
     {
         $this->assertSame([0, ''], $this->put('run.sh', "#!/bin/sh\necho 'new'\n"));
@@ -128,6 +145,26 @@ class LiveFilesScriptTest extends TestCase
         $this->assertRefused('is a folder', $this->put('config', 'x'));
         $this->assertRefused('There is no folder', $this->put('config/shop.yml/x', 'x'));
         $this->assertSame([], glob("{$this->root}/dir/{,*/}.mvm-*", GLOB_BRACE));
+    }
+
+    public function test_it_only_replaces_the_version_it_was_given(): void
+    {
+        $old = hash('sha256', "price: 1\n");
+        $other = hash('sha256', 'something else');
+
+        $this->assertSame([LiveFiles::EXIT_CONFLICT, "conflict:{$old}"], $this->put('config/shop.yml', 'mine', $other));
+        $this->assertSame([LiveFiles::EXIT_CONFLICT, "conflict:{$old}"], $this->put('config/shop.yml', 'mine', 'none'));
+        $this->assertSame([LiveFiles::EXIT_CONFLICT, 'conflict:none'], $this->put('config/gone.yml', 'mine', $old));
+        $this->assertSame("price: 1\n", $this->contents('dir/config/shop.yml'));
+        $this->assertFileDoesNotExist("{$this->root}/dir/config/gone.yml");
+        $this->assertSame([], glob("{$this->root}/dir/{,*/}.mvm-*", GLOB_BRACE));
+
+        $this->assertSame([0, ''], $this->put('config/shop.yml', 'mine', $old));
+        $this->assertSame('mine', $this->contents('dir/config/shop.yml'));
+        // Sent again: it's there already.
+        $this->assertSame([0, ''], $this->put('config/shop.yml', 'mine', $old));
+        $this->assertSame([0, ''], $this->put('config/new.yml', 'new', 'none'));
+        $this->assertRefused('is a link', $this->put('config/link.txt', 'x', 'none'));
     }
 
     public function test_it_never_follows_a_link(): void

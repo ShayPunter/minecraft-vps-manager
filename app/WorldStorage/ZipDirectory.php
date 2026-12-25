@@ -3,6 +3,7 @@
 namespace App\WorldStorage;
 
 use Closure;
+use RuntimeException;
 
 /**
  * Reads a zip's index (the central directory at its end) and single small files out of it
@@ -85,19 +86,7 @@ final class ZipDirectory
             return '';
         }
 
-        // Deflate never grows a file by more than a few bytes per block.
-        if ($entry['packed'] > $entry['size'] + 1024) {
-            throw new UnsafeArchive('That file is damaged in the saved world.');
-        }
-
-        $header = $read($entry['at'], 30);
-
-        if (! str_starts_with($header, "PK\x03\x04")) {
-            throw new UnsafeArchive('That file is damaged in the saved world.');
-        }
-
-        $lengths = self::fields('vname/vextra', substr($header, 26, 4));
-        $data = $read($entry['at'] + 30 + $lengths['name'] + $lengths['extra'], $entry['packed']);
+        $data = $read(self::dataAt($read, $entry), $entry['packed']);
         $contents = match ($entry['method']) {
             0 => $data,
             8 => @gzinflate($data, $entry['size']),
@@ -109,6 +98,80 @@ final class ZipDirectory
         }
 
         return $contents;
+    }
+
+    /**
+     * The same for a file of any size (#6765), a piece at a time into $to.
+     *
+     * @param  Closure(int, int): string  $read
+     * @param  ZipEntry  $entry
+     * @param  resource  $to
+     *
+     * @throws UnsafeArchive when it's stored in a way this can't read, or is damaged
+     */
+    public static function copy(Closure $read, array $entry, $to): void
+    {
+        if ($entry['size'] === 0) {
+            return;
+        }
+
+        $inflate = match ($entry['method']) {
+            0 => null,
+            8 => inflate_init(ZLIB_ENCODING_RAW),
+            default => throw new UnsafeArchive('That file is packed in a way the file manager can\'t read.'),
+        };
+        $at = self::dataAt($read, $entry);
+        $end = $at + $entry['packed'];
+        $crc = hash_init('crc32b');
+        $size = 0;
+
+        while ($at < $end) {
+            $data = $read($at, min(4 << 20, $end - $at));
+            $at += strlen($data);
+
+            // Deflate packs up to about 1000 times, so what's unpacked at once stays small too.
+            foreach ($inflate === null ? [$data] : str_split($data, 16 << 10) as $part) {
+                $piece = $inflate instanceof \InflateContext ? @inflate_add($inflate, $part) : $part;
+
+                if (! is_string($piece) || ($size += strlen($piece)) > $entry['size']) {
+                    throw new UnsafeArchive('That file is damaged in the saved world.');
+                }
+
+                hash_update($crc, $piece);
+
+                if (fwrite($to, $piece) !== strlen($piece)) {
+                    throw new RuntimeException('The app\'s disk is full.');
+                }
+            }
+        }
+
+        if ($size !== $entry['size'] || hexdec(hash_final($crc)) !== $entry['crc']) {
+            throw new UnsafeArchive('That file is damaged in the saved world.');
+        }
+    }
+
+    /**
+     * Where a file's data starts: its own header has names of its own length.
+     *
+     * @param  Closure(int, int): string  $read
+     * @param  ZipEntry  $entry
+     */
+    private static function dataAt(Closure $read, array $entry): int
+    {
+        // Deflate never grows a file by more than a few bytes per block of 16 KB.
+        if ($entry['packed'] > $entry['size'] + intdiv($entry['size'], 1000) + 1024) {
+            throw new UnsafeArchive('That file is damaged in the saved world.');
+        }
+
+        $header = $read($entry['at'], 30);
+
+        if (! str_starts_with($header, "PK\x03\x04")) {
+            throw new UnsafeArchive('That file is damaged in the saved world.');
+        }
+
+        $lengths = self::fields('vname/vextra', substr($header, 26, 4));
+
+        return $entry['at'] + 30 + $lengths['name'] + $lengths['extra'];
     }
 
     /**

@@ -21,6 +21,7 @@ use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\UsesFakeWorldStorage;
 use Tests\TestCase;
@@ -109,6 +110,9 @@ class FileManagerTest extends TestCase
      */
     private function send(string $method, string $uri, array $data = []): array
     {
+        // A save names the version it replaces (#6753): "not there yet" unless a test says.
+        $data = $uri === '/content' && $method === 'PUT' ? ['version' => '', ...$data] : $data;
+
         return $this->json($method, "/admin/servers/survival/files{$uri}", $data)->assertOk()->json();
     }
 
@@ -157,7 +161,7 @@ class FileManagerTest extends TestCase
     public function test_only_admins_reach_it(): void
     {
         $this->server();
-        $urls = [['GET', ''], ['GET', '/content?path=a'], ['PUT', '/content'], ['POST', '/upload'], ['POST', '/folder'], ['DELETE', ''], ['DELETE', '/changes']];
+        $urls = [['GET', ''], ['GET', '/content?path=a'], ['GET', '/download?path=a'], ['PUT', '/content'], ['POST', '/upload'], ['POST', '/folder'], ['DELETE', ''], ['DELETE', '/changes']];
 
         $this->actingAs(User::factory()->create());
 
@@ -205,6 +209,8 @@ class FileManagerTest extends TestCase
 
         $this->assertSame(['config' => null, 'run.sh' => null], $this->names());
         $this->assertSame('a = 1', $this->content('config/a.toml')['contents']);
+        $this->assertSame('a = 1', $this->download('config/a.toml')->streamedContent());
+        $this->assertSame("#!/bin/sh\n", $this->download('run.sh')->streamedContent());
     }
 
     public function test_edits_wait_as_changes_and_never_touch_the_archive(): void
@@ -214,8 +220,8 @@ class FileManagerTest extends TestCase
         $before = $this->disk()->get($archive->path);
 
         // Exactly what was typed: leading spaces and the last newline stay.
-        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 2\r\n\n"]);
-        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 3\r\n\n"]);
+        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 2\r\n\n", 'version' => hash('sha256', "price: 1\n")]);
+        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "  price: 3\r\n\n", 'version' => hash('sha256', "  price: 2\r\n\n")]);
         $this->upload('shop.jar', "PK\x03\x04jar", 'plugins');
         $this->send('POST', '/folder', ['path' => 'datapacks']);
         $answer = $this->send('DELETE', '', ['path' => 'world']);
@@ -235,6 +241,102 @@ class FileManagerTest extends TestCase
         $this->assertSame($before, $this->disk()->get($archive->path));
 
         $this->get('/admin/servers/survival/edit')->assertInertia(fn ($page) => $page->where('world.fileChanges', 4));
+    }
+
+    public function test_a_save_is_refused_when_someone_else_changed_the_file_since(): void
+    {
+        $server = $this->server();
+        $opened = $this->content('config/shop.yml')['version'];
+        $this->assertSame(hash('sha256', "price: 1\n"), $opened);
+
+        // Bea saves first. This page still has the version from before.
+        $bea = User::factory()->admin()->create(['name' => 'Bea']);
+        $this->actingAs($bea)->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "price: 2\n", 'version' => $opened]);
+        $this->actingAs($this->admin);
+        $mine = ['path' => 'config/shop.yml', 'contents' => "price: 3\n"];
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+
+        $this->assertStringContainsString('was changed since it was opened', $answer['error']);
+        $this->assertSame(hash('sha256', "price: 2\n"), $answer['conflict']['version']);
+        $this->assertSame('Bea', $answer['conflict']['by']);
+        $this->assertNotNull($answer['conflict']['at']);
+        $this->assertSame("price: 2\n", $this->content('config/shop.yml')['contents']);
+
+        // Overwrite names Bea's version. It only counts while that's still what is there.
+        $this->upload('shop.yml', "price: 4\n", 'config');
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $answer['conflict']['version']]);
+        $this->assertSame($this->admin->name, $answer['conflict']['by']);
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => $answer['conflict']['version']]));
+        $this->assertSame("price: 3\n", $this->content('config/shop.yml')['contents']);
+
+        // The same save sent twice (its answer got lost) isn't a conflict.
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => $opened]));
+
+        // Deleted since: it says so, and '' puts it back.
+        $this->send('DELETE', '', ['path' => 'config/shop.yml']);
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => hash('sha256', "price: 3\n")]);
+        $this->assertStringContainsString("isn't there any more", $answer['error']);
+        $this->assertSame('', $answer['conflict']['version']);
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => '']));
+
+        // Another saved world: nobody to name.
+        $this->send('DELETE', '/changes');
+        $this->addWorld($server, $this->zip(['config/shop.yml' => "price: 9\n", 'a.txt' => 'a']), 'upload.zip');
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+        $this->assertSame(['path' => 'config/shop.yml', 'version' => hash('sha256', "price: 9\n"), 'by' => null, 'at' => null], $answer['conflict']);
+    }
+
+    private function download(string $path): TestResponse
+    {
+        return $this->get('/admin/servers/survival/files/download?'.http_build_query(['path' => $path]))->assertOk();
+    }
+
+    public function test_any_file_can_be_downloaded_but_never_shown_as_a_page(): void
+    {
+        $server = $this->server();
+        $left = glob(sys_get_temp_dir().'/mvm-file*');
+
+        $response = $this->download('world/level.dat')->assertDownload('level.dat');
+        $this->assertSame("\x00binary", $response->streamedContent());
+        $this->assertSame('application/octet-stream', $response->headers->get('Content-Type'));
+        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        $this->assertSame(FileManager::MAX_TEXT_BYTES + 1, strlen($this->download('big.log')->streamedContent()));
+
+        // As the next start will leave it: an edit, an upload (HTML stays a download), a delete.
+        $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => "price: 2\n", 'version' => hash('sha256', "price: 1\n")]);
+        $this->upload('50% "Käse".html', '<script>alert(1)</script>', 'config');
+        $this->send('DELETE', '', ['path' => 'icon.txt']);
+        $this->assertSame("price: 2\n", $this->download('config/shop.yml')->streamedContent());
+        $response = $this->download('config/50% "Käse".html');
+        $this->assertSame('<script>alert(1)</script>', $response->streamedContent());
+        $this->assertSame('application/octet-stream', $response->headers->get('Content-Type'));
+        $this->assertStringStartsWith('attachment;', (string) $response->headers->get('Content-Disposition'));
+
+        foreach (['icon.txt' => "There's no file", 'config' => "There's no file", '../../.env' => "can't be used", '/etc/passwd' => "can't be used", '' => "can't be used"] as $path => $why) {
+            $response = $this->download($path);
+            $this->assertStringContainsString($why, $response->json('error'));
+            $this->assertNull($response->headers->get('Content-Disposition'));
+        }
+
+        config(['world_storage.file_download_max_mb' => 0]);
+        $this->assertStringContainsString("too big to download here (the limit is 0 MB). It's in the whole world's download", $this->download('config/deep/a.txt')->json('error'));
+
+        // Nothing stays on the app's disk.
+        $this->assertSame($left, glob(sys_get_temp_dir().'/mvm-file*'));
+        $this->assertNotNull($server->currentWorldArchive);
+    }
+
+    public function test_a_save_has_to_name_the_version_it_replaces(): void
+    {
+        $this->server();
+
+        foreach ([null, 'x', str_repeat('A', 64), str_repeat('a', 64)."\n"] as $version) {
+            $answer = $this->send('PUT', '/content', ['path' => 'config/shop.yml', 'contents' => 'x', 'version' => $version]);
+            $this->assertStringContainsString("didn't arrive whole", $answer['error']);
+        }
+
+        $this->assertSame([], $this->pending());
     }
 
     public function test_discarding_puts_things_back(): void
@@ -260,6 +362,22 @@ class FileManagerTest extends TestCase
         $this->send('POST', '/folder', ['path' => 'two']);
         $this->send('DELETE', '/changes');
         $this->assertSame([], $this->pending());
+    }
+
+    public function test_discarding_all_only_takes_what_the_page_showed(): void
+    {
+        $this->server();
+        $this->send('PUT', '/content', ['path' => 'a.txt', 'contents' => 'a']);
+        $shown = array_column($this->send('POST', '/folder', ['path' => 'one'])['pending']['list'], 'id');
+
+        // Another admin adds one while the first is still reading "Discard all 2 changes?".
+        $this->upload('new.jar', 'jar');
+        $answer = $this->send('DELETE', '/changes', ['ids' => $shown]);
+
+        $this->assertSame(2, $answer['discarded']);
+        $this->assertSame([['upload', 'new.jar']], $this->pending());
+        $this->assertSame(0, $this->send('DELETE', '/changes', ['ids' => []])['discarded']);
+        $this->assertCount(1, $this->pending());
     }
 
     public function test_another_servers_change_cant_be_discarded(): void

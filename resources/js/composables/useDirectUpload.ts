@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
+import { guardUnload } from '@/composables/useLeaveGuard';
 
 /**
  * A direct upload to the S3 bucket (#6093): the app signs one UploadPart link per part, the
@@ -266,6 +267,8 @@ export function useDirectUpload(urls: {
         uploading.value = true;
 
         const ticker = window.setInterval(() => (now.value = Date.now()), 1000);
+        // It goes on behind the app's other pages: only a reload or a closed tab stops it.
+        const unguard = guardUnload(() => `${file.name} is still uploading.`);
 
         try {
             const started = (await postJson(urls.start, {
@@ -400,6 +403,7 @@ export function useDirectUpload(urls: {
             }
         } finally {
             window.clearInterval(ticker);
+            unguard();
             waiting.value = null;
             uploading.value = false;
         }
