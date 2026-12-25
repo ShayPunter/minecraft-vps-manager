@@ -24,11 +24,14 @@ defineProps<{
 <template>
     <Head title="Forgot password" />
 
-    <div
-        v-if="status"
-        class="mb-4 text-center text-sm font-medium text-green-600"
-    >
-        {{ status }}
+    <!-- Always there: a screen reader announces a status line whose text changes. -->
+    <div role="status">
+        <p
+            v-if="status"
+            class="mb-4 text-center text-sm font-medium text-green-700 dark:text-green-400"
+        >
+            {{ status }}
+        </p>
     </div>
 
     <div class="space-y-6">

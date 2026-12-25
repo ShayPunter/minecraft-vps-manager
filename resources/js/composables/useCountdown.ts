@@ -40,3 +40,31 @@ export function useCountdown(seconds: () => number | null): Ref<number | null> {
 
     return left;
 }
+
+/** The other way round (#6743): seconds since something began, counted up between answers. */
+export function useElapsed(seconds: () => number | null): Ref<number | null> {
+    const elapsed = ref<number | null>(seconds());
+    let received = seconds();
+    let receivedAt = Date.now();
+    let timer: ReturnType<typeof setInterval> | undefined;
+
+    const tick = () => {
+        elapsed.value =
+            received === null
+                ? null
+                : received + Math.floor((Date.now() - receivedAt) / 1000);
+    };
+
+    watch(seconds, (value) => {
+        received = value;
+        receivedAt = Date.now();
+        tick();
+    });
+
+    onMounted(() => {
+        timer = setInterval(tick, 1000);
+    });
+    onBeforeUnmount(() => clearInterval(timer));
+
+    return elapsed;
+}

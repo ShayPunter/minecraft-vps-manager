@@ -24,6 +24,9 @@ export type DeletedWorld = {
 /** Who sees a server (#5462): App\Enums\Visibility. */
 export type Visibility = 'public' | 'private' | 'link';
 
+/** How a status looks (#6740): on, on its way, needs someone, off. */
+export type ServerLook = 'online' | 'moving' | 'attention' | 'off';
+
 /** A server as App\Servers\ServerPresenter shows it. */
 export type ServerSummary = {
     id: number;
@@ -32,8 +35,29 @@ export type ServerSummary = {
     description: string | null;
     icon_url: string | null;
     visibility: Visibility;
+    /** What someone needs to have to join (#6735). */
+    game: {
+        /** "Java Edition · Paper 26.2" */
+        label: string;
+        /** Minecraft's version, when the app knows it. */
+        version: string | null;
+        kind: 'custom' | 'vanilla' | 'paper' | 'fabric' | 'pack';
+        /** The modpack's name, when the app knows it. */
+        pack: string | null;
+    };
+    /** Only invited players can join; null where the page doesn't say (guests on the home page). */
+    whitelist: boolean | null;
     status: ServerStatus;
     status_label: string;
+    look: ServerLook;
+    /** Players and guests, while it starts (#6741): "Step 2 of 3: setting it up." */
+    progress: string | null;
+    /** Why and when it stopped, while it's off and nothing went wrong (#6741). */
+    last_stop: {
+        reason: 'idle' | 'admin' | 'starter' | 'update' | 'other';
+        at: string;
+        saved: boolean;
+    } | null;
     /** Online, but Minecraft isn't answering: the app is on it (CrashGuard). */
     health: 'not_responding' | 'restarting' | null;
     /** Admins: a link to the live log. */
@@ -55,9 +79,17 @@ export type ServerSummary = {
     typical_boot_seconds: number | null;
     /** Seconds since Start while starting, else null. */
     boot_elapsed_seconds: number | null;
+    /** Its next or current start installs a whole modpack (#6743). */
+    installs_pack: boolean;
+    /** The last start never came online, and it's off now. */
+    start_failed: boolean;
+    /** Admins: what the app was told. Everyone else: what to do next. */
     error: string | null;
+    /** Admins only. */
     error_label: string | null;
     can_start: boolean;
+    /** Why Start can't work right now (#6742); `login`: logging in lifts it. */
+    start_blocked: { reason: string; login: boolean } | null;
     can_stop: boolean;
     can_force_delete: boolean;
 };

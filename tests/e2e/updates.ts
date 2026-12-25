@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, openSection } from './fixtures';
+import { expect, openSection, pressStop } from './fixtures';
 
 // What the version update (#6115) and software change (#6553) specs share.
 
@@ -39,10 +39,7 @@ export async function startAndStop(
 ): Promise<void> {
     const status = await start(page, name, slug);
     await expect(status).toHaveText('Online', { timeout: 20_000 });
-    await page
-        .locator(`[data-test="server-${slug}"]`)
-        .getByRole('button', { name: `Stop ${name}`, exact: true })
-        .click();
+    await pressStop(page.locator(`[data-test="server-${slug}"]`), name);
     await expect(status).toHaveText('Stopped', { timeout: 20_000 });
 }
 

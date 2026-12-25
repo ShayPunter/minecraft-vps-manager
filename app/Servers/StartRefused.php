@@ -2,6 +2,7 @@
 
 namespace App\Servers;
 
+use App\Models\User;
 use RuntimeException;
 
 /**
@@ -35,14 +36,22 @@ class StartRefused extends RuntimeException
         return new self("Sign in to start {$name} now: the last free server slot is kept for signed-in players. Or try again when another server has stopped.");
     }
 
-    public static function noWorldStorage(): self
+    public static function noWorldStorage(?User $viewer): self
     {
+        if ($viewer?->isAdmin() !== true) {
+            return new self("Servers can't be started yet. Ask an admin.");
+        }
+
         return new self("Servers can't start until world storage is set up (an admin does that in Admin → World storage), because the world couldn't be saved when it stops.");
     }
 
-    public static function eulaNotAccepted(string $name): self
+    public static function eulaNotAccepted(string $name, ?User $viewer): self
     {
-        return new self("{$name} can't start yet: an admin has to accept the Minecraft EULA first, under Software on its edit page.");
+        if ($viewer?->isAdmin() !== true) {
+            return new self("{$name} can't be started yet: an admin has to accept the Minecraft EULA first.");
+        }
+
+        return new self("{$name} can't start yet: accept the Minecraft EULA first, under Software on its edit page.");
     }
 
     public static function busy(): self

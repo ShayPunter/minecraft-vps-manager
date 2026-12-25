@@ -61,7 +61,7 @@ class ServerStopController extends Controller
             }],
             // It never came online and couldn't be saved (#6540).
             RunStatus::Failed => ['type' => 'success', 'message' => "Stopped {$server->name}. It never came online, so the VPS is deleted without saving."],
-            RunStatus::StopFailed => ['type' => 'error', 'message' => "{$server->name} couldn't be stopped. ".ServerPresenter::errorFor($run->error, self::viewer())],
+            RunStatus::StopFailed => ['type' => 'error', 'message' => "{$server->name} couldn't be stopped. ".ServerPresenter::errorFor($run->error, self::viewer(), ServerPresenter::PUBLIC_STOP_ERROR)],
             default => ['type' => 'success', 'message' => $run->cameUp()
                 ? "Stopping {$server->name}. The world is saved first, then the VPS is deleted."
                 : "Stopping {$server->name} and deleting its VPS. It hasn't come online, so there may be no world to save."],

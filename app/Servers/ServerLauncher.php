@@ -90,12 +90,12 @@ class ServerLauncher
         } catch (StorageUnavailable $e) {
             Log::warning("Start of {$server->slug} refused: {$e->getMessage()}");
 
-            throw StartRefused::noWorldStorage();
+            throw StartRefused::noWorldStorage($user);
         }
 
         // Minecraft would stop at once, after a VPS was made and paid for (#6749).
         if ($server->needsEula()) {
-            throw StartRefused::eulaNotAccepted($server->name);
+            throw StartRefused::eulaNotAccepted($server->name, $user);
         }
 
         try {

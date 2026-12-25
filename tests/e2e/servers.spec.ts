@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, pressStop, test } from './fixtures';
 
 // The cloud provider is the fake (APP_ENV=e2e): no real VPS is created. A fake VPS boots
 // on its first status check and the fake probe says Minecraft is up, so a started server
@@ -62,7 +62,7 @@ async function stopServer(page: Page, name: string, slug: string) {
     await page.goto('/admin/servers');
     const row = page.locator(`[data-test="server-row-${slug}"]`);
     await expect(row).toContainText('Online');
-    await row.getByRole('button', { name: `Stop ${name}` }).click();
+    await pressStop(row, name);
     await expect(
         page.getByText(
             `Stopped ${name}. The world is saved and the VPS is deleted.`,
@@ -202,7 +202,7 @@ test('a guest starts a public server from the home page', async ({
     await page.goto('/admin/servers');
     await expect(
         page.locator(
-            '[data-test="server-row-open-world"] [data-test="server-idle"]',
+            '[data-test="server-row-open-world"] [data-test="server-players"]',
         ),
     ).toHaveText(/Stops in 1[45] min if nobody joins\.$/);
 
@@ -420,10 +420,12 @@ test('a new server without the EULA says so and does not start', async ({
 
     await page.goto('/dashboard');
     const card = page.locator('[data-test="server-unticked-box"]');
-    await card.getByRole('button', { name: 'Start Unticked Box' }).click();
     await expect(
-        page.getByText('an admin has to accept the Minecraft EULA first'),
-    ).toBeVisible();
+        card.getByRole('button', { name: 'Start Unticked Box' }),
+    ).toBeDisabled();
+    await expect(card.locator('[data-test="start-blocked"]')).toContainText(
+        'accept the Minecraft EULA first, under Software on its edit page',
+    );
     await expect(card.locator('[data-test="server-status"]')).toHaveText(
         'Stopped',
     );
@@ -465,7 +467,7 @@ test('the player who started a server stops it from the dashboard', async ({
     await page.locator('[data-test="save-server"]').click();
     await expect(page.getByText('Saved Weekend Survival.')).toBeVisible();
 
-    await card.getByRole('button', { name: 'Stop Weekend Survival' }).click();
+    await pressStop(card, 'Weekend Survival');
     await expect(
         player.getByText(
             'Stopped Weekend Survival. The world is saved and the VPS is deleted.',

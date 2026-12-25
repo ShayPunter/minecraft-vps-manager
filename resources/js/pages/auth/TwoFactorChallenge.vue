@@ -9,6 +9,7 @@ import {
     InputOTPGroup,
     InputOTPSlot,
 } from '@/components/ui/input-otp';
+import { Label } from '@/components/ui/label';
 import { store } from '@/routes/two-factor/login';
 import type { TwoFactorConfigContent } from '@/types';
 
@@ -21,7 +22,7 @@ const authConfigContent = computed<TwoFactorConfigContent>(() => {
             title: 'Recovery code',
             description:
                 'Please confirm access to your account by entering one of your emergency recovery codes.',
-            buttonText: 'login using an authentication code',
+            buttonText: 'log in with an authentication code',
         };
     }
 
@@ -29,7 +30,7 @@ const authConfigContent = computed<TwoFactorConfigContent>(() => {
         title: 'Authentication code',
         description:
             'Enter the authentication code provided by your authenticator application.',
-        buttonText: 'login using a recovery code',
+        buttonText: 'log in with a recovery code',
     };
 });
 
@@ -70,6 +71,7 @@ const toggleRecoveryMode = (clearErrors: () => void): void => {
                             :maxlength="6"
                             :disabled="processing"
                             autofocus
+                            aria-label="Authentication code"
                         >
                             <InputOTPGroup>
                                 <InputOTPSlot
@@ -105,14 +107,18 @@ const toggleRecoveryMode = (clearErrors: () => void): void => {
                 reset-on-error
                 #default="{ errors, processing, clearErrors }"
             >
-                <Input
-                    name="recovery_code"
-                    type="text"
-                    placeholder="Enter recovery code"
-                    v-focus
-                    required
-                />
-                <InputError :message="errors.recovery_code" />
+                <div class="grid gap-2">
+                    <Label for="recovery_code">Recovery code</Label>
+                    <Input
+                        id="recovery_code"
+                        name="recovery_code"
+                        type="text"
+                        autocomplete="off"
+                        v-focus
+                        required
+                    />
+                    <InputError :message="errors.recovery_code" />
+                </div>
                 <Button type="submit" class="w-full" :disabled="processing"
                     >Continue</Button
                 >

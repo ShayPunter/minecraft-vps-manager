@@ -6,8 +6,11 @@ import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogC
 import CopyAddress from '@/components/CopyAddress.vue';
 import Heading from '@/components/Heading.vue';
 import StorageProblem from '@/components/admin/StorageProblem.vue';
-import IdleStopNote from '@/components/IdleStopNote.vue';
-import { Badge } from '@/components/ui/badge';
+import ServerStatusBadge from '@/components/ServerStatusBadge.vue';
+import ServerStatusLine from '@/components/ServerStatusLine.vue';
+import StaleNote from '@/components/StaleNote.vue';
+import ServerAnnouncer from '@/components/ServerAnnouncer.vue';
+import StopServerButton from '@/components/StopServerButton.vue';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -20,6 +23,7 @@ import {
     DialogTrigger,
 } from '@/components/ui/dialog';
 import { quietDelete } from '@/lib/utils';
+import { useStableOrder } from '@/composables/useStableOrder';
 import { useStatusPoll } from '@/composables/useStatusPoll';
 import { edit as alerts } from '@/routes/admin/alerts';
 import { edit as dns } from '@/routes/admin/dns';
@@ -43,7 +47,8 @@ defineOptions({
     },
 });
 
-useStatusPoll(
+const ordered = useStableOrder(() => props.servers);
+const staleSince = useStatusPoll(
     () => props.servers.map((server) => server.status),
     ['servers', 'running'],
 );
@@ -107,6 +112,9 @@ function runText(id: number): string | null {
                 <Link :href="create()">New server</Link>
             </Button>
         </div>
+
+        <StaleNote :since="staleSince" />
+        <ServerAnnouncer :servers="servers" />
 
         <p
             v-if="servers.length > 0"
@@ -180,7 +188,7 @@ function runText(id: number): string | null {
                 </thead>
                 <tbody class="block lg:table-row-group">
                     <tr
-                        v-for="server in servers"
+                        v-for="server in ordered"
                         :key="server.id"
                         class="block space-y-2 border-b p-4 last:border-0 lg:table-row lg:p-0"
                         :data-test="`server-row-${server.slug}`"
@@ -207,14 +215,7 @@ function runText(id: number): string | null {
                             }}
                         </td>
                         <td class="block lg:table-cell lg:px-4 lg:py-2">
-                            <Badge
-                                :variant="
-                                    server.status === 'online'
-                                        ? 'default'
-                                        : 'secondary'
-                                "
-                                >{{ server.status_label }}</Badge
-                            >
+                            <ServerStatusBadge :server="server" />
                             <span
                                 v-if="server.address"
                                 class="ml-2 font-mono text-xs"
@@ -233,20 +234,10 @@ function runText(id: number): string | null {
                             >
                                 {{ runText(server.id) }}
                             </p>
-                            <p
-                                v-if="server.status === 'online'"
-                                class="mt-1 text-xs text-muted-foreground"
-                                data-test="server-idle"
-                            >
-                                <IdleStopNote :server="server" />
-                            </p>
-                            <p
-                                v-if="server.error"
-                                class="mt-1 max-w-md text-xs text-destructive"
-                                data-test="server-error"
-                            >
-                                {{ server.error_label }}: {{ server.error }}
-                            </p>
+                            <ServerStatusLine
+                                :server="server"
+                                class="mt-1 max-w-md"
+                            />
                         </td>
                         <td class="block lg:table-cell lg:px-4 lg:py-2">
                             <div class="flex flex-wrap gap-2 lg:justify-end">
@@ -266,34 +257,18 @@ function runText(id: number): string | null {
                                         >Log</Link
                                     >
                                 </Button>
-                                <Form
+                                <StopServerButton
                                     v-if="server.can_stop"
-                                    v-bind="
-                                        ServerController.stop.form(server.slug)
-                                    "
-                                    :options="{ preserveScroll: true }"
-                                    v-slot="{ processing }"
-                                >
-                                    <Button
-                                        type="submit"
-                                        variant="outline"
-                                        size="sm"
-                                        :disabled="processing"
-                                        :aria-label="`Stop ${server.name}`"
-                                        >{{
-                                            server.status === 'stop_failed'
-                                                ? 'Retry stop'
-                                                : 'Stop'
-                                        }}</Button
-                                    >
-                                </Form>
+                                    :server="server"
+                                    admin
+                                />
                                 <Dialog v-if="server.can_force_delete">
                                     <DialogTrigger as-child>
                                         <Button
                                             variant="ghost"
                                             size="sm"
                                             :class="quietDelete"
-                                            :aria-label="`Delete the VPS of ${server.name} without saving`"
+                                            :aria-label="`Delete without saving: the VPS of ${server.name}`"
                                             >Delete without saving</Button
                                         >
                                     </DialogTrigger>

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, logIn, openSection, test } from './fixtures';
+import { expect, logIn, openSection, pressStop, test } from './fixtures';
 import { zip } from './zip';
 
 // Imports (#6092): a zip too big for the browser is copied into `<slug>/import/` on world
@@ -106,7 +106,7 @@ test('an admin imports a zip from the storage folder and its first start checks 
 
     // Stop it again, so the next specs aren't held back by the running-server cap.
     await page.goto('/dashboard');
-    await card.getByRole('button', { name: 'Stop Big Import' }).click();
+    await pressStop(card, 'Big Import');
     await expect(card.locator('[data-test="server-status"]')).toHaveText(
         'Stopped',
     );
