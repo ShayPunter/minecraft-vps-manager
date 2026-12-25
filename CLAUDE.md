@@ -680,7 +680,7 @@ a real paste would use the machine's clipboard.
 - Replaced worlds (#6731): an upload, import, link or direct upload pins the world it takes over from
   (`WorldArchive::keepReplaced()`, called in `Archives::record()` for every source but `save`), with the server's
   `SOFTWARE_SETTINGS`. `world_archives.settings['reason']`: `save` (noted on every save, not pinned), `replaced`, or none for a
-  start over. A world keeps the note of its own stop when it's replaced or current again: the form may already be set for the
+  start over. A world keeps the note of its own stop when it's replaced, set aside by a start over (#6877) or current again: the form may already be set for the
   next world. "Use this world" (`VersionUpdates::useWorld()`) switches to any archive with the software it was saved with,
   after checking the file on storage, and pins the one it leaves; a rollback does the same. Kept until the server is
   deleted. `has_level` false = no level.dat (a warning; zips are looked into with `ArchiveIndex`, null = not known).
