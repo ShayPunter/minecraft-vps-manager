@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, useForm } from '@inertiajs/vue3';
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import WorldStorageController from '@/actions/App/Http/Controllers/Admin/WorldStorageController';
 import DeletedWorlds from '@/components/admin/DeletedWorlds.vue';
 import Heading from '@/components/Heading.vue';
@@ -75,7 +75,42 @@ watch(
         if (previous && form.port === defaultPorts[previous]) {
             form.port = defaultPorts[driver];
         }
+
+        form.remove_password = false;
+        form.remove_private_key = false;
+
+        // An S3 access key is no SFTP user, and a typed secret isn't one for the other (#6752).
+        if ((driver === 's3') !== (previous === 's3')) {
+            form.username =
+                (props.storage.driver === 's3') === (driver === 's3')
+                    ? props.storage.username
+                    : '';
+            form.password = '';
+        }
     },
+);
+
+// What's saved is only offered for the type it was saved for (#6752).
+const savedPassword = computed(
+    () => props.storage.has_password && form.driver === props.storage.driver,
+);
+const savedPrivateKey = computed(
+    () => props.storage.has_private_key && form.driver === props.storage.driver,
+);
+
+// The last test's answer stays next to the button until a field changes (#6752).
+type TestResult = { ok: boolean; message: string };
+const testing = ref(false);
+const testResult = ref<TestResult | null>(null);
+let edits = 0;
+watch(
+    () => form.data(),
+    () => {
+        edits++;
+        testResult.value = null;
+        form.clearErrors('connection' as never);
+    },
+    { deep: true },
 );
 
 const errors = computed(
@@ -86,6 +121,7 @@ const selectClass =
     'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30';
 
 function save(): void {
+    testResult.value = null;
     form.put(WorldStorageController.update.url(), {
         preserveScroll: true,
         onSuccess: () => form.reset('password', 'private_key'),
@@ -93,7 +129,21 @@ function save(): void {
 }
 
 function testConnection(): void {
-    form.post(WorldStorageController.test.url(), { preserveScroll: true });
+    const asked = edits;
+    testResult.value = null;
+    testing.value = true;
+    form.post(WorldStorageController.test.url(), {
+        preserveScroll: true,
+        onFlash: (flash) => {
+            const answer = flash.connectionTest as TestResult | undefined;
+
+            // Not when the form has changed since: it says nothing about the new values.
+            if (answer && asked === edits) {
+                testResult.value = answer;
+            }
+        },
+        onFinish: () => (testing.value = false),
+    });
 }
 
 const sourceLabel = computed(() => {
@@ -287,15 +337,10 @@ const sourceLabel = computed(() => {
                     type="password"
                     autocomplete="new-password"
                     :placeholder="
-                        storage.has_password
-                            ? 'Saved: leave empty to keep it'
-                            : ''
+                        savedPassword ? 'Saved: leave empty to keep it' : ''
                     "
                 />
-                <div
-                    v-if="storage.has_password"
-                    class="flex items-center gap-2"
-                >
+                <div v-if="savedPassword" class="flex items-center gap-2">
                     <input
                         id="remove_password"
                         v-model="form.remove_password"
@@ -321,7 +366,7 @@ const sourceLabel = computed(() => {
                     spellcheck="false"
                     class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30"
                     :placeholder="
-                        storage.has_private_key
+                        savedPrivateKey
                             ? 'Saved: leave empty to keep it'
                             : '-----BEGIN OPENSSH PRIVATE KEY-----'
                     "
@@ -329,10 +374,7 @@ const sourceLabel = computed(() => {
                 <p class="text-sm text-muted-foreground">
                     Optional, instead of a password. Unencrypted OpenSSH or PEM.
                 </p>
-                <div
-                    v-if="storage.has_private_key"
-                    class="flex items-center gap-2"
-                >
+                <div v-if="savedPrivateKey" class="flex items-center gap-2">
                     <input
                         id="remove_private_key"
                         v-model="form.remove_private_key"
@@ -425,8 +467,20 @@ const sourceLabel = computed(() => {
                     :disabled="form.processing"
                     data-test="test-storage"
                     @click="testConnection"
-                    >Test connection</Button
+                    >{{ testing ? 'Testing…' : 'Test connection' }}</Button
                 >
+                <p
+                    role="status"
+                    class="basis-full text-sm empty:hidden"
+                    :class="
+                        testResult?.ok
+                            ? 'text-green-700 dark:text-green-400'
+                            : 'text-destructive'
+                    "
+                    data-test="test-result"
+                >
+                    {{ testResult?.message }}
+                </p>
             </div>
             <p class="text-sm text-muted-foreground">
                 Saving tests the connection first and only saves when it works.

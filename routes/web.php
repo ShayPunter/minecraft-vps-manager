@@ -80,11 +80,11 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         // VPS (max_running still applies), so it's throttled. Not with Start's own limiter:
         // queueing an update must not use up an admin's starts.
         Route::post('servers/{server}/version', [VersionUpdateController::class, 'store'])
-            ->middleware('throttle:10,1')->name('servers.version.store');
+            ->middleware('throttle:version-update')->name('servers.version.store');
         Route::delete('servers/{server}/version', [VersionUpdateController::class, 'destroy'])->name('servers.version.destroy');
         Route::post('servers/{server}/version/rollback', [VersionUpdateController::class, 'rollback'])->name('servers.version.rollback');
         Route::get('servers/{server}/version/mods', [VersionUpdateController::class, 'mods'])
-            ->middleware('throttle:30,1')->name('servers.version.mods');
+            ->middleware('throttle:version-mods')->name('servers.version.mods');
         // The server form's Modrinth picker (#5352).
         Route::get('modrinth/search', [ModrinthController::class, 'search'])->name('modrinth.search');
         Route::get('modrinth/projects/{project}/versions', [ModrinthController::class, 'versions'])
@@ -95,7 +95,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
 
         // A server's files: the saved world (#6116), or its VPS while it's online (#6496). Both ask
         // another machine, so it's throttled.
-        Route::prefix('servers/{server}/files')->name('servers.files.')->middleware('throttle:240,1')->group(function () {
+        Route::prefix('servers/{server}/files')->name('servers.files.')->middleware('throttle:server-files')->group(function () {
             Route::get('/', [ServerFileController::class, 'index'])->name('index');
             Route::get('content', [ServerFileController::class, 'show'])->name('show');
             Route::put('content', [ServerFileController::class, 'update'])->name('update');
@@ -111,7 +111,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::get('world-storage', [WorldStorageController::class, 'edit'])->name('world-storage.edit');
         Route::put('world-storage', [WorldStorageController::class, 'update'])->name('world-storage.update');
         Route::post('world-storage/test', [WorldStorageController::class, 'test'])
-            ->middleware('throttle:10,1')
+            ->middleware('throttle:storage-test')
             ->name('world-storage.test');
         // Worlds of deleted servers (#6559).
         Route::get('world-storage/deleted/{world}', [DeletedWorldController::class, 'show'])->name('deleted-worlds.show');
@@ -125,19 +125,19 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::post('servers/{server}/world/direct/abort', [WorldArchiveController::class, 'abortDirect'])->name('servers.world.direct.abort');
         // From a download link, streamed into storage by a queued job (#6094).
         Route::post('servers/{server}/world/link', [WorldArchiveController::class, 'importLink'])
-            ->middleware('throttle:10,1')
+            ->middleware('throttle:world-link')
             ->name('servers.world.link');
         Route::get('servers/{server}/world/{archive}', [WorldArchiveController::class, 'show'])->name('servers.world.show');
 
         // DNS names for servers (#5338). Saving calls Cloudflare, so it's throttled.
         Route::get('dns', [DnsController::class, 'edit'])->name('dns.edit');
-        Route::put('dns', [DnsController::class, 'update'])->middleware('throttle:10,1')->name('dns.update');
+        Route::put('dns', [DnsController::class, 'update'])->middleware('throttle:dns-save')->name('dns.update');
 
         // Where alerts go (#6545). Saving and testing make a request, so they're throttled.
         Route::get('alerts', [AlertController::class, 'edit'])->name('alerts.edit');
-        Route::put('alerts', [AlertController::class, 'update'])->middleware('throttle:10,1')->name('alerts.update');
+        Route::put('alerts', [AlertController::class, 'update'])->middleware('throttle:alert-save')->name('alerts.update');
         Route::delete('alerts', [AlertController::class, 'destroy'])->name('alerts.destroy');
-        Route::post('alerts/test', [AlertController::class, 'test'])->middleware('throttle:10,1')->name('alerts.test');
+        Route::post('alerts/test', [AlertController::class, 'test'])->middleware('throttle:alert-test')->name('alerts.test');
     });
 
 require __DIR__.'/settings.php';
