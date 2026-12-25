@@ -315,7 +315,10 @@ a real paste would use the machine's clipboard.
   with the app's keys, size checked on the bucket, recorded unchecked (`sha256` null, so
   the first start checks it like an import). The bucket needs a CORS rule (PUT from the
   app's origin, `ExposeHeaders: ETag`): `DirectUploads::corsRule()`, shown on Admin → World
-  storage. In testing/e2e the part links are `PUT /_fake-s3/{token}/{part}`
+  storage. A dropped connection (#6756) costs only the parts on their way: a request without an answer (network, 5xx, 90 s
+  without progress) is tried again until 10 minutes pass with nothing moving (3 when nothing ever arrived, the only case that
+  mentions CORS). `…/direct/renew` signs new links: after a 403, and every 30 minutes, which also keeps the 2 h session alive
+  for `complete`. Asking `complete` twice gives the same archive. In testing/e2e the part links are `PUT /_fake-s3/{token}/{part}`
   (`FakeS3PartController`, signed, outside the web middleware, registered in those envs
   only), parts kept in `.fake-s3-parts/` on the fake disk; E2E sets `MVM_S3_PART_MB=5`.
   Checked for real (Nov 28): headless Chromium on `artisan serve` (localhost) uploaded a

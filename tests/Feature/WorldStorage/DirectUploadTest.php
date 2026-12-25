@@ -84,9 +84,39 @@ class DirectUploadTest extends WorldStorageTestCase
         $this->assertDirectoryDoesNotExist($this->storageRoot.'/'.DirectUploads::FAKE_PARTS_FOLDER.'/'.$started['token']);
         $this->assertSame(['started', 'completed'], array_column(app(S3Transfers::class)->fakeLog(), 'action'));
 
-        // The token is spent.
+        // Asked again, by a browser that never got the answer (#6756): the same archive, once.
         $this->actingAs($admin)->post('/admin/servers/atm9/world/direct/complete', ['token' => $started['token'], 'etags' => $etags])
-            ->assertSessionHasErrors(['direct' => 'That upload has expired or was cancelled: start it again.']);
+            ->assertSessionHasNoErrors()
+            ->assertInertiaFlash('toast.message', "Uploaded {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it.");
+        $this->assertSame(1, WorldArchive::query()->count());
+        $this->assertNull($archive->refresh()->pinned_at);
+        $this->assertSame(['started', 'completed'], array_column(app(S3Transfers::class)->fakeLog(), 'action'));
+    }
+
+    public function test_expired_links_are_renewed_while_the_upload_goes_on(): void
+    {
+        $admin = User::factory()->admin()->create();
+        Server::factory()->create(['slug' => 'atm9']);
+        Server::factory()->create(['slug' => 'other']);
+        $this->saveS3();
+        $started = $this->start($admin, self::PART + 10);
+        $renew = fn (string $slug = 'atm9') => $this->postJson("/admin/servers/{$slug}/world/direct/renew", ['token' => $started['token']])->assertOk();
+
+        $this->travel(7)->hours();
+        $links = $renew()->json('part_urls');
+        $this->assertCount(2, $links);
+
+        // Past the first links' 12 hours, inside the new ones'. The upload itself lives on too.
+        $this->travel(6)->hours();
+        $this->putPart($started['part_urls'][0], 'x')->assertForbidden();
+        $this->putPart($links[0], str_repeat('a', self::PART))->assertOk();
+        $this->putPart($links[1], str_repeat('b', 10))->assertOk();
+        $renew('other')->assertExactJson(['error' => 'That upload has expired or was cancelled: start it again.']);
+        $this->post('/admin/servers/atm9/world/direct/complete', ['token' => $started['token'], 'etags' => [1 => '"a"', 2 => '"b"']])
+            ->assertSessionHasNoErrors();
+
+        $renew()->assertExactJson(['error' => 'That upload has expired or was cancelled: start it again.']);
+        $this->actingAs(User::factory()->create())->postJson('/admin/servers/atm9/world/direct/renew', ['token' => $started['token']])->assertNotFound();
     }
 
     public function test_a_missing_part_or_a_short_upload_is_refused_and_aborted(): void

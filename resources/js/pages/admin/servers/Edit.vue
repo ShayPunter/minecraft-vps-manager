@@ -415,6 +415,7 @@ const currentWorld = computed(
 // S3 world storage (#6093): straight from the browser to the bucket.
 const direct = useDirectUpload({
     start: WorldArchiveController.startDirect.url(props.server.slug),
+    renew: WorldArchiveController.renewDirect.url(props.server.slug),
     complete: WorldArchiveController.completeDirect.url(props.server.slug),
     abort: WorldArchiveController.abortDirect.url(props.server.slug),
 });
@@ -933,6 +934,14 @@ defineOptions({
                                         formatSize(direct.bytesPerSecond.value)
                                     }}/s
                                 </template>
+                            </p>
+                            <p
+                                v-if="direct.waiting.value"
+                                role="status"
+                                class="text-sm text-amber-700 dark:text-amber-400"
+                                data-test="direct-waiting"
+                            >
+                                {{ direct.waiting.value }}
                             </p>
                         </template>
                         <InputError
