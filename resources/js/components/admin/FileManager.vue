@@ -210,12 +210,16 @@ async function call(
 
         const answer = (await response.json()) as Answer;
         pending.value = answer.pending ?? pending.value;
-        restarting.value = answer.restarting ?? false;
-        serverBusy.value = answer.busy ?? false;
 
-        if (serverRun.value !== (answer.run ?? null)) {
-            serverRun.value = answer.run ?? null;
-            needsRestart.value = false;
+        // "Too many tries" (TooManyTries) says nothing about the server.
+        if (answer.run !== undefined) {
+            restarting.value = answer.restarting ?? false;
+            serverBusy.value = answer.busy ?? false;
+
+            if (serverRun.value !== answer.run) {
+                serverRun.value = answer.run;
+                needsRestart.value = false;
+            }
         }
 
         conflict.value = answer.conflict ?? null;

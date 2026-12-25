@@ -93,7 +93,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::get('servers/{server}/log', [ServerLogController::class, 'show'])->name('servers.log');
         Route::get('servers/{server}/log/lines', [ServerLogController::class, 'lines'])->name('servers.log.lines');
         Route::get('servers/{server}/log/download', [ServerLogController::class, 'download'])
-            ->middleware('throttle:30,1,log-download')->name('servers.log.download');
+            ->middleware('throttle:log-download')->name('servers.log.download');
 
         // A server's files: the saved world (#6116), or its VPS while it's online (#6496). Both ask
         // another machine, so it's throttled.
@@ -102,7 +102,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             Route::get('content', [ServerFileController::class, 'show'])->name('show');
             Route::put('content', [ServerFileController::class, 'update'])->name('update');
             Route::get('download', [ServerFileController::class, 'download'])
-                ->middleware('throttle:30,1,file-download')->name('download');
+                ->middleware('throttle:file-download')->name('download');
             Route::post('upload', [ServerFileController::class, 'upload'])->name('upload');
             Route::post('folder', [ServerFileController::class, 'makeFolder'])->name('folder');
             Route::delete('/', [ServerFileController::class, 'destroy'])->name('destroy');

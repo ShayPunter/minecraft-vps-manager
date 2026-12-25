@@ -23,6 +23,8 @@ class TooManyTries
         'version-update' => 10,
         'version-mods' => 30,
         'server-files' => 240,
+        'file-download' => 30,
+        'log-download' => 30,
         'storage-test' => 10,
         'world-link' => 10,
         'dns-save' => 10,
