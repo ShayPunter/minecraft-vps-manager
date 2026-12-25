@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Models\User;
 use App\Models\WorldArchive;
+use App\Servers\UpdateRefused;
+use App\Servers\VersionUpdates;
 use App\WorldStorage\ArchiveFormat;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DirectUploads;
@@ -50,13 +52,50 @@ class WorldArchiveController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        $replaces = $server->current_world_archive_id !== null;
+
         try {
             $archive = $archives->storeUpload($server, $request->file('archive'), $user);
         } catch (UnsafeArchive|StorageUnavailable|RuntimeException $e) {
             throw ValidationException::withMessages(['archive' => $e->getMessage()]);
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => "Uploaded {$archive->fileName()}. {$server->name} starts with it next time."]);
+        self::flashNewWorld($archive, "Uploaded {$archive->fileName()}. {$server->name} starts with it next time.", $replaces);
+
+        return back();
+    }
+
+    /**
+     * What became of the world from before, and whether there's one in the new file (#6731). A
+     * server pack without a world is fine, so that's a warning only.
+     */
+    private static function flashNewWorld(WorldArchive $archive, string $message, bool $replaces): void
+    {
+        $message .= $replaces ? ' The world from before is kept.' : '';
+
+        Inertia::flash('toast', $archive->has_level === false
+            ? ['type' => 'warning', 'message' => "{$message} It has no level.dat, so there may be no world in it."]
+            : ['type' => 'success', 'message' => $message]);
+    }
+
+    /**
+     * Back to a world the server still has (#6731).
+     */
+    public function useWorld(Server $server, WorldArchive $archive, Archives $archives, VersionUpdates $updates): RedirectResponse
+    {
+        abort_unless($archive->server_id === $server->id, 404);
+
+        try {
+            if (! $server->activeRun()->exists()) {
+                $archives->assertStored($archive);
+            }
+
+            $updates->useWorld($server, $archive);
+        } catch (UpdateRefused|StorageUnavailable|RuntimeException $e) {
+            throw ValidationException::withMessages(['use' => $e->getMessage()]);
+        }
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => "{$server->name} starts with {$archive->fileName()} next time, on {$server->softwareLabel()}. The world from before is kept."]);
 
         return back();
     }
@@ -78,13 +117,15 @@ class WorldArchiveController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        $replaces = $server->current_world_archive_id !== null;
+
         try {
             $archive = $archives->adoptImport($server, $data['name'], $user);
         } catch (StorageUnavailable|RuntimeException $e) {
             throw ValidationException::withMessages(['import' => $e->getMessage()]);
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => "Imported {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it."]);
+        self::flashNewWorld($archive, "Imported {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it.", $replaces);
 
         return back();
     }
@@ -142,13 +183,15 @@ class WorldArchiveController extends Controller
             $byPart[(int) $part] = $etag;
         }
 
+        $replaces = $server->current_world_archive_id !== null;
+
         try {
             $archive = $uploads->complete($server, $user, $data['token'], $byPart);
         } catch (StorageUnavailable|RuntimeException $e) {
             throw ValidationException::withMessages(['direct' => $e->getMessage()]);
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => "Uploaded {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it."]);
+        self::flashNewWorld($archive, "Uploaded {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it.", $replaces);
 
         return back();
     }

@@ -186,6 +186,7 @@ class LinkImports
 
             $archive = $this->archives->record($server, $path, $stored, null, 'import', null, $by, null);
             $path = null;
+            $this->archives->lookForLevel($archive);
             $this->put($server, ['state' => 'done', 'host' => $host, 'bytes' => $stored, 'total' => $stored, 'error' => null, 'file_name' => $archive->fileName()]);
             Log::info('World imported from a link', ['server' => $server->slug, 'host' => $host, 'archive' => $archive->id, 'size' => $stored, 'by' => $by->id]);
         } catch (Throwable $e) {

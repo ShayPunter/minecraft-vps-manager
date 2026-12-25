@@ -1,4 +1,11 @@
-import { expect, logIn, openSection, test, uploadZip } from './fixtures';
+import {
+    confirmReplace,
+    expect,
+    logIn,
+    openSection,
+    test,
+    uploadZip,
+} from './fixtures';
 import { zip } from './zip';
 
 // Direct uploads to an S3 bucket (#6093). In e2e the part links are the app's own fake part
@@ -104,6 +111,7 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
         },
         direct,
     );
+    await confirmReplace(page);
     await expect(
         direct.getByText('Upload a .zip or .tar.gz file.'),
     ).toBeVisible();
