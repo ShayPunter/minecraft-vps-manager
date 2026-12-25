@@ -15,7 +15,10 @@ import { zip } from './zip';
 
 test('an admin uploads a world straight to the S3 bucket in parts', async ({
     page,
+    context,
+    consoleErrors,
 }) => {
+    test.setTimeout(120_000);
     await logIn(page, 'direct-admin@example.com');
     await page.goto('/admin/world-storage');
     await page.getByLabel('Type').selectOption('s3');
@@ -115,6 +118,74 @@ test('an admin uploads a world straight to the S3 bucket in parts', async ({
     await expect(
         direct.getByText('Upload a .zip or .tar.gz file.'),
     ).toBeVisible();
+
+    // Nothing gets through from the start: only then is the CORS rule the suspect (#6756).
+    const waiting = direct.locator('[data-test="direct-waiting"]');
+    await page.route('**/_fake-s3/**', (route) => route.abort());
+    const big = {
+        name: 'dropped.zip',
+        mimeType: 'application/zip',
+        buffer: zip({ 'world/level.dat': 'x'.repeat(31 * 1024 * 1024) }),
+    };
+    await uploadZip(page, big, direct);
+    await confirmReplace(page);
+    await expect(waiting).toContainText("check the bucket's CORS rule");
+    await direct.locator('[data-test="cancel-direct-upload"]').click();
+    await expect(direct.getByText('Upload cancelled.')).toBeVisible();
+    await page.unroute('**/_fake-s3/**');
+
+    // The connection is gone for 30 seconds in the middle, and one link has expired by then.
+    const stored: string[] = [];
+    let offline = false;
+    let expired = false;
+    page.on('response', (response) => {
+        if (response.url().includes('/_fake-s3/') && response.ok()) {
+            stored.push(new URL(response.url()).pathname);
+
+            if (!offline) {
+                offline = true;
+                void context.setOffline(true);
+            }
+        }
+    });
+    let renewals = 0;
+    await page.route('**/world/direct/renew', (route) => {
+        renewals++;
+        return route.continue();
+    });
+    await uploadZip(page, big, direct);
+    await confirmReplace(page);
+    await expect(waiting).toHaveText(
+        'Connection lost, trying again. The finished parts are kept.',
+    );
+    await page.waitForTimeout(30_000);
+    await expect(waiting).toBeVisible();
+    await expect(direct.locator('[data-test="direct-error"]')).toBeHidden();
+    await page.route('**/_fake-s3/**', async (route) => {
+        if (expired) {
+            return route.continue();
+        }
+
+        expired = true;
+        return route.fulfill({ status: 403 });
+    });
+    await context.setOffline(false);
+    await expect(archives).toHaveCount(2, { timeout: 30_000 });
+    await expect(waiting).toBeHidden();
+    expect(renewals).toBe(1);
+    // Every part arrived once: what was finished before the drop wasn't sent again.
+    expect(stored).toHaveLength(7);
+    expect(new Set(stored).size).toBe(7);
+    // Chrome logs each dropped request itself.
+    const expected = consoleErrors.filter((e) =>
+        /net::ERR_|status of 403/.test(e),
+    );
+    expect(expected.length).toBeGreaterThan(0);
+    consoleErrors.splice(
+        0,
+        consoleErrors.length,
+        ...consoleErrors.filter((e) => !expected.includes(e)),
+    );
 
     // Back to SFTP, so the specs after this one start and stop with it.
     await page.goto('/admin/world-storage');

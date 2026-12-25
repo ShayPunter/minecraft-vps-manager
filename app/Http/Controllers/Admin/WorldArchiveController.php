@@ -167,7 +167,7 @@ class WorldArchiveController extends Controller
             'etags.*' => ['required', 'string', 'max:200'],
         ]);
 
-        if ($server->activeRun()->exists()) {
+        if ($server->activeRun()->exists() && $uploads->finished($server, $data['token']) === null) {
             $uploads->abort($server, $data['token']);
 
             throw ValidationException::withMessages(['direct' => "Stop {$server->name} first: its stop would save over the upload."]);
@@ -183,7 +183,7 @@ class WorldArchiveController extends Controller
             $byPart[(int) $part] = $etag;
         }
 
-        $replaces = $server->current_world_archive_id !== null;
+        $replaces = $server->current_world_archive_id !== null && $uploads->finished($server, $data['token']) === null;
 
         try {
             $archive = $uploads->complete($server, $user, $data['token'], $byPart);
@@ -194,6 +194,18 @@ class WorldArchiveController extends Controller
         self::flashNewWorld($archive, "Uploaded {$archive->fileName()}. {$server->name} starts with it next time, and that start checks it.", $replaces);
 
         return back();
+    }
+
+    /**
+     * New part links while an upload is going (#6756). Fetched, so a refusal is a 200 with `error`.
+     */
+    public function renewDirect(Request $request, Server $server, DirectUploads $uploads): JsonResponse
+    {
+        try {
+            return response()->json($uploads->renew($server, (string) $request->input('token')));
+        } catch (StorageUnavailable|RuntimeException $e) {
+            return response()->json(['error' => $e->getMessage()]);
+        }
     }
 
     /**

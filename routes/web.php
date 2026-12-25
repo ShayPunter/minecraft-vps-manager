@@ -125,6 +125,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         Route::post('servers/{server}/world/import', [WorldArchiveController::class, 'import'])->name('servers.world.import');
         // Straight from the browser to an S3 bucket (#6093).
         Route::post('servers/{server}/world/direct', [WorldArchiveController::class, 'startDirect'])->name('servers.world.direct.start');
+        Route::post('servers/{server}/world/direct/renew', [WorldArchiveController::class, 'renewDirect'])->name('servers.world.direct.renew');
         Route::post('servers/{server}/world/direct/complete', [WorldArchiveController::class, 'completeDirect'])->name('servers.world.direct.complete');
         Route::post('servers/{server}/world/direct/abort', [WorldArchiveController::class, 'abortDirect'])->name('servers.world.direct.abort');
         // From a download link, streamed into storage by a queued job (#6094).
