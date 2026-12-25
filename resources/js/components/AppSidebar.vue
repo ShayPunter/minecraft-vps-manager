@@ -48,26 +48,20 @@ const stopListening = [
 ];
 onUnmounted(() => stopListening.forEach((stop) => stop()));
 
-const mainNavItems = computed<NavItem[]>(() => [
-    {
-        title: 'Dashboard',
-        href: dashboard(),
-        icon: LayoutGrid,
-    },
-    ...(page.props.auth.isAdmin
-        ? [
-              { title: 'Servers', href: adminServers(), icon: Server },
-              { title: 'Users', href: adminUsers(), icon: Users },
-              {
-                  title: 'World storage',
-                  href: adminWorldStorage(),
-                  icon: HardDrive,
-              },
-              { title: 'DNS', href: adminDns(), icon: Globe },
-              { title: 'Alerts', href: adminAlerts(), icon: Bell },
-          ]
-        : []),
-]);
+const isAdmin = computed(() => page.props.auth.isAdmin);
+
+const mainNavItems: NavItem[] = [
+    { title: 'Dashboard', href: dashboard(), icon: LayoutGrid },
+];
+
+// Pages say "Admin → DNS": this is that Admin (#6761).
+const adminNavItems: NavItem[] = [
+    { title: 'Servers', href: adminServers(), icon: Server },
+    { title: 'Users', href: adminUsers(), icon: Users },
+    { title: 'World storage', href: adminWorldStorage(), icon: HardDrive },
+    { title: 'DNS', href: adminDns(), icon: Globe },
+    { title: 'Alerts', href: adminAlerts(), icon: Bell },
+];
 
 const repositoryUrl = 'https://github.com/ShayPunter/minecraft-vps-manager';
 
@@ -96,10 +90,11 @@ const footerNavItems: NavItem[] = [
 
         <SidebarContent>
             <NavMain :items="mainNavItems" />
+            <NavMain v-if="isAdmin" label="Admin" :items="adminNavItems" />
         </SidebarContent>
 
         <SidebarFooter>
-            <NavFooter :items="footerNavItems" />
+            <NavFooter v-if="isAdmin" :items="footerNavItems" />
             <NavUser />
         </SidebarFooter>
     </Sidebar>

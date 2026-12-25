@@ -35,7 +35,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { focusFirstError, problemCount } from '@/lib/formErrors';
 import { formatSize } from '@/lib/utils';
-import { index, log as serverLog } from '@/routes/admin/servers';
+import { edit, index, log as serverLog } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
 import type {
     BootTimeouts,
@@ -466,9 +466,12 @@ function describe(archive: {
 }
 
 defineOptions({
-    layout: {
-        breadcrumbs: [{ title: 'Servers', href: index() }],
-    },
+    layout: (page: { server: { name: string; slug: string } }) => ({
+        breadcrumbs: [
+            { title: 'Servers', href: index() },
+            { title: page.server.name, href: edit(page.server.slug) },
+        ],
+    }),
 });
 </script>
 
