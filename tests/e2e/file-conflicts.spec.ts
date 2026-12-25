@@ -127,8 +127,18 @@ test('typed text survives another admin, a start and a stop', async ({
     const card = other.locator('[data-test="server-two-desks"]');
     await card.getByRole('button', { name: 'Start Two Desks' }).click();
     await expect(card).toContainText('Online', { timeout: 30_000 });
-    await page.getByRole('button', { name: 'Save file' }).click();
     const moved = page.locator('[data-test="file-moved"]');
+    // Over the limit: only that is said, nothing about where the server is.
+    await page.route('**/files/content', (route) =>
+        route.fulfill({ json: { error: 'Too many tries. Wait a minute.' } }),
+    );
+    await page.getByRole('button', { name: 'Save file' }).click();
+    await expect(page.locator('[data-test="files-error"]')).toHaveText(
+        'Too many tries. Wait a minute.',
+    );
+    await expect(moved).toHaveCount(0);
+    await page.unroute('**/files/content');
+    await page.getByRole('button', { name: 'Save file' }).click();
     await expect(moved).toContainText('The server has started');
     await expect(page.locator('[data-test="files-error"]')).toHaveCount(0);
     await expect(mine).toHaveValue('price: 6\n');
