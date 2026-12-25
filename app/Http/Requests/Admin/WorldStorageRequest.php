@@ -196,7 +196,16 @@ class WorldStorageRequest extends FormRequest
 
     private function savedSecret(?WorldStorageSetting $saved, string $attribute): ?string
     {
+        // A secret only fits the type it was saved for (#6752): an SFTP password is no S3 key.
         if ($saved === null) {
+            /** @var array<string, mixed> $env */
+            $env = config('world_storage.env');
+            $fromEnv = StorageSettings::fromEnv($env);
+
+            return $fromEnv?->driver !== $this->input('driver') ? null : ($attribute === 'password' ? $fromEnv->password : $fromEnv->privateKey);
+        }
+
+        if ($saved->driver !== $this->input('driver')) {
             return null;
         }
 

@@ -25,7 +25,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $minecraft_version
  * @property int|null $minecraft_build
  * @property int|null $java_version
- * @property array<string, mixed>|null $settings set when the server started over (#6571): the software settings that go with this world (Server attributes), and "label"
+ * @property array<string, mixed>|null $settings the software settings that go with this world (Server attributes, SOFTWARE_SETTINGS), "label" and "reason": "save", "replaced" (#6731), or none for a start over (#6571)
+ * @property bool|null $has_level whether an upload or import holds a level.dat (#6731); null = not known
  * @property string|null $world_version the version its level.dat names (#6553), null = not known
  * @property CarbonImmutable|null $version_checked_at when that was looked at (WorldVersion)
  * @property list<array{name: string, sha512: string}>|null $mods a Fabric server's mods/*.jar as saved (#6115); null = not listed
@@ -36,6 +37,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class WorldArchive extends Model
 {
+    /** Server attributes that belong to the files in its folder: set aside and put back with them. */
+    public const SOFTWARE_SETTINGS = ['software', 'minecraft_version', 'minecraft_build', 'java_version', 'start_command', 'heap_mb', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'run_sh', 'user_jvm_args'];
+
     /**
      * @return BelongsTo<Server, $this>
      */
@@ -71,6 +75,7 @@ class WorldArchive extends Model
      */
     public function pin(Server $server, string $version): void
     {
+        $this->settings = null;
         $this->pinned_at = now();
         $this->pinned_for = $version;
         $this->software = $server->software->value;
@@ -80,11 +85,58 @@ class WorldArchive extends Model
         $this->save();
     }
 
+    /**
+     * What the server runs with this world (#6731), so switching back to it brings that along.
+     * Doesn't save.
+     */
+    public function noteSoftware(Server $server, string $reason): void
+    {
+        $this->settings = [
+            ...array_intersect_key($server->getAttributes(), array_flip(self::SOFTWARE_SETTINGS)),
+            'label' => $server->softwareLabel(),
+            'reason' => $reason,
+        ];
+    }
+
+    /**
+     * Another world takes its place as the current one (#6731): kept until the server is deleted.
+     * What its stop noted stays: the form may have been changed for the next world since.
+     *
+     * @param  Server  $server  as the database has it now
+     */
+    public function keepReplaced(Server $server): void
+    {
+        if (($this->settings['reason'] ?? null) === 'save') {
+            $this->settings = [...$this->settings, 'reason' => 'replaced'];
+        } else {
+            $this->noteSoftware($server, 'replaced');
+        }
+
+        $this->pinned_at = now();
+        $this->pinned_for = null;
+        $this->save();
+    }
+
+    /** Set aside when the server started over (#6571). */
+    public function isBeforeStartOver(): bool
+    {
+        return $this->pinned_at !== null && $this->settings !== null && ! isset($this->settings['reason']);
+    }
+
+    /** Set aside when an upload, an import or a switch put another world in its place (#6731). */
+    public function wasReplaced(): bool
+    {
+        return $this->pinned_at !== null && ($this->settings['reason'] ?? null) === 'replaced';
+    }
+
+    /**
+     * A normal archive again. What a stop noted stays with it (#6731).
+     */
     public function unpin(): void
     {
         $this->pinned_at = null;
         $this->pinned_for = null;
-        $this->settings = null;
+        $this->settings = $this->settings !== null ? [...$this->settings, 'reason' => 'save'] : null;
         $this->save();
     }
 
@@ -99,6 +151,7 @@ class WorldArchive extends Model
             'files' => 'array',
             'mods' => 'array',
             'settings' => 'array',
+            'has_level' => 'boolean',
             'pinned_at' => 'datetime',
             'version_checked_at' => 'datetime',
             'minecraft_build' => 'integer',

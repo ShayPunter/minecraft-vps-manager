@@ -192,10 +192,39 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
+        // mobile-menu.spec and contrast.spec (#6737, #6738).
+        User::factory()->create([
+            'name' => 'Shelly Player',
+            'email' => 'shell-player@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+        // two-factor-setup.spec and password-hint.spec (#6760, #6759).
+        foreach (['setup', 'password'] as $name) {
+            User::factory()->create([
+                'name' => 'Shelly '.ucfirst($name),
+                'email' => "shell-{$name}@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
+        foreach (['admin', 'contrast-light', 'contrast-dark'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Shelly '.ucfirst($name),
+                'email' => "shell-{$name}@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
+
         // alerts.spec (#6545).
         User::factory()->admin()->create([
             'name' => 'Ada Alert',
             'email' => 'alerts-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
+        // world-switch.spec (#6731).
+        User::factory()->admin()->create([
+            'name' => 'Wes Worlds',
+            'email' => 'worlds-admin@example.com',
             'created_at' => now()->subYear(),
         ]);
 

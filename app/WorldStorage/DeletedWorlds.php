@@ -18,7 +18,8 @@ use Throwable;
 /**
  * Deleting a server "with its saved worlds" isn't final at once (#6559): the world it would have
  * started with next, and any world from before a start over (#6571), stay in storage for
- * `world_storage.keep_deleted_days`. An admin can download them, or restore one as a new server.
+ * `world_storage.keep_deleted_days`. Deleting it without them keeps every world until an admin
+ * deletes it here (#6755). An admin can download them, or restore one as a new server.
  */
 class DeletedWorlds
 {
@@ -31,7 +32,7 @@ class DeletedWorlds
         'eula_accepted_at', 'eula_accepted_by',
     ];
 
-    private const ARCHIVE_FIELDS = ['sha256', 'source', 'files', 'mods', 'uploaded_by', 'world_version', 'version_checked_at'];
+    private const ARCHIVE_FIELDS = ['sha256', 'source', 'files', 'mods', 'uploaded_by', 'world_version', 'version_checked_at', 'has_level'];
 
     private const SLUG_MAX = 40;
 
@@ -48,7 +49,7 @@ class DeletedWorlds
 
     /**
      * The saves worth keeping when the server goes: its current world (else its newest save), and
-     * the worlds from before a start over, which hold a different world.
+     * the worlds from before a start over or a replacement (#6731), which can be a different world.
      *
      * @return Collection<int, WorldArchive>
      */
@@ -58,7 +59,7 @@ class DeletedWorlds
         $newest = $archives->firstWhere('id', $server->current_world_archive_id) ?? $archives->first();
 
         return $archives
-            ->filter(fn (WorldArchive $archive): bool => $archive->id === $newest?->id || $archive->settings !== null)
+            ->filter(fn (WorldArchive $archive): bool => $archive->id === $newest?->id || $archive->isBeforeStartOver() || $archive->wasReplaced())
             ->values()
             ->toBase();
     }
@@ -67,24 +68,27 @@ class DeletedWorlds
      * Delete the server and keep these saves of it. The files stay where they are.
      *
      * @param  Collection<int, WorldArchive>  $archives
+     * @param  bool  $untilAsked  no date: only an admin removes them (#6755)
      */
-    public function deleteServer(Server $server, Collection $archives): void
+    public function deleteServer(Server $server, Collection $archives, bool $untilAsked = false): void
     {
-        DB::transaction(function () use ($server, $archives): void {
+        DB::transaction(function () use ($server, $archives, $untilAsked): void {
             foreach ($archives as $archive) {
+                // The current world goes with the server's software, any other one with its own.
+                $own = $archive->id !== $server->current_world_archive_id ? $archive->settings : null;
                 $world = new DeletedWorld;
                 $world->server_name = $server->name;
                 $world->server_slug = $server->slug;
-                $world->label = $archive->settings !== null ? (string) ($archive->settings['label'] ?? '') : $server->softwareLabel();
+                $world->label = $own !== null ? (string) ($own['label'] ?? '') : $server->softwareLabel();
                 $world->server = [
                     ...array_intersect_key($server->attributesToArray(), array_flip(self::SERVER_SETTINGS)),
-                    'before_start_over' => $archive->settings,
+                    'before_start_over' => $own,
                 ];
                 $world->path = $archive->path;
                 $world->size = $archive->size;
                 $world->archive = array_intersect_key($archive->attributesToArray(), array_flip(self::ARCHIVE_FIELDS));
                 $world->saved_at = $archive->created_at;
-                $world->delete_after = now()->addDays(self::days());
+                $world->delete_after = $untilAsked ? null : now()->addDays(self::days());
                 $world->save();
             }
 
@@ -129,6 +133,11 @@ class DeletedWorlds
                 $archive->path = $world->path;
                 $archive->size = $world->size;
                 $archive->created_at = $world->saved_at;
+
+                if ($archive->source === 'save') {
+                    $archive->noteSoftware($server, 'save');
+                }
+
                 $archive->save();
 
                 $server->current_world_archive_id = $archive->id;
@@ -160,13 +169,14 @@ class DeletedWorlds
     }
 
     /**
-     * Scheduled hourly: remove the ones whose time is up. One that won't go is tried again.
+     * Scheduled hourly: remove the ones whose time is up, never one without a date. One that won't
+     * go is tried again.
      */
     public function purge(): int
     {
         $deleted = 0;
 
-        foreach (DeletedWorld::query()->where('delete_after', '<=', now())->orderBy('id')->get() as $world) {
+        foreach (DeletedWorld::query()->whereNotNull('delete_after')->where('delete_after', '<=', now())->orderBy('id')->get() as $world) {
             try {
                 $this->delete($world);
                 $deleted++;
@@ -181,18 +191,18 @@ class DeletedWorlds
     /**
      * For Admin → World storage.
      *
-     * @return list<array{id: int, server_name: string, label: string|null, file_name: string, size: int, saved_at: string|null, delete_after: string}>
+     * @return list<array{id: int, server_name: string, label: string|null, file_name: string, size: int, saved_at: string|null, delete_after: string|null}>
      */
     public function props(): array
     {
-        return array_values(DeletedWorld::query()->orderBy('delete_after')->orderBy('id')->get()->map(fn (DeletedWorld $world): array => [
+        return array_values(DeletedWorld::query()->orderByRaw('delete_after is null')->orderBy('delete_after')->orderBy('id')->get()->map(fn (DeletedWorld $world): array => [
             'id' => $world->id,
             'server_name' => $world->server_name,
             'label' => $world->label,
             'file_name' => $world->fileName(),
             'size' => $world->size,
             'saved_at' => $world->saved_at?->toIso8601String(),
-            'delete_after' => $world->delete_after->toIso8601String(),
+            'delete_after' => $world->delete_after?->toIso8601String(),
         ])->all());
     }
 

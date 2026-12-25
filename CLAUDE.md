@@ -61,6 +61,10 @@ output. Run with the real binary:
 `E2ESeeder::TOTP_SECRET`, codes made in the spec); its "paste" is `keyboard.insertText`, since
 a real paste would use the machine's clipboard.
 
+`tests/e2e/shell.ts` has `openWithServers()` (a page with server cards that aren't in the database,
+so other specs' lists stay empty) and `axe()` (`@axe-core/playwright`); `contrast.spec` measures text,
+outlines and focus rings in light and dark (#6737; the colour rules are in `resources/css/app.css`).
+
 ## Code map
 
 - `App\Enums\Role` (`admin` / `player`), stored in `users.role`. Never mass assigned: only the
@@ -244,7 +248,7 @@ a real paste would use the machine's clipboard.
 - When a request fails (#6733): `useStatusPoll` never lets a failed check reach the page (Inertia would cover it with the
   server's error page); it returns when the list was last right after 3 missed checks, for `StaleNote`, and reloads the list
   when the tab becomes visible. Start and Stop forms spread `serverActionErrors` (`lib/serverActions.ts`): toasts, or the page
-  again on a 404/419 (the dashboard then goes to the login page). The `server-start` limiter answers Inertia with a toast.
+  again on a 404/419 (the dashboard then goes to the login page).
 - Status on the pages (#6740, #6741): `ServerStatusBadge` + `ServerStatusLine` on the cards and in Admin → Servers. The presenter
   sends `look` (online, moving, attention, off: colour and list order) and, for players and guests, plain words: `Starting` +
   `progress` ("Step 2 of 3: …") and a next step (`nextStep()`) as `error`, with `error_label` null. Admins keep the exact label and
@@ -262,6 +266,9 @@ a real paste would use the machine's clipboard.
 - Large text (#6764): cards must fit 390 px with 200% text, so nothing in `ServerCard` may be `nowrap` (`status.spec`).
 - Stop is `StopServerButton` everywhere (#6734). It asks first when `players_online` isn't 0 on an online server, so also right
   after it came online (no ping yet): E2E uses `pressStop(scope, name)` from `fixtures.ts`.
+- Limits (#6751, `App\Http\TooManyTries`): every throttled route has its own named limiter. Laravel counts all unnamed
+  ones (`throttle:10,1`) of a user in one counter; a test refuses them. Over the limit: a toast on Inertia visits, a 200 with
+  `error` on the fetch() routes, else the plain 429.
 - World storage (#5288, `App\WorldStorage`): one SFTP or FTP(S) server, set in Admin →
   World storage (`WorldStorageSetting`, one row; password and private key `encrypted` +
   `$hidden`, never sent to the page: it only gets `has_password`). The env
@@ -279,7 +286,7 @@ a real paste would use the machine's clipboard.
   `WorldStorage::FAKE_HOST_KEY` and host `unreachable.invalid` fails the test.
   `Archives`: `WorldArchive` rows + files under `<slug>/` (`Ymd-His-<rand>-upload.zip`),
   `servers.current_world_archive_id` = what the next start downloads, only the newest 3
-  kept (`prune()`, never the current one). Uploads go through `ZipInspector` (no absolute
+  kept (`prune()`, never the current one or a pinned one). Uploads go through `ZipInspector` (no absolute
   paths, `..`, backslashes, drive letters or symlinks), are refused while a run is active,
   and are size-checked on storage before they count. Downloads stream through the app.
   Deleting a server keeps its archives unless `delete_archives` is ticked (then see Deleted servers' worlds).
@@ -327,7 +334,10 @@ a real paste would use the machine's clipboard.
   with the app's keys, size checked on the bucket, recorded unchecked (`sha256` null, so
   the first start checks it like an import). The bucket needs a CORS rule (PUT from the
   app's origin, `ExposeHeaders: ETag`): `DirectUploads::corsRule()`, shown on Admin → World
-  storage. In testing/e2e the part links are `PUT /_fake-s3/{token}/{part}`
+  storage. A dropped connection (#6756) costs only the parts on their way: a request without an answer (network, 5xx, 90 s
+  without progress) is tried again until 10 minutes pass with nothing moving (3 when nothing ever arrived, the only case that
+  mentions CORS). `…/direct/renew` signs new links: after a 403, and every 30 minutes, which also keeps the 2 h session alive
+  for `complete`. Asking `complete` twice gives the same archive. In testing/e2e the part links are `PUT /_fake-s3/{token}/{part}`
   (`FakeS3PartController`, signed, outside the web middleware, registered in those envs
   only), parts kept in `.fake-s3-parts/` on the fake disk; E2E sets `MVM_S3_PART_MB=5`.
   Checked for real (Nov 28): headless Chromium on `artisan serve` (localhost) uploaded a
@@ -697,13 +707,23 @@ a real paste would use the machine's clipboard.
   `settings`), so old worlds add up in storage until the server is deleted. `rollback()` puts world and settings back,
   for packs and custom servers too (`RollBack.vue`). Properties and players on the form stay; run.sh,
   user_jvm_args.txt and waiting file manager changes go. Refused while a run is active.
+- Replaced worlds (#6731): an upload, import, link or direct upload pins the world it takes over from
+  (`WorldArchive::keepReplaced()`, called in `Archives::record()` for every source but `save`), with the server's
+  `SOFTWARE_SETTINGS`. `world_archives.settings['reason']`: `save` (noted on every save, not pinned), `replaced`, or none for a
+  start over. A world keeps the note of its own stop when it's replaced, set aside by a start over (#6877) or current again: the form may already be set for the
+  next world. "Use this world" (`VersionUpdates::useWorld()`) switches to any archive with the software it was saved with,
+  after checking the file on storage, and pins the one it leaves; a rollback does the same. Kept until the server is
+  deleted. `has_level` false = no level.dat (a warning; zips are looked into with `ArchiveIndex`, null = not known).
+  The page asks first (`ReplaceWorld.vue`; E2E: `confirmReplace(page)` after a second upload). E2E: `world-switch.spec`.
 - Deleted servers' worlds (#6559, `App\WorldStorage\DeletedWorlds`, `deleted_worlds`): deleting a server with
   `delete_archives` ticked removes its older saves at once and keeps the current one (else the newest), plus worlds from
   before a start over, for `world_storage.keep_deleted_days` (30). The files never move. A row holds the server's settings
   and its WorldArchive's fields, so Admin → World storage can restore it as a new server (a free slug, the address only if
   nobody took it, a new share link). `worlds:purge-deleted` runs hourly; one that won't delete stays for the next hour.
   A cache lock per world keeps a purge and a restore apart. A path in `deleted_worlds` counts as taken for imports, since
-  a slug can be used again. Without the box nothing changed: files stay, and only `app:world-history` lists them.
+  a slug can be used again. Without the box every world gets a row without `delete_after` (#6755): listed and
+  restored the same way, each with the software noted on it, and only an admin removes it. Worlds kept by deletes before
+  that have no row; `app:world-history` lists their files.
 - File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
   server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
   `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged

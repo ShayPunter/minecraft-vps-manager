@@ -352,7 +352,7 @@ class SoftwareChangeTest extends TestCase
         $this->post('/admin/servers/survival/version/rollback')->assertInertiaFlash('toast.message', 'Survival is back on Vanilla 26.3, with the world from before.');
         $this->assertSame([Software::Vanilla, '26.3'], $this->runs($server));
         $this->assertSame([25, $world->id, "old\n", $command], [$server->java_version, $server->current_world_archive_id, $server->run_sh, $server->start_command]);
-        $this->assertNull($world->refresh()->settings);
+        $this->assertSame(['save', '26.3', null], [$world->refresh()->settings['reason'] ?? null, $world->settings['minecraft_version'] ?? null, $world->pinned_at]);
     }
 
     public function test_starting_over_with_a_pack_and_back_to_a_custom_server(): void

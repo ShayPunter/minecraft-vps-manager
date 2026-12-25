@@ -10,6 +10,7 @@ withDefaults(
     defineProps<{
         errors: Record<string, string | undefined>;
         roles: RoleOption[];
+        passwordHint: string;
         name?: string;
         email?: string;
         role?: string;
@@ -88,7 +89,15 @@ withDefaults(
             :required="passwordRequired"
             autocomplete="new-password"
             :placeholder="passwordRequired ? '' : 'Leave blank to keep it'"
+            aria-describedby="password-hint"
         />
+        <p
+            id="password-hint"
+            class="text-sm text-muted-foreground"
+            data-test="password-hint"
+        >
+            {{ passwordHint }}
+        </p>
         <InputError :message="errors.password" />
     </div>
 

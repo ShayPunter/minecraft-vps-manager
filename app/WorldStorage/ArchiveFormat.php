@@ -3,6 +3,7 @@
 namespace App\WorldStorage;
 
 use App\Servers\ServerFiles;
+use ZipArchive;
 
 /**
  * The archive formats a world can come in: zip, and tar.gz (also .tgz). The stored file's
@@ -63,6 +64,34 @@ final class ArchiveFormat
         };
 
         return $format;
+    }
+
+    /**
+     * Whether there's a world in it (#6731), for a file that passed assertSafe(). Null = can't tell.
+     */
+    public static function hasLevel(string $path): ?bool
+    {
+        if (self::sniff($path) === self::TAR_GZ) {
+            foreach (TarGz::entries($path) as $entry) {
+                if (basename($entry['name']) === 'level.dat') {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        $zip = new ZipArchive;
+
+        if ($zip->open($path, ZipArchive::RDONLY) !== true) {
+            return null;
+        }
+
+        try {
+            return $zip->locateName('level.dat', ZipArchive::FL_NODIR) !== false;
+        } finally {
+            $zip->close();
+        }
     }
 
     /**

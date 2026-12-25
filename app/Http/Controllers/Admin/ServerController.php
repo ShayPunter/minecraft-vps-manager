@@ -129,7 +129,12 @@ class ServerController extends Controller
                         'current' => $archive->id === $server->current_world_archive_id,
                         // Kept as the world from before this version update (#6115).
                         'pinned_for' => $archive->pinned_for,
-                        'start_over' => $archive->settings !== null,
+                        'start_over' => $archive->isBeforeStartOver(),
+                        // Kept because another world took its place (#6731).
+                        'replaced' => $archive->wasReplaced(),
+                        'has_level' => $archive->has_level,
+                        // What the server runs once it's the current world again; null = as now.
+                        'software' => $archive->settings['label'] ?? null,
                     ])->all(),
                 'storageProblem' => $storageProblem,
                 'running' => $server->activeRun()->exists(),
@@ -312,9 +317,9 @@ class ServerController extends Controller
     }
 
     /**
-     * The saved worlds stay on the storage server unless `delete_archives` is ticked (#5288):
-     * then the older ones go now, and the one it would have started with next is kept for
-     * DeletedWorlds::days() (#6559).
+     * The saved worlds stay until an admin deletes them in Admin → World storage (#6755), unless
+     * `delete_archives` is ticked: then the older ones go now, and the one it would have started
+     * with next is kept for DeletedWorlds::days() (#6559).
      */
     public function destroy(Request $request, Server $server, Archives $archives, DeletedWorlds $worlds, FileManager $files): RedirectResponse
     {
@@ -326,7 +331,8 @@ class ServerController extends Controller
 
         $name = $server->name;
         $message = "Deleted {$name}.";
-        $kept = collect();
+        $kept = $server->worldArchives()->orderByDesc('id')->get()->toBase();
+        $untilAsked = true;
 
         if ($request->boolean('delete_archives') && $server->worldArchives()->exists()) {
             $kept = $worlds->worthKeeping($server);
@@ -338,14 +344,15 @@ class ServerController extends Controller
                 return back();
             }
 
+            $untilAsked = false;
             $message = "Deleted {$name}. Its newest world stays in Admin → World storage for ".DeletedWorlds::days().' days.';
-        } elseif ($server->worldArchives()->exists()) {
-            $message = "Deleted {$name}. Its saved worlds are still in storage, under {$server->slug}/.";
+        } elseif ($kept->isNotEmpty()) {
+            $message = "Deleted {$name}. Its saved worlds stay in Admin → World storage until you delete them there.";
         }
 
         Log::info('Server deleted', ['server' => $server->slug, 'archives_deleted' => $request->boolean('delete_archives'), 'by' => $request->user()?->id]);
         $files->forget($server);
-        $worlds->deleteServer($server, $kept);
+        $worlds->deleteServer($server, $kept, $untilAsked);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 

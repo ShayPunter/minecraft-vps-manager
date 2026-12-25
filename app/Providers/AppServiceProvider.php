@@ -8,6 +8,7 @@ use App\Cloud\HetznerCloud;
 use App\Dns\CloudflareDns;
 use App\Dns\DnsProvider;
 use App\Dns\FakeDnsProvider;
+use App\Http\TooManyTries;
 use App\Minecraft\FakePlayers;
 use App\Minecraft\FakeVersions;
 use App\Minecraft\Modrinth\FakeModrinth;
@@ -39,8 +40,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
-use Inertia\Inertia;
-use Symfony\Component\HttpFoundation\Response;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -138,17 +137,9 @@ class AppServiceProvider extends ServiceProvider
 
         // Start creates a VPS (real money): a few a minute per person, or per IP for guests.
         RateLimiter::for('server-start', fn (Request $request): Limit => Limit::perMinute(5)
-            ->by($request->user()?->id !== null ? 'user:'.$request->user()->id : 'ip:'.$request->ip())
-            // The usual message on the page (#6733), instead of a bare "429 Too Many Requests".
-            ->response(function (Request $request, array $headers): Response {
-                if (! $request->hasHeader('X-Inertia')) {
-                    return response('Too Many Requests', 429, $headers);
-                }
+            ->by($request->user()?->id !== null ? 'user:'.$request->user()->id : 'ip:'.$request->ip()));
 
-                Inertia::flash('toast', ['type' => 'error', 'message' => 'Too many tries. Wait a minute, then press Start again.']);
-
-                return back();
-            }));
+        TooManyTries::register();
 
         // A run's log shipper posts every 2 seconds, or back to back while it catches up on a
         // big modpack's boot (up to 120 × 250 lines a minute; Shay, Nov 29). Counted per run **and**
