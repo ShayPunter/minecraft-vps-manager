@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\User;
+use App\Support\PasswordHint;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -50,6 +51,7 @@ class UserController extends Controller
 
         return Inertia::render('admin/users/Create', [
             'roles' => Role::options(),
+            'passwordHint' => PasswordHint::text(),
         ]);
     }
 
@@ -86,6 +88,7 @@ class UserController extends Controller
                 'is_self' => $request->user()?->is($user) ?? false,
             ],
             'roles' => Role::options(),
+            'passwordHint' => PasswordHint::text(),
         ]);
     }
 

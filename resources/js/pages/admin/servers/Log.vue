@@ -425,7 +425,7 @@ onBeforeUnmount(stopPolling);
                     }"
                     :data-level="level(line) ?? undefined"
                 >
-                    <span class="text-neutral-500 select-none"
+                    <span class="text-neutral-400 select-none"
                         >[{{ sourceLabels[line.source] }}]
                     </span>
                     {{ line.line }}

@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -25,6 +26,22 @@ class HandleInertiaRequests extends Middleware
     public function version(Request $request): ?string
     {
         return parent::version($request);
+    }
+
+    /**
+     * Forms get the first error of each field, except for a password: that one says everything
+     * that's wrong with it, so nobody finds the rules one failure at a time (#6759).
+     */
+    public function resolveValidationErrors(Request $request)
+    {
+        $errors = parent::resolveValidationErrors($request);
+
+        if (isset($errors->password)) {
+            $all = $request->session()->get('errors')->getBag('default')->get('password');
+            $errors->password = implode(' ', array_unique(Arr::flatten($all)));
+        }
+
+        return $errors;
     }
 
     /**

@@ -16,7 +16,8 @@ import {
 import { formatSize } from '@/lib/utils';
 import type { DeletedWorld } from '@/types/servers';
 
-// The worlds of servers deleted with their saved worlds (#6559), until their time is up.
+// The worlds of deleted servers: until their time is up (#6559), or kept until an admin deletes
+// them (#6755).
 
 defineProps<{ worlds: DeletedWorld[] }>();
 
@@ -34,7 +35,7 @@ function formatDay(iso: string): string {
         <Heading
             variant="small"
             title="Worlds of deleted servers"
-            description="The newest world of a server you deleted with its saved worlds. Restore it as a new server before its day, or it goes for good."
+            description="Restore one as a new server, or download it. A world with a day goes for good on that day; the others stay until you delete them."
         />
 
         <p v-if="worlds.length === 0" class="text-sm text-muted-foreground">
@@ -57,7 +58,11 @@ function formatDay(iso: string): string {
                         {{ formatDate(world.saved_at) }}
                     </p>
                     <p class="text-xs" data-test="deleted-world-day">
-                        Goes for good on {{ formatDay(world.delete_after) }}
+                        {{
+                            world.delete_after
+                                ? `Goes for good on ${formatDay(world.delete_after)}`
+                                : 'Kept until you delete it'
+                        }}
                     </p>
                 </div>
                 <div class="flex flex-wrap gap-2">

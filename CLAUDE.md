@@ -61,6 +61,10 @@ output. Run with the real binary:
 `E2ESeeder::TOTP_SECRET`, codes made in the spec); its "paste" is `keyboard.insertText`, since
 a real paste would use the machine's clipboard.
 
+`tests/e2e/shell.ts` has `openWithServers()` (a page with server cards that aren't in the database,
+so other specs' lists stay empty) and `axe()` (`@axe-core/playwright`); `contrast.spec` measures text,
+outlines and focus rings in light and dark (#6737; the colour rules are in `resources/css/app.css`).
+
 ## Code map
 
 - `App\Enums\Role` (`admin` / `player`), stored in `users.role`. Never mass assigned: only the
@@ -693,7 +697,7 @@ a real paste would use the machine's clipboard.
 - Replaced worlds (#6731): an upload, import, link or direct upload pins the world it takes over from
   (`WorldArchive::keepReplaced()`, called in `Archives::record()` for every source but `save`), with the server's
   `SOFTWARE_SETTINGS`. `world_archives.settings['reason']`: `save` (noted on every save, not pinned), `replaced`, or none for a
-  start over. A world keeps the note of its own stop when it's replaced or current again: the form may already be set for the
+  start over. A world keeps the note of its own stop when it's replaced, set aside by a start over (#6877) or current again: the form may already be set for the
   next world. "Use this world" (`VersionUpdates::useWorld()`) switches to any archive with the software it was saved with,
   after checking the file on storage, and pins the one it leaves; a rollback does the same. Kept until the server is
   deleted. `has_level` false = no level.dat (a warning; zips are looked into with `ArchiveIndex`, null = not known).
@@ -704,7 +708,9 @@ a real paste would use the machine's clipboard.
   and its WorldArchive's fields, so Admin → World storage can restore it as a new server (a free slug, the address only if
   nobody took it, a new share link). `worlds:purge-deleted` runs hourly; one that won't delete stays for the next hour.
   A cache lock per world keeps a purge and a restore apart. A path in `deleted_worlds` counts as taken for imports, since
-  a slug can be used again. Without the box nothing changed: files stay, and only `app:world-history` lists them.
+  a slug can be used again. Without the box every world gets a row without `delete_after` (#6755): listed and
+  restored the same way, each with the software noted on it, and only an admin removes it. Worlds kept by deletes before
+  that have no row; `app:world-history` lists their files.
 - File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
   server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
   `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged

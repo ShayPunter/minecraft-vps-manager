@@ -9,6 +9,7 @@ use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
 use App\Models\WorldArchive;
+use App\Servers\VersionUpdates;
 use App\WorldStorage\Archives;
 use App\WorldStorage\WorldStorage;
 use Illuminate\Http\UploadedFile;
@@ -179,6 +180,24 @@ class SwitchWorldTest extends WorldStorageTestCase
         $this->upload();
 
         $this->assertPlayedOn263($played);
+    }
+
+    public function test_starting_over_keeps_what_the_worlds_own_stop_noted(): void
+    {
+        $server = $this->server();
+        $played = $this->saved($server);
+        $updates = app(VersionUpdates::class);
+
+        // Twice: a rollback leaves the note on the world, so the second time is right as well.
+        for ($i = 0; $i < 2; $i++) {
+            $this->editForNextWorld($server);
+            $updates->startOver($server->refresh(), ['software' => 'paper', 'minecraft_version' => '26.4']);
+            $this->assertTrue($played->refresh()->isBeforeStartOver());
+            $this->assertPlayedOn263($played);
+
+            $updates->rollback($server->refresh());
+            $this->assertSame([Software::Vanilla, '26.3', null], [$server->refresh()->software, $server->minecraft_version, $server->pack_url]);
+        }
     }
 
     public function test_an_import_keeps_the_world_it_replaces(): void
