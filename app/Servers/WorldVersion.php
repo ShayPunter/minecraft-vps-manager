@@ -99,6 +99,15 @@ class WorldVersion
             $archive->version_checked_at = now();
         }
 
+        // The version noted with the save (#6731) follows what the world just said, and only that.
+        if ($info !== null && ($archive->settings['reason'] ?? null) === 'save' && $server->minecraft_version === $info['version']) {
+            $archive->settings = [
+                ...$archive->settings,
+                ...array_intersect_key($server->getAttributes(), array_flip(['software', 'minecraft_version', 'minecraft_build', 'java_version', 'start_command'])),
+                'label' => $server->softwareLabel(),
+            ];
+        }
+
         $archive->save();
     }
 
