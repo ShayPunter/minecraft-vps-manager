@@ -36,6 +36,8 @@ class TooManyTries
         'alert-save' => 10,
         'alert-test' => 10,
         'password-change' => 6,
+        // Fortify's own page; without a name in config/fortify.php it's an unnamed 6,1.
+        'password-confirm' => 6,
     ];
 
     /** Called with fetch(): like their own refusals, a 200 with `error`. */

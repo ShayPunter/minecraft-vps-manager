@@ -853,7 +853,7 @@ class ServerLauncher
         $changes = $archive !== null ? $this->files->changes($server) : [];
         $changeUrls = [];
 
-        if ($archive !== null && $storage !== null && $storage->isS3()) {
+        if ($archive !== null && $storage->isS3()) {
             try {
                 // S3 (#5347): a link to this one archive, valid a little longer than the job.
                 $linkSeconds = $server->prepareTimeoutSeconds(false) + 600;
