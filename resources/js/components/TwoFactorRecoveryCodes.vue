@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Form } from '@inertiajs/vue3';
 import { Eye, EyeOff, LockKeyhole, RefreshCw } from '@lucide/vue';
-import { nextTick, onMounted, ref, useTemplateRef } from 'vue';
+import { nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import AlertError from '@/components/AlertError.vue';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,6 +13,11 @@ import {
 } from '@/components/ui/card';
 import { useTwoFactorAuth } from '@/composables/useTwoFactorAuth';
 import { regenerateRecoveryCodes } from '@/routes/two-factor';
+
+const props = defineProps<{
+    /** 2FA was turned on just now: show the codes at once, and ask to save them (#6760). */
+    saveNow?: boolean;
+}>();
 
 const { recoveryCodesList, fetchRecoveryCodes, errors } = useTwoFactorAuth();
 const isRecoveryCodesVisible = ref<boolean>(false);
@@ -30,6 +35,20 @@ const toggleRecoveryCodesVisibility = async () => {
         recoveryCodeSectionRef.value?.scrollIntoView({ behavior: 'smooth' });
     }
 };
+
+watch(
+    () => props.saveNow,
+    async (saveNow) => {
+        if (!saveNow) {
+            return;
+        }
+
+        isRecoveryCodesVisible.value = true;
+        await nextTick();
+        recoveryCodeSectionRef.value?.focus();
+    },
+    { immediate: true },
+);
 
 onMounted(async () => {
     if (!recoveryCodesList.value.length) {
@@ -79,20 +98,25 @@ onMounted(async () => {
                     </Button>
                 </Form>
             </div>
-            <div
-                :class="[
-                    'relative overflow-hidden transition-all duration-300',
-                    isRecoveryCodesVisible
-                        ? 'h-auto opacity-100'
-                        : 'h-0 opacity-0',
-                ]"
-            >
+            <!-- v-if: codes that are only out of sight are still read out by a screen reader. -->
+            <div v-if="isRecoveryCodesVisible" data-test="recovery-codes">
                 <div v-if="errors?.length" class="mt-6">
                     <AlertError :errors="errors" />
                 </div>
                 <div v-else class="mt-3 space-y-3">
+                    <p
+                        v-if="saveNow"
+                        class="text-sm font-medium"
+                        data-test="save-codes-now"
+                    >
+                        Save these now. Without your phone, one of them is the
+                        only way in.
+                    </p>
                     <div
                         ref="recoveryCodeSectionRef"
+                        role="group"
+                        aria-label="Recovery codes"
+                        tabindex="-1"
                         class="grid gap-1 rounded-lg bg-muted p-4 font-mono text-sm"
                     >
                         <div v-if="!recoveryCodesList.length" class="space-y-2">

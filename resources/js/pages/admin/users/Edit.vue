@@ -15,6 +15,7 @@ defineProps<{
         is_self: boolean;
     };
     roles: { value: string; label: string }[];
+    passwordHint: string;
 }>();
 
 defineOptions({
@@ -38,6 +39,7 @@ defineOptions({
             <UserFields
                 :errors="errors"
                 :roles="roles"
+                :password-hint="passwordHint"
                 :name="editing.name"
                 :email="editing.email"
                 :role="editing.role"

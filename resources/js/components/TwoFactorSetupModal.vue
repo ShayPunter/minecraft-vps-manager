@@ -33,6 +33,7 @@ const { resolvedAppearance } = useAppearance();
 
 const props = defineProps<Props>();
 const isOpen = defineModel<boolean>('isOpen');
+const emit = defineEmits<{ enabled: [] }>();
 
 const { copy, copied } = useClipboard();
 const { qrCodeSvg, manualSetupKey, clearSetupData, fetchSetupData, errors } =
@@ -81,7 +82,19 @@ const handleModalNextStep = () => {
     }
 
     clearSetupData();
+    finish();
+};
+
+const finish = () => {
     isOpen.value = false;
+    emit('enabled');
+};
+
+// The recovery codes get the focus then, not the button that is gone.
+const keepFocus = (event: Event) => {
+    if (props.twoFactorEnabled) {
+        event.preventDefault();
+    }
 };
 
 const resetModalState = () => {
@@ -111,7 +124,7 @@ watch(
 
 <template>
     <Dialog :open="isOpen" @update:open="isOpen = $event">
-        <DialogContent class="sm:max-w-md">
+        <DialogContent class="sm:max-w-md" @close-auto-focus="keepFocus">
             <DialogHeader class="flex items-center justify-center">
                 <div
                     class="mb-3 w-auto rounded-full border border-border bg-card p-0.5 shadow-sm"
@@ -149,13 +162,14 @@ watch(
             </DialogHeader>
 
             <div
-                class="relative flex w-auto flex-col items-center justify-center space-y-5"
+                class="relative flex w-auto flex-col items-center justify-center gap-5"
             >
                 <template v-if="!showVerificationStep">
                     <AlertError v-if="errors?.length" :errors="errors" />
+                    <!-- On a phone the key and the button come first: nobody can scan their own screen (#6760). -->
                     <template v-else>
                         <div
-                            class="relative mx-auto flex max-w-md items-center overflow-hidden"
+                            class="relative order-4 mx-auto flex max-w-md items-center overflow-hidden sm:order-1"
                         >
                             <div
                                 class="relative mx-auto aspect-square w-64 overflow-hidden rounded-lg border border-border"
@@ -184,25 +198,33 @@ watch(
                             </div>
                         </div>
 
-                        <div class="flex w-full items-center space-x-5">
+                        <div
+                            class="order-2 flex w-full items-center space-x-5 sm:order-2"
+                        >
                             <Button class="w-full" @click="handleModalNextStep">
                                 {{ modalConfig.buttonText }}
                             </Button>
                         </div>
 
                         <div
-                            class="relative flex w-full items-center justify-center"
+                            class="relative order-3 flex w-full items-center justify-center"
                         >
                             <div
                                 class="absolute inset-0 top-1/2 h-px w-full bg-border"
                             />
-                            <span class="relative bg-card px-2 py-1"
-                                >or, enter the code manually</span
-                            >
+                            <span class="relative bg-card px-2 py-1">
+                                <span class="sm:hidden"
+                                    >or scan this with another device</span
+                                >
+                                <span class="hidden sm:inline"
+                                    >or enter the key by hand</span
+                                >
+                            </span>
                         </div>
 
                         <div
-                            class="flex w-full items-center justify-center space-x-2"
+                            class="order-1 flex w-full items-center justify-center space-x-2 sm:order-4"
+                            data-test="two-factor-key"
                         >
                             <div
                                 class="flex w-full items-stretch overflow-hidden rounded-xl border border-border"
@@ -242,7 +264,7 @@ watch(
                         error-bag="confirmTwoFactorAuthentication"
                         reset-on-error
                         @finish="code = ''"
-                        @success="isOpen = false"
+                        @success="finish"
                         v-slot="{ errors, processing }"
                     >
                         <input type="hidden" name="code" :value="code" />
