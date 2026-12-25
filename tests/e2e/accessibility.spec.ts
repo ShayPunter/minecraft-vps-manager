@@ -145,3 +145,35 @@ test('settings and admin pages: names and structure', async ({ page }) => {
     ).toBeVisible();
     expect(await axe(page), '2FA setup').toEqual([]);
 });
+
+test('on a phone, the buttons people tap are 44 px high', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await logIn(page, 'shell-touch@example.com');
+    await openWithServers(page, '/dashboard', [
+        server(),
+        server({
+            id: 9002,
+            name: 'Skyblock',
+            slug: 'skyblock',
+            status: 'online',
+            status_label: 'Online',
+            address: 'skyblock.example.com',
+            can_start: false,
+            can_stop: true,
+        }),
+    ]);
+    const tall = async (name: string, role: 'button' | 'link' = 'button') => {
+        const target = page.getByRole(role, { name, exact: true });
+        await expect(target).toBeVisible();
+        expect(
+            (await target.boundingBox())!.height,
+            name,
+        ).toBeGreaterThanOrEqual(44);
+    };
+    await tall('Copy the address of Skyblock');
+    await tall('Toggle sidebar');
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+    await expect(page.getByRole('dialog', { name: 'Menu' })).toBeVisible();
+    await tall('Dashboard', 'link');
+    await tall('Close');
+});

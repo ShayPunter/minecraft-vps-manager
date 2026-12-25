@@ -206,7 +206,7 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
-        foreach (['admin', 'contrast-light', 'contrast-dark', 'menu', 'axe', 'focus'] as $name) {
+        foreach (['admin', 'contrast-light', 'contrast-dark', 'menu', 'axe', 'focus', 'touch'] as $name) {
             User::factory()->admin()->create([
                 'name' => 'Shelly '.ucfirst($name),
                 'email' => "shell-{$name}@example.com",
