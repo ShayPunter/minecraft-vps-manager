@@ -39,9 +39,28 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
     await page.getByLabel('User').fill('u123456-sub1');
     await page.getByLabel('Password', { exact: true }).fill('storage-pass-123');
     await page.locator('[data-test="test-storage"]').click();
-    await expect(
-        page.getByText("Couldn't connect to unreachable.invalid:23"),
-    ).toBeVisible();
+    await expect(page.locator('[data-test="test-result"]')).toContainText(
+        "Couldn't connect to unreachable.invalid:23",
+    );
+    // It stays (a toast is gone after 4 s) until a field changes (#6752).
+    await page.waitForTimeout(5000);
+    await expect(page.locator('[data-test="test-result"]')).toContainText(
+        "Couldn't connect",
+    );
+    await page.getByLabel('Host', { exact: true }).fill('storage.example.com');
+    await expect(page.locator('[data-test="test-result"]')).toBeHidden();
+    await page.route('**/admin/world-storage/test', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await route.continue();
+    });
+    await page.locator('[data-test="test-storage"]').click();
+    await expect(page.locator('[data-test="test-storage"]')).toHaveText(
+        'Testing…',
+    );
+    await expect(page.locator('[data-test="test-result"]')).toContainText(
+        'Connected, and the base folder is writable.',
+    );
+    await page.unroute('**/admin/world-storage/test');
     await expect(status).toContainText('Not set up');
 
     // A refused sign-in says so, with what to check on a Storage Box (#5348).
@@ -59,6 +78,8 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
     await expect(
         page.getByText('"External reachability" must be on'),
     ).toBeVisible();
+    await page.getByLabel('Password', { exact: true }).fill('wrong-again');
+    await expect(page.locator('[data-test="connection-error"]')).toBeHidden();
     await expect(status).toContainText('Not set up');
     await page.getByLabel('Port').fill('23');
 
@@ -254,7 +275,19 @@ test('an admin switches world storage to S3 and back (#5347)', async ({
     await page.getByLabel('Type').selectOption('s3');
     await expect(page.getByLabel('Host', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Port')).toHaveCount(0);
-    await expect(page.getByLabel('Access key')).toBeVisible();
+    // Nothing of the SFTP login is offered as an S3 key (#6752), and switching back has it again.
+    await expect(page.getByLabel('Access key')).toHaveValue('');
+    await expect(
+        page.getByLabel('Secret key', { exact: true }),
+    ).toHaveAttribute('placeholder', '');
+    await expect(page.getByLabel(/^Remove the saved/)).toHaveCount(0);
+    await page.getByLabel('Type').selectOption('sftp');
+    await expect(page.getByLabel('User')).toHaveValue('u123456-sub1');
+    await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute(
+        'placeholder',
+        'Saved: leave empty to keep it',
+    );
+    await page.getByLabel('Type').selectOption('s3');
     await expect(page.getByLabel('Folder prefix (optional)')).toBeVisible();
 
     await page

@@ -39,7 +39,7 @@ class WorldStorageController extends Controller
             $storage->settings();
             $problem = null;
         } catch (StorageUnavailable $e) {
-            $problem = $e->getMessage();
+            $problem = $e->here;
         }
 
         return Inertia::render('admin/world-storage/Edit', [
@@ -77,7 +77,8 @@ class WorldStorageController extends Controller
 
         $this->log($request, 'World storage connection tested', ['ok' => $result->ok]);
 
-        Inertia::flash('toast', ['type' => $result->ok ? 'success' : 'error', 'message' => $result->message]);
+        // Shown next to the button until a field changes (#6752), not as a toast.
+        Inertia::flash('connectionTest', ['ok' => $result->ok, 'message' => $result->message]);
 
         return back();
     }
