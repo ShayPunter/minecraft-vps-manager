@@ -691,7 +691,9 @@ a real paste would use the machine's clipboard.
   and its WorldArchive's fields, so Admin → World storage can restore it as a new server (a free slug, the address only if
   nobody took it, a new share link). `worlds:purge-deleted` runs hourly; one that won't delete stays for the next hour.
   A cache lock per world keeps a purge and a restore apart. A path in `deleted_worlds` counts as taken for imports, since
-  a slug can be used again. Without the box nothing changed: files stay, and only `app:world-history` lists them.
+  a slug can be used again. Without the box every world gets a row without `delete_after` (#6755): listed and
+  restored the same way, each with the software noted on it, and only an admin removes it. Worlds kept by deletes before
+  that have no row; `app:world-history` lists their files.
 - File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
   server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
   `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged

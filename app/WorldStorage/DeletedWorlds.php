@@ -18,7 +18,8 @@ use Throwable;
 /**
  * Deleting a server "with its saved worlds" isn't final at once (#6559): the world it would have
  * started with next, and any world from before a start over (#6571), stay in storage for
- * `world_storage.keep_deleted_days`. An admin can download them, or restore one as a new server.
+ * `world_storage.keep_deleted_days`. Deleting it without them keeps every world until an admin
+ * deletes it here (#6755). An admin can download them, or restore one as a new server.
  */
 class DeletedWorlds
 {
@@ -67,13 +68,14 @@ class DeletedWorlds
      * Delete the server and keep these saves of it. The files stay where they are.
      *
      * @param  Collection<int, WorldArchive>  $archives
+     * @param  bool  $untilAsked  no date: only an admin removes them (#6755)
      */
-    public function deleteServer(Server $server, Collection $archives): void
+    public function deleteServer(Server $server, Collection $archives, bool $untilAsked = false): void
     {
-        DB::transaction(function () use ($server, $archives): void {
+        DB::transaction(function () use ($server, $archives, $untilAsked): void {
             foreach ($archives as $archive) {
-                // Set aside with its own software; any other one goes with the server's.
-                $own = $archive->isBeforeStartOver() || $archive->wasReplaced() ? $archive->settings : null;
+                // The current world goes with the server's software, any other one with its own.
+                $own = $archive->id !== $server->current_world_archive_id ? $archive->settings : null;
                 $world = new DeletedWorld;
                 $world->server_name = $server->name;
                 $world->server_slug = $server->slug;
@@ -86,7 +88,7 @@ class DeletedWorlds
                 $world->size = $archive->size;
                 $world->archive = array_intersect_key($archive->attributesToArray(), array_flip(self::ARCHIVE_FIELDS));
                 $world->saved_at = $archive->created_at;
-                $world->delete_after = now()->addDays(self::days());
+                $world->delete_after = $untilAsked ? null : now()->addDays(self::days());
                 $world->save();
             }
 
@@ -167,13 +169,14 @@ class DeletedWorlds
     }
 
     /**
-     * Scheduled hourly: remove the ones whose time is up. One that won't go is tried again.
+     * Scheduled hourly: remove the ones whose time is up, never one without a date. One that won't
+     * go is tried again.
      */
     public function purge(): int
     {
         $deleted = 0;
 
-        foreach (DeletedWorld::query()->where('delete_after', '<=', now())->orderBy('id')->get() as $world) {
+        foreach (DeletedWorld::query()->whereNotNull('delete_after')->where('delete_after', '<=', now())->orderBy('id')->get() as $world) {
             try {
                 $this->delete($world);
                 $deleted++;
@@ -188,18 +191,18 @@ class DeletedWorlds
     /**
      * For Admin → World storage.
      *
-     * @return list<array{id: int, server_name: string, label: string|null, file_name: string, size: int, saved_at: string|null, delete_after: string}>
+     * @return list<array{id: int, server_name: string, label: string|null, file_name: string, size: int, saved_at: string|null, delete_after: string|null}>
      */
     public function props(): array
     {
-        return array_values(DeletedWorld::query()->orderBy('delete_after')->orderBy('id')->get()->map(fn (DeletedWorld $world): array => [
+        return array_values(DeletedWorld::query()->orderByRaw('delete_after is null')->orderBy('delete_after')->orderBy('id')->get()->map(fn (DeletedWorld $world): array => [
             'id' => $world->id,
             'server_name' => $world->server_name,
             'label' => $world->label,
             'file_name' => $world->fileName(),
             'size' => $world->size,
             'saved_at' => $world->saved_at?->toIso8601String(),
-            'delete_after' => $world->delete_after->toIso8601String(),
+            'delete_after' => $world->delete_after?->toIso8601String(),
         ])->all());
     }
 
