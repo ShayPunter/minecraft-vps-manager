@@ -4,6 +4,7 @@ import {
     expect,
     logIn,
     openSection,
+    pressStop,
     test,
     uploadZip,
 } from './fixtures';
@@ -176,7 +177,7 @@ test('typed text survives another admin, a start and a stop', async ({
         .click();
     await expect(mine).toHaveValue('price: 7\n');
     await mine.fill('price: 8\n');
-    await card.getByRole('button', { name: 'Stop Two Desks' }).click();
+    await pressStop(card, 'Two Desks');
     await expect(card).toContainText('Stopped', { timeout: 30_000 });
     await page.getByRole('button', { name: 'Save file' }).click();
     await expect(moved).toContainText('The server has stopped');

@@ -192,7 +192,7 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
-        // mobile-menu, contrast and menu.spec (#6737, #6738, #6761).
+        // mobile-menu, contrast, menu and accessibility.spec (#6737, #6738, #6761, #6758).
         User::factory()->create([
             'name' => 'Shelly Player',
             'email' => 'shell-player@example.com',
@@ -206,7 +206,7 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
-        foreach (['admin', 'contrast-light', 'contrast-dark', 'menu'] as $name) {
+        foreach (['admin', 'contrast-light', 'contrast-dark', 'menu', 'axe', 'focus', 'touch'] as $name) {
             User::factory()->admin()->create([
                 'name' => 'Shelly '.ucfirst($name),
                 'email' => "shell-{$name}@example.com",
@@ -262,11 +262,21 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
+
+        // status.spec (#6733, #6734): one admin per test, for the limits on logins and starts.
+        foreach (['checks', 'start', 'stop', 'words', 'share', 'wait', 'notice', 'layout'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Stat '.ucfirst($name),
+                'email' => "status-{$name}-admin@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */
     public const TOTP_SECRETS = [
         'two-factor-typed@example.com' => 'JBSWY3DPEHPK3PXP',
         'two-factor-pasted@example.com' => 'KRSXG5CTMVRXEZLU',
+        'two-factor-named@example.com' => 'GEZDGNBVGY3TQOJQ',
     ];
 }

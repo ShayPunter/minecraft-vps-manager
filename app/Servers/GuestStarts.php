@@ -32,12 +32,28 @@ class GuestStarts
      */
     public static function usedToday(Server $server): int
     {
+        return self::usedTodayBy([$server->id])[$server->id] ?? 0;
+    }
+
+    /**
+     * The same for a page of servers, in one query. Servers without any are left out.
+     *
+     * @param  array<int, int>  $serverIds
+     * @return array<int, int> server id => starts
+     */
+    public static function usedTodayBy(array $serverIds): array
+    {
         return ServerRun::query()
-            ->where('server_id', $server->id)
+            ->whereIn('server_id', $serverIds)
             ->whereNull('started_by')
             ->where('started_by_join', false)
             ->where('created_at', '>=', now()->startOfDay())
-            ->count();
+            ->selectRaw('server_id, count(*) as starts')
+            ->groupBy('server_id')
+            ->toBase()
+            ->pluck('starts', 'server_id')
+            ->map(fn ($starts): int => (int) $starts)
+            ->all();
     }
 
     /**

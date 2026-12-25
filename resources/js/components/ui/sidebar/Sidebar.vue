@@ -36,7 +36,7 @@ const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
       data-slot="sidebar"
       data-mobile="true"
       :side="side"
-      class="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:flex [&>button]:size-9 [&>button]:items-center [&>button]:justify-center [&>button]:opacity-100"
+      class="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:flex [&>button]:top-2.5 [&>button]:right-2.5 [&>button]:size-11 [&>button]:items-center [&>button]:justify-center [&>button]:opacity-100"
       :style="{
         '--sidebar-width': SIDEBAR_WIDTH_MOBILE,
       }"

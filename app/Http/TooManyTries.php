@@ -18,6 +18,11 @@ class TooManyTries
 {
     public const MESSAGE = 'Too many tries. Wait a minute.';
 
+    public const START_MESSAGE = 'Too many tries. Wait a minute, then press Start again.';
+
+    /** Start, which guests press too. */
+    private const STARTS = ['servers.start', 'share.start'];
+
     /** Tries a minute, per user. */
     public const PER_MINUTE = [
         'version-update' => 10,
@@ -53,11 +58,11 @@ class TooManyTries
             return response()->json(['error' => self::MESSAGE], 200, $e->getHeaders());
         }
 
-        if (! $request->header('X-Inertia') || ($request->user() === null && ! $request->routeIs('servers.start', 'share.start'))) {
+        if (! $request->header('X-Inertia') || ($request->user() === null && ! $request->routeIs(...self::STARTS))) {
             return null;
         }
 
-        Inertia::flash('toast', ['type' => 'error', 'message' => self::MESSAGE]);
+        Inertia::flash('toast', ['type' => 'error', 'message' => $request->routeIs(...self::STARTS) ? self::START_MESSAGE : self::MESSAGE]);
 
         // 303, so a PUT is followed with a GET.
         return back(303);

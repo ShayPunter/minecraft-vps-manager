@@ -1,8 +1,9 @@
 // First: it has to listen for Back before Inertia does.
 import '@/lib/popState';
-import { createInertiaApp } from '@inertiajs/vue3';
+import { createInertiaApp, router } from '@inertiajs/vue3';
 import { defineAsyncComponent } from 'vue';
 import { initializeTheme } from '@/composables/useAppearance';
+import { focusFirstWrongField } from '@/lib/fieldErrors';
 import { initializeFlashToast } from '@/lib/flashToast';
 
 // Their own chunks (#5753): the guest pages (/ and /s/{token}, opened on phones) have no
@@ -52,3 +53,6 @@ initializeTheme();
 
 // This will listen for flash toast data from the server...
 initializeFlashToast();
+
+// A refused form: the first wrong field gets the focus.
+router.on('error', () => void focusFirstWrongField());

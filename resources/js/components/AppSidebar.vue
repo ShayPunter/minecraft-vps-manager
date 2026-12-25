@@ -89,8 +89,10 @@ const footerNavItems: NavItem[] = [
         </SidebarHeader>
 
         <SidebarContent>
-            <NavMain :items="mainNavItems" />
-            <NavMain v-if="isAdmin" label="Admin" :items="adminNavItems" />
+            <nav aria-label="Main" class="flex flex-col gap-2">
+                <NavMain :items="mainNavItems" />
+                <NavMain v-if="isAdmin" label="Admin" :items="adminNavItems" />
+            </nav>
         </SidebarContent>
 
         <SidebarFooter>

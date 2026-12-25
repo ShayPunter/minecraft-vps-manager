@@ -115,6 +115,8 @@ class WorldSyncTest extends TestCase
 
         $this->actingAs($player)->post('/servers/vanilla/start')
             ->assertInertiaFlash('toast.type', 'error')
+            ->assertInertiaFlash('toast.message', "Servers can't be started yet. Ask an admin.");
+        $this->actingAs(User::factory()->admin()->create())->post('/servers/vanilla/start')
             ->assertInertiaFlash('toast.message', "Servers can't start until world storage is set up (an admin does that in Admin → World storage), because the world couldn't be saved when it stops.");
 
         $this->assertSame(0, ServerRun::query()->count());

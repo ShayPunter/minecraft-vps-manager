@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, logIn, openSection, test } from './fixtures';
+import { expect, logIn, openSection, pressStop, test } from './fixtures';
 
 // Wake on join (#5620): the waker's address in Admin → DNS, "Wake on join" on a server,
 // and its name pointing at the waker while it's stopped. Cloudflare is the fake: records
@@ -92,7 +92,7 @@ test('a stopped server that wakes on join has its name at the waker', async ({
 
     await page.goto('/admin/servers');
     const row = page.locator('[data-test="server-row-night-owl"]');
-    await row.getByRole('button', { name: 'Stop Night Owl' }).click();
+    await pressStop(row, 'Night Owl');
     await expect(
         page.getByText(
             'Stopped Night Owl. The world is saved and the VPS is deleted.',

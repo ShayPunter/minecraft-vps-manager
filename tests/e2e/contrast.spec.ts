@@ -16,6 +16,7 @@ const notAnswering = server({
     slug: 'skyblock',
     status: 'online',
     status_label: 'Not responding',
+    look: 'attention',
     health: 'not_responding',
     address: 'skyblock.example.com',
     can_start: false,

@@ -90,7 +90,7 @@ class ServerLauncher
         } catch (StorageUnavailable $e) {
             Log::warning("Start of {$server->slug} refused: {$e->getMessage()}");
 
-            throw StartRefused::noWorldStorage();
+            throw StartRefused::noWorldStorage($user);
         }
 
         try {

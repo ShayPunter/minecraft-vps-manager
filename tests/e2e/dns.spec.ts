@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, logIn, test } from './fixtures';
+import { expect, logIn, pressStop, test } from './fixtures';
 
 // Admin → DNS (#5338). Cloudflare is the fake (APP_ENV=e2e): records live in the app's
 // cache and nothing is called. Zone eeee… belongs to "other.example" in the fake, so a
@@ -103,7 +103,7 @@ test('an admin sets up DNS, gives a server a name and players see the name while
     await page.goto('/admin/servers');
     const row = page.locator('[data-test="server-row-lobby-server"]');
     await expect(row).toContainText('play.lobby.example.com');
-    await row.getByRole('button', { name: 'Stop Lobby Server' }).click();
+    await pressStop(row, 'Lobby Server');
     await expect(
         page.getByText(
             'Stopped Lobby Server. The world is saved and the VPS is deleted.',

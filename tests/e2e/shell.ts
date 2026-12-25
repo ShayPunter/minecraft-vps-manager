@@ -12,8 +12,18 @@ export function server(values: Partial<ServerSummary> = {}): ServerSummary {
         description: 'Our weekly world',
         icon_url: null,
         visibility: 'public',
+        game: {
+            label: 'Java Edition · Paper 26.2',
+            version: '26.2',
+            kind: 'paper',
+            pack: null,
+        },
+        whitelist: null,
         status: 'stopped',
         status_label: 'Stopped',
+        look: 'off',
+        progress: null,
+        last_stop: null,
         health: null,
         can_view_log: false,
         address: null,
@@ -26,9 +36,12 @@ export function server(values: Partial<ServerSummary> = {}): ServerSummary {
         stops_in_seconds: null,
         typical_boot_seconds: null,
         boot_elapsed_seconds: null,
+        installs_pack: false,
+        start_failed: false,
         error: null,
         error_label: null,
         can_start: true,
+        start_blocked: null,
         can_stop: false,
         can_force_delete: false,
         ...values,
@@ -71,13 +84,38 @@ export async function openWithServers(
     ).toBeVisible();
 }
 
+/** Every control has a name, every page one h1 and one main (#6758, #6767). */
+const NAMES_AND_STRUCTURE = [
+    'aria-input-field-name',
+    'aria-toggle-field-name',
+    'button-name',
+    'duplicate-id-aria',
+    'heading-order',
+    'image-alt',
+    'input-button-name',
+    'label',
+    'label-content-name-mismatch',
+    'landmark-main-is-top-level',
+    'landmark-one-main',
+    'link-name',
+    'page-has-heading-one',
+    'select-name',
+];
+
 /** What axe finds for these rules, short enough to read in a failure. */
-export async function axe(page: Page, rules: string[]): Promise<string[]> {
+export async function axe(
+    page: Page,
+    rules: string[] = NAMES_AND_STRUCTURE,
+): Promise<string[]> {
     // Colours fade in after a theme change or a hover: measure them once they are there.
     await page.evaluate(() =>
-        Promise.all(document.getAnimations().map((a) => a.finished)).catch(
-            () => {},
-        ),
+        Promise.all(
+            document
+                .getAnimations()
+                // Not a blinking caret, which never ends.
+                .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+                .map((a) => a.finished),
+        ).catch(() => {}),
     );
     const { violations } = await new AxeBuilder({ page })
         .withRules(rules)
