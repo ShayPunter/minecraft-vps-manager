@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Admin → Servers → Log (#5367): a run's log, live while it starts or runs, and kept after
@@ -57,6 +58,9 @@ class ServerLogController extends Controller
                 'started_at' => $run->created_at?->toIso8601String(),
             ],
             'lines' => $lines,
+            // The page opens with the newest ones only; the download has them all.
+            'older' => $lines !== [] && ServerRunLog::query()->where('server_run_id', $run->id)->where('id', '<', $lines[0]['id'])->exists(),
+            'sourceLabels' => RunLog::LABELS,
             'retentionDays' => RunLog::RETENTION_DAYS,
             // The live view keeps at most this many lines, like the run itself (#5753).
             'maxLines' => RunLog::MAX_LINES,
@@ -88,6 +92,24 @@ class ServerLogController extends Controller
             'status_label' => self::statusLabel($run),
             'error' => $run->error,
         ]);
+    }
+
+    /**
+     * The whole run as a text file (#6757), every line as the page shows it and nothing more.
+     */
+    public function download(Request $request, Server $server): StreamedResponse
+    {
+        $run = $this->pickRun($request, $server, null) ?? abort(404);
+
+        return response()->streamDownload(function () use ($run): void {
+            ServerRunLog::query()
+                ->where('server_run_id', $run->id)
+                ->select(['id', 'source', 'line'])
+                ->lazyById(1000)
+                ->each(function (ServerRunLog $line): void {
+                    echo '['.RunLog::LABELS[$line->source].'] '.$line->line."\n";
+                });
+        }, "{$server->slug}-run-{$run->id}.log", ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store, private']);
     }
 
     private function pickRun(Request $request, Server $server, ?ServerRun $default): ?ServerRun

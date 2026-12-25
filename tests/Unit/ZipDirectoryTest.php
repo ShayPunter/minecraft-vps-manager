@@ -72,6 +72,49 @@ class ZipDirectoryTest extends TestCase
         $this->assertLessThan(100_000, array_sum(array_column($this->reads, 1)));
     }
 
+    public function test_a_file_of_any_size_is_copied_out(): void
+    {
+        $files = [
+            'noise.jar' => random_bytes(5_000_000),
+            // Packs about 1000 times: the unpacked pieces stay small.
+            'zeros.bin' => str_repeat("\0", 30_000_000),
+            'empty.txt' => '',
+        ];
+
+        foreach ([ZipArchive::CM_DEFLATE, ZipArchive::CM_STORE] as $method) {
+            $bytes = $this->zip($files, method: $method);
+
+            foreach (ZipDirectory::entries($this->reader($bytes), strlen($bytes)) as $entry) {
+                $to = fopen('php://temp', 'w+b');
+                ZipDirectory::copy($this->reader($bytes), $entry, $to);
+                rewind($to);
+                $this->assertSame(hash('sha256', $files[$entry['name']]), hash('sha256', (string) stream_get_contents($to)), $entry['name']);
+            }
+        }
+    }
+
+    public function test_a_damaged_file_is_not_copied_out(): void
+    {
+        $bytes = $this->zip(['a.jar' => random_bytes(50_000)], method: ZipArchive::CM_STORE);
+        $entry = ZipDirectory::entries($this->reader($bytes), strlen($bytes))[0];
+        $flipped = substr_replace($bytes, chr(ord($bytes[20_000]) ^ 1), 20_000, 1);
+        $bomb = $this->zip(['a.jar' => str_repeat('a', 5_000_000)]);
+        $small = [...ZipDirectory::entries($this->reader($bomb), strlen($bomb))[0], 'size' => 6000];
+
+        foreach ([[$flipped, $entry], [$bomb, $small]] as [$from, $what]) {
+            $to = fopen('php://temp', 'w+b');
+
+            try {
+                ZipDirectory::copy($this->reader($from), $what, $to);
+                $this->fail('It was copied.');
+            } catch (UnsafeArchive $e) {
+                $this->assertStringContainsString('damaged', $e->getMessage());
+                // A bomb stops at the size it said, not when it's all unpacked.
+                $this->assertLessThanOrEqual(50_000, ftell($to));
+            }
+        }
+    }
+
     public function test_a_stored_file_is_read_too(): void
     {
         $bytes = $this->zip(['a.txt' => 'as it is'], method: ZipArchive::CM_STORE);

@@ -73,15 +73,18 @@ class LiveFilesTest extends TestCase
      */
     private function send(string $method, string $uri, array $data = []): array
     {
+        // A save names the version it replaces (#6753): "not there yet" unless a test says.
+        $data = $uri === '/content' && $method === 'PUT' ? ['version' => '', ...$data] : $data;
+
         return $this->json($method, "/admin/servers/survival/files{$uri}", $method === 'GET' ? $data : ['run' => (string) $this->run->id, ...$data])->assertOk()->json();
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function upload(string $name, string $contents, string $folder = ''): array
+    private function upload(string $name, string $contents, string $folder = '', array $data = []): array
     {
-        return $this->post('/admin/servers/survival/files/upload', ['folder' => $folder, 'run' => (string) $this->run->id, 'file' => UploadedFile::fake()->createWithContent($name, $contents)], ['Accept' => 'application/json'])->assertOk()->json();
+        return $this->post('/admin/servers/survival/files/upload', [...$data, 'folder' => $folder, 'run' => (string) $this->run->id, 'file' => UploadedFile::fake()->createWithContent($name, $contents)], ['Accept' => 'application/json'])->assertOk()->json();
     }
 
     /**
@@ -129,7 +132,7 @@ class LiveFilesTest extends TestCase
 
         $command = $this->shell()->commands()[0]['command'];
         $this->assertStringStartsWith("runuser -u minecraft -- sh -c '", $command);
-        $this->assertStringContainsString(" mvm-files put '/opt/minecraft/survival' 'a'\\''; id; '\\''.yml' 9 < ".LiveFiles::STAGE_DIR.'/', $command);
+        $this->assertStringContainsString(" mvm-files put '/opt/minecraft/survival' 'a'\\''; id; '\\''.yml' 9 'none' < ".LiveFiles::STAGE_DIR.'/', $command);
         $this->assertStringNotContainsString('secret', $command);
         // The script is one quoted argument.
         $this->assertStringNotContainsString("'", LiveFiles::SCRIPT);
@@ -198,6 +201,86 @@ class LiveFilesTest extends TestCase
         $this->app->make(ServerLauncher::class)->requestStop($this->run, 'admin');
         $this->assertStringContainsString('started or stopped since', $this->send('DELETE', '', ['path' => 'server.properties'])['error']);
         $this->assertSame(0, ServerFileChange::query()->count());
+    }
+
+    public function test_a_save_is_refused_when_the_file_changed_since(): void
+    {
+        $this->send('PUT', '/content', ['path' => 'shop.yml', 'contents' => "price: 1\n"]);
+        $opened = $this->send('GET', '/content?path=shop.yml')['version'];
+        $this->assertSame(hash('sha256', "price: 1\n"), $opened);
+
+        $bea = User::factory()->admin()->create(['name' => 'Bea']);
+        $this->actingAs($bea)->send('PUT', '/content', ['path' => 'shop.yml', 'contents' => "price: 2\n", 'version' => $opened]);
+        $this->actingAs($this->admin);
+        $mine = ['path' => 'shop.yml', 'contents' => "price: 3\n"];
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+
+        $this->assertStringContainsString('was changed since it was opened', $answer['error']);
+        $this->assertSame([hash('sha256', "price: 2\n"), 'Bea'], [$answer['conflict']['version'], $answer['conflict']['by']]);
+        $this->assertSame("price: 2\n", $this->send('GET', '/content?path=shop.yml')['contents']);
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'version' => $answer['conflict']['version']]));
+
+        // Minecraft wrote it again by itself: nobody is named.
+        $theirs = hash('sha256', 'written by a plugin');
+        $this->shell()->failMatching('mvm-files put', LiveFiles::EXIT_CONFLICT, "conflict:{$theirs}\n");
+        $answer = $this->send('PUT', '/content', [...$mine, 'version' => $opened]);
+        $this->assertSame(['path' => 'shop.yml', 'version' => $theirs, 'by' => null, 'at' => null], $answer['conflict']);
+    }
+
+    public function test_an_upload_only_replaces_a_file_when_told_to(): void
+    {
+        $this->assertArrayNotHasKey('error', $this->upload('shop.yml', "price: 1\n"));
+
+        $answer = $this->upload('shop.yml', "price: 2\n");
+        $this->assertSame('shop.yml', $answer['conflict']['path']);
+        $this->assertSame("price: 1\n", $this->send('GET', '/content?path=shop.yml')['contents']);
+
+        $this->assertArrayNotHasKey('error', $this->upload('shop.yml', "price: 2\n", '', ['replace' => '1']));
+        $this->assertSame("price: 2\n", $this->send('GET', '/content?path=shop.yml')['contents']);
+    }
+
+    public function test_a_live_file_can_be_downloaded(): void
+    {
+        $this->upload('shop.jar', "PK\0jar", 'plugins');
+        $this->shell()->forget();
+        $url = '/admin/servers/survival/files/download?path=';
+        $left = glob(sys_get_temp_dir().'/mvm-file*');
+
+        $response = $this->get($url.'plugins/shop.jar')->assertOk()->assertDownload('shop.jar');
+        $this->assertSame("PK\0jar", $response->streamedContent());
+        $this->assertSame('application/octet-stream', $response->headers->get('Content-Type'));
+        $this->assertStringStartsWith("runuser -u minecraft -- sh -c '", $this->shell()->commands()[0]['command']);
+        $this->assertSame([[$this->run->ssh_private_key], [$this->run->ssh_host_key]], [$this->shell()->keys(), $this->shell()->hostKeys()]);
+        // World files Minecraft has open can be read, only not changed.
+        $this->assertSame('level', $this->get($url.'world/level.dat')->streamedContent());
+
+        $this->assertSame('There is no file nope.', $this->get($url.'nope')->assertOk()->json('error'));
+        $this->assertStringContainsString("can't be used", $this->get($url.'../../etc/passwd')->json('error'));
+        $this->shell()->failMatching('mvm-files get', 0, "ok:10\nshort");
+        $this->assertStringContainsString("didn't arrive whole", $this->get($url.'plugins/shop.jar')->json('error'));
+        $this->assertSame($left, glob(sys_get_temp_dir().'/mvm-file*'));
+    }
+
+    public function test_text_typed_on_the_running_server_can_go_to_the_saved_world(): void
+    {
+        $this->send('PUT', '/content', ['path' => 'shop.yml', 'contents' => "price: 1\n"]);
+        $opened = $this->send('GET', '/content?path=shop.yml')['version'];
+        $mine = ['path' => 'shop.yml', 'contents' => "price: 2\n", 'version' => $opened];
+        $this->run->status = RunStatus::Stopping;
+        $this->run->save();
+        $this->assertTrue($this->send('PUT', '/content', $mine)['busy']);
+
+        $this->run->status = RunStatus::Online;
+        $this->run->save();
+        $this->app->make(ServerLauncher::class)->requestStop($this->run, 'admin');
+        $answer = $this->send('PUT', '/content', $mine);
+        $this->assertStringContainsString('started or stopped since', $answer['error']);
+        $this->assertSame([null, false], [$answer['run'], $answer['busy']]);
+
+        // The stop saved the file as it was opened, so the same version fits there.
+        $this->assertArrayNotHasKey('error', $this->send('PUT', '/content', [...$mine, 'run' => '']));
+        $this->assertSame("price: 2\n", $this->send('GET', '/content?path=shop.yml')['contents']);
+        $this->assertSame(1, ServerFileChange::query()->count());
     }
 
     public function test_only_while_it_is_really_online(): void

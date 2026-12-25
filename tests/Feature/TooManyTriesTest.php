@@ -83,6 +83,18 @@ class TooManyTriesTest extends TestCase
         $this->getJson('/admin/servers/vanilla/files')->assertOk()->assertExactJson(['error' => TooManyTries::MESSAGE]);
     }
 
+    public function test_downloads_have_their_own_limits(): void
+    {
+        for ($i = 0; $i < TooManyTries::PER_MINUTE['file-download']; $i++) {
+            $this->get('/admin/servers/vanilla/files/download?path=a.txt')->assertOk();
+        }
+
+        $this->get('/admin/servers/vanilla/files/download?path=a.txt')->assertOk()->assertExactJson(['error' => TooManyTries::MESSAGE]);
+        // Browsing goes on, and the log is counted apart (404: this server never ran).
+        $this->assertArrayHasKey('run', $this->getJson('/admin/servers/vanilla/files')->assertOk()->json());
+        $this->get('/admin/servers/vanilla/log/download')->assertNotFound();
+    }
+
     public function test_no_route_has_an_unnamed_limit(): void
     {
         foreach (Route::getRoutes()->getRoutes() as $route) {

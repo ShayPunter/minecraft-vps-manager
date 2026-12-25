@@ -20,6 +20,17 @@ interface RemoteShell
     public function run(string $host, string $command, int $timeoutSeconds, ?string $privateKey = null, ?string $hostKey = null): ShellResult;
 
     /**
+     * Run a command and write its output (stdout only) to a stream as it comes (#6765), so a big
+     * file never sits in memory. Stops and throws past $maxBytes.
+     *
+     * @param  resource  $to
+     * @return int the exit code
+     *
+     * @throws RemoteShellException
+     */
+    public function stream(string $host, string $command, int $timeoutSeconds, $to, int $maxBytes, ?string $privateKey = null, ?string $hostKey = null): int;
+
+    /**
      * Write files on the VPS over SFTP (#5288), so their contents (the world storage login)
      * never appear in a command line. Parent folders are made with mode 0700.
      *

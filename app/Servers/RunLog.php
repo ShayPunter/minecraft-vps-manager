@@ -27,6 +27,9 @@ use InvalidArgumentException;
  */
 class RunLog
 {
+    /** What the log page and its download call each source. */
+    public const LABELS = ['setup' => 'setup', 'prepare' => 'prepare', 'minecraft' => 'server', 'fallback' => 'pulled', 'watchdog' => 'app'];
+
     public const MAX_LINES = 5000;
 
     public const MAX_LINE_LENGTH = 2000;

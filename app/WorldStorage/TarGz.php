@@ -132,10 +132,35 @@ final class TarGz
     }
 
     /**
-     * Calls $entry(name, type, size, read) for each entry; type is file, dir, link or other,
-     * and read() returns the entry's data (only call it for small files).
+     * The same for a file of any size (#6765), a piece at a time into $to.
      *
-     * @param  callable(string, string, int, \Closure(): string): void  $entry
+     * @param  resource  $to
+     *
+     * @throws UnsafeArchive
+     */
+    public static function copyFileAt(string $path, int $number, $to): void
+    {
+        $found = false;
+        $i = 0;
+
+        self::walk($path, function (string $name, string $type, int $size, \Closure $read, \Closure $copy) use (&$found, &$i, $number, $to): void {
+            if ($i++ === $number) {
+                $copy($to);
+                $found = true;
+            }
+        });
+
+        if (! $found) {
+            throw new UnsafeArchive('That file is gone from the saved world.');
+        }
+    }
+
+    /**
+     * Calls $entry(name, type, size, read, copy) for each entry; type is file, dir, link or other,
+     * read() returns the entry's data (only call it for small files) and copy() writes it to a
+     * stream.
+     *
+     * @param  callable(string, string, int, \Closure(): string, \Closure(resource): void): void  $entry
      *
      * @throws UnsafeArchive when it isn't a readable tar.gz
      */
@@ -217,7 +242,13 @@ final class TarGz
                     return substr($data, 0, $size);
                 };
 
-                $entry($name, $type, $size, $read);
+                $copy = function ($to) use ($gz, $size, $padded, &$consumed): void {
+                    $consumed = true;
+                    self::copy($gz, $size, $to);
+                    self::skip($gz, $padded - $size);
+                };
+
+                $entry($name, $type, $size, $read, $copy);
 
                 if (! $consumed) {
                     self::skip($gz, $padded);
@@ -246,6 +277,27 @@ final class TarGz
         }
 
         return $data;
+    }
+
+    /**
+     * @param  resource  $gz
+     * @param  resource  $to
+     */
+    private static function copy($gz, int $bytes, $to): void
+    {
+        while ($bytes > 0) {
+            $chunk = gzread($gz, min(1 << 20, $bytes));
+
+            if ($chunk === false || $chunk === '') {
+                throw new UnsafeArchive('That tar.gz ends in the middle of a file.');
+            }
+
+            if (fwrite($to, $chunk) !== strlen($chunk)) {
+                throw new \RuntimeException('The app\'s disk is full.');
+            }
+
+            $bytes -= strlen($chunk);
+        }
     }
 
     /**

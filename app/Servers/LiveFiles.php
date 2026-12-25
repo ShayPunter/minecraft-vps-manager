@@ -29,12 +29,23 @@ class LiveFiles
     /** SCRIPT's exit code when it won't do something: its output is the reason. */
     public const EXIT_REFUSED = 40;
 
+    /** SCRIPT's exit code when the file isn't the version it was told to replace (#6753). */
+    public const EXIT_CONFLICT = 41;
+
+    /** The version of a file that isn't there, and the one that matches whatever is. */
+    private const NO_FILE = 'none';
+
+    private const ANY = 'any';
+
     /** Files Minecraft holds open or writes again by itself: a change is lost or breaks the world. */
     private const IN_USE = '/(?:\.(?:mca|mcr|mcc)|(?:^|\/)(?:level\.dat(?:_old)?|session\.lock)|(?:^|\/)(?:playerdata|data)\/[^\/]+\.dat(?:_old)?)$/i';
 
     /**
-     * sh -c SCRIPT mvm-files <what> <server folder> <path> <bytes>, new contents on stdin.
-     * No single quotes in it: it's one quoted argument.
+     * sh -c SCRIPT mvm-files <what> <server folder> <path> <bytes> <version>, new contents on
+     * stdin. No single quotes in it: it's one quoted argument.
+     *
+     * put replaces only the version it was given (a SHA-256, "none" for no file, "any" for no
+     * check), looked at right before the new file is moved over it.
      *
      * place() goes into the folder the path is in, and only if no part of the way there is a
      * link. From then on it works on names in that folder, so nothing can be swapped under it.
@@ -46,6 +57,7 @@ class LiveFiles
         D=$(pwd -P)
         P=$3
         N=$4
+        V=$5
         b=${P##*/}
         into() {
             cd -P -- "$1" 2>/dev/null || refuse "There is no folder ${1#"$D"/} on the server."
@@ -69,6 +81,16 @@ class LiveFiles
                 head -c "$((N + 1))" -- "./$b" | base64 -w 0
                 echo
                 ;;
+            get)
+                place
+                no_link
+                [ -f "./$b" ] || refuse "There is no file $P."
+                s=$(stat -c %s -- "./$b")
+                [ "$s" -le "$N" ] || refuse "$b is too big to download here (the limit is $((N / 1048576)) MB)."
+                # Its bytes as they are, after a line with how many.
+                echo "ok:$s"
+                head -c "$s" -- "./$b"
+                ;;
             put)
                 place
                 no_link
@@ -78,6 +100,19 @@ class LiveFiles
                 cat > "$t" || refuse "Could not write $b: the disk may be full."
                 [ "$(stat -c %s -- "$t")" = "$N" ] || refuse "$b did not arrive whole. Nothing was changed."
                 if [ -e "./$b" ]; then chmod --reference="./$b" -- "$t"; else chmod 644 -- "$t"; fi
+                if [ "$V" != any ]; then
+                    no_link
+                    h=none
+                    if [ -f "./$b" ]; then
+                        h=$(sha256sum < "./$b") || refuse "Could not read $b."
+                        h=${h%% *}
+                    elif [ -e "./$b" ]; then
+                        refuse "$b is not an ordinary file."
+                    fi
+                    n=$(sha256sum < "$t")
+                    # The same contents are no conflict: a save that got through, sent again.
+                    if [ "$h" != "$V" ] && [ "$h" != "${n%% *}" ]; then echo "conflict:$h"; exit 41; fi
+                fi
                 mv -fT -- "$t" "./$b" || refuse "Could not write $b."
                 echo "ok:"
                 ;;
@@ -156,7 +191,7 @@ class LiveFiles
     }
 
     /**
-     * @return array{path: string, contents: string, note: string|null}
+     * @return array{path: string, contents: string, version: string, note: string|null}
      *
      * @throws FileRefused
      */
@@ -170,29 +205,74 @@ class LiveFiles
             throw new FileRefused(basename($path).' isn\'t a text file.');
         }
 
-        return ['path' => $path, 'contents' => $contents, 'note' => FileManager::note($path)];
+        return ['path' => $path, 'contents' => $contents, 'version' => hash('sha256', $contents), 'note' => FileManager::note($path)];
     }
 
     /**
+     * Any file, copied to the app's disk: delete it after sending (#6765). Minecraft may be
+     * writing it, so a world file can be of one moment and the rest of the next.
+     *
+     * @return string where the copy is
+     *
      * @throws FileRefused
      */
-    public function write(ServerRun $run, User $by, string $path, string $contents): void
+    public function download(ServerRun $run, string $path): string
+    {
+        $path = FileManager::cleanPath($path);
+        $max = FileManager::maxDownloadMb() * 1024 * 1024;
+        $sent = FileManager::localCopy(function ($to) use ($run, $path, $max): void {
+            // The size line, or why it was refused, fits in the extra.
+            $exit = $this->remote(fn (): int => $this->shell->stream((string) $run->ipv4, $this->command($run, 'get', $path, $max).' < /dev/null', 120, $to, $max + 4096, $run->ssh_private_key, $run->ssh_host_key));
+
+            if ($exit !== 0) {
+                fflush($to);
+                $said = trim(mb_scrub((string) file_get_contents(stream_get_meta_data($to)['uri'] ?? '', length: 500), 'UTF-8'));
+
+                throw new FileRefused($exit === self::EXIT_REFUSED ? $said : 'The VPS couldn\'t send that file. Try again.');
+            }
+        });
+
+        try {
+            return FileManager::localCopy(function ($to) use ($sent): void {
+                $from = fopen($sent, 'rb');
+                $line = $from === false ? false : fgets($from, 40);
+
+                if ($from === false || $line === false || preg_match('/^ok:(\d+)$/', $line, $m) !== 1 || stream_copy_to_stream($from, $to) !== (int) $m[1]) {
+                    throw new FileRefused('That file changed while it was being sent, or didn\'t arrive whole. Try again.');
+                }
+            });
+        } finally {
+            @unlink($sent);
+        }
+    }
+
+    /**
+     * @param  string  $version  SHA-256 of the file as the page opened it, '' for one that wasn't there
+     *
+     * @throws FileConflict when it has changed since (#6753), by Minecraft itself too
+     * @throws FileRefused
+     */
+    public function write(ServerRun $run, User $by, string $path, string $contents, string $version): void
     {
         $path = FileManager::cleanPath($path);
         FileManager::assertSavableText($contents);
         self::assertNotInUse($path);
 
-        $this->change($run, $by, 'put', $path, function () use ($run, $path, $contents): void {
+        $this->change($run, $by, 'put', $path, function () use ($run, $by, $path, $contents, $version): void {
             $stage = self::newStage();
             $this->remote(fn () => $this->shell->putFiles((string) $run->ipv4, [$stage => [$contents, 0600]], $run->ssh_private_key, $run->ssh_host_key));
-            $this->run($run, 'put', $path, strlen($contents), $stage);
+            $this->run($run, 'put', $path, strlen($contents), $stage, $version === '' ? self::NO_FILE : $version);
+            $this->remember($run, $by, $path, hash('sha256', $contents));
         });
     }
 
     /**
+     * @param  bool  $replace  the admin said a file with this name may be replaced (#6754)
+     *
+     * @throws FileConflict when there's one and they didn't
      * @throws FileRefused
      */
-    public function upload(ServerRun $run, User $by, string $folder, UploadedFile $file): void
+    public function upload(ServerRun $run, User $by, string $folder, UploadedFile $file, bool $replace = false): void
     {
         $path = FileManager::cleanPath(($folder === '' ? '' : $folder.'/').$file->getClientOriginalName());
         self::assertNotInUse($path);
@@ -202,10 +282,11 @@ class LiveFiles
             throw new FileRefused('The upload didn\'t arrive.');
         }
 
-        $this->change($run, $by, 'put', $path, function () use ($run, $path, $local): void {
+        $this->change($run, $by, 'put', $path, function () use ($run, $by, $path, $local, $replace): void {
             $stage = self::newStage();
             $this->remote(fn () => $this->shell->putLocalFile((string) $run->ipv4, $local, $stage, $run->ssh_private_key, $run->ssh_host_key));
-            $this->run($run, 'put', $path, (int) filesize($local), $stage);
+            $this->run($run, 'put', $path, (int) filesize($local), $stage, $replace ? self::ANY : self::NO_FILE);
+            $this->remember($run, $by, $path, (string) hash_file('sha256', $local));
         });
     }
 
@@ -225,7 +306,10 @@ class LiveFiles
     {
         $path = FileManager::cleanPath($path);
         self::assertNotInUse($path);
-        $this->change($run, $by, 'delete', $path, fn () => $this->run($run, 'delete', $path));
+        $this->change($run, $by, 'delete', $path, function () use ($run, $by, $path): void {
+            $this->run($run, 'delete', $path);
+            $this->remember($run, $by, $path, '');
+        });
     }
 
     /**
@@ -301,17 +385,39 @@ class LiveFiles
         }
     }
 
+    /**
+     * Who made this version of the file, so a conflict can name them (#6753). Only a hint: a
+     * change by Minecraft or a plugin has another version, and then nobody is named.
+     */
+    private function remember(ServerRun $run, User $by, string $path, string $version): void
+    {
+        Cache::put(self::authorKey($run, $path), ['version' => $version, 'by' => $by->name, 'at' => now()->toIso8601String()], now()->addDays(2));
+    }
+
+    private static function authorKey(ServerRun $run, string $path): string
+    {
+        return "mvm:live-file:{$run->id}:".sha1($path);
+    }
+
+    private static function conflict(ServerRun $run, string $path, string $version): FileConflict
+    {
+        $last = Cache::get(self::authorKey($run, $path));
+        $known = is_array($last) && $last['version'] === $version;
+
+        return new FileConflict($path, $version, $known ? $last['by'] : null, $known ? $last['at'] : null);
+    }
+
     private static function newStage(): string
     {
         return self::STAGE_DIR.'/'.Str::lower(Str::random(20));
     }
 
     /**
-     * Run SCRIPT on the VPS and give back what it answered.
+     * SCRIPT as the minecraft user, without its stdin.
      *
      * @throws FileRefused
      */
-    private function run(ServerRun $run, string $what, string $path, int $bytes = 0, ?string $stage = null): string
+    private function command(ServerRun $run, string $what, string $path, int $bytes, string $version = self::ANY): string
     {
         $slug = $run->server->slug;
 
@@ -319,8 +425,18 @@ class LiveFiles
             throw new FileRefused('This server\'s slug can\'t be used in a command.');
         }
 
-        $command = 'runuser -u minecraft -- sh -c '.WorldSync::quote(self::SCRIPT).' mvm-files '.$what.' '
-            .WorldSync::quote(CloudInit::BASE_DIR.'/'.$slug).' '.WorldSync::quote($path).' '.$bytes;
+        return 'runuser -u minecraft -- sh -c '.WorldSync::quote(self::SCRIPT).' mvm-files '.$what.' '
+            .WorldSync::quote(CloudInit::BASE_DIR.'/'.$slug).' '.WorldSync::quote($path).' '.$bytes.' '.WorldSync::quote($version);
+    }
+
+    /**
+     * Run SCRIPT on the VPS and give back what it answered.
+     *
+     * @throws FileRefused
+     */
+    private function run(ServerRun $run, string $what, string $path, int $bytes = 0, ?string $stage = null, string $version = self::ANY): string
+    {
+        $command = $this->command($run, $what, $path, $bytes, $version);
 
         // Root's shell opens the new contents; the minecraft user only gets to read them.
         $command .= $stage === null ? ' < /dev/null' : " < {$stage}; c=\$?; rm -f {$stage}; exit \$c";
@@ -329,6 +445,10 @@ class LiveFiles
 
         if ($result->exitCode === self::EXIT_REFUSED) {
             throw new FileRefused(mb_substr(mb_scrub(trim($result->output), 'UTF-8'), -500));
+        }
+
+        if ($result->exitCode === self::EXIT_CONFLICT && preg_match('/^conflict:(none|[0-9a-f]{64})$/m', $result->output, $m) === 1) {
+            throw self::conflict($run, $path, $m[1] === self::NO_FILE ? '' : $m[1]);
         }
 
         if (! $result->succeeded() || preg_match('/^ok:([A-Za-z0-9+\/=]*)$/m', $result->output, $m) !== 1) {

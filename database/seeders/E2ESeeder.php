@@ -221,6 +221,32 @@ class E2ESeeder extends Seeder
             'created_at' => now()->subYear(),
         ]);
 
+        // file-conflicts.spec (#6753): two admins with the same file open.
+        User::factory()->admin()->create([
+            'name' => 'Dee Desk',
+            'email' => 'desk-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+        User::factory()->admin()->create([
+            'name' => 'Bea Bureau',
+            'email' => 'bureau-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
+        // file-browse.spec (#6765).
+        User::factory()->admin()->create([
+            'name' => 'Shea Shelf',
+            'email' => 'shelf-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
+        // unsaved-work.spec (#6736).
+        User::factory()->admin()->create([
+            'name' => 'Wes Warned',
+            'email' => 'unsaved-admin@example.com',
+            'created_at' => now()->subYear(),
+        ]);
+
         // world-switch.spec (#6731).
         User::factory()->admin()->create([
             'name' => 'Wes Worlds',

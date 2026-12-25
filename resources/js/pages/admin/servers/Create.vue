@@ -6,7 +6,9 @@ import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
 import ServerFields from '@/components/admin/ServerFields.vue';
 import StorageProblem from '@/components/admin/StorageProblem.vue';
 import Heading from '@/components/Heading.vue';
+import LeaveDialog from '@/components/LeaveDialog.vue';
 import { Button } from '@/components/ui/button';
+import { useUnsavedForm } from '@/composables/useUnsavedForm';
 import { focusFirstError, problemCount } from '@/lib/formErrors';
 import { create, index } from '@/routes/admin/servers';
 import type {
@@ -28,6 +30,11 @@ defineProps<{
     dnsDomain: string | null;
     wakerAddress: string | null;
 }>();
+
+const { unsaved } = useUnsavedForm(
+    'server-form',
+    "The new server isn't created yet.",
+);
 
 // A refused server (#6748): the mistake can be far above or below the button, so go to it.
 async function showFirstError(errors: Record<string, string>): Promise<void> {
@@ -83,6 +90,12 @@ defineOptions({
                 <Button variant="ghost" as-child>
                     <Link :href="index()">Cancel</Link>
                 </Button>
+                <span
+                    v-if="unsaved && Object.keys(errors).length === 0"
+                    class="text-sm text-muted-foreground"
+                    data-test="form-unsaved"
+                    >Unsaved changes</span
+                >
                 <p
                     v-if="Object.keys(errors).length > 0"
                     class="text-sm text-destructive"
@@ -93,5 +106,6 @@ defineOptions({
                 </p>
             </div>
         </Form>
+        <LeaveDialog />
     </div>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Form, Head, Link, router, usePage } from '@inertiajs/vue3';
+import { ArrowRight } from '@lucide/vue';
 import {
     computed,
     defineAsyncComponent,
@@ -10,6 +11,8 @@ import {
     watch,
 } from 'vue';
 import { useDirectUpload } from '@/composables/useDirectUpload';
+import { rememberAddress, useLeaveGuard } from '@/composables/useLeaveGuard';
+import { useUnsavedForm } from '@/composables/useUnsavedForm';
 import ServerController from '@/actions/App/Http/Controllers/Admin/ServerController';
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
 import CopyAddress from '@/components/CopyAddress.vue';
@@ -21,6 +24,7 @@ import ServerFields from '@/components/admin/ServerFields.vue';
 import UseWorld from '@/components/admin/UseWorld.vue';
 import VersionUpdate from '@/components/admin/VersionUpdate.vue';
 import Heading from '@/components/Heading.vue';
+import LeaveDialog from '@/components/LeaveDialog.vue';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -34,6 +38,7 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { focusFirstError, problemCount } from '@/lib/formErrors';
+import { onPopState } from '@/lib/popState';
 import { formatSize } from '@/lib/utils';
 import { edit, index, log as serverLog } from '@/routes/admin/servers';
 import { edit as worldStorage } from '@/routes/admin/world-storage';
@@ -94,6 +99,7 @@ const props = defineProps<{
         uploadMaxMb: number;
         // What a browser upload can carry through Cloudflare (#6092 follow-up).
         browserUploadMaxMb: number;
+        fileDownloadMaxMb: number;
         direct: { maxGb: number } | null;
         keep: number;
     };
@@ -281,14 +287,78 @@ const sectionsWithErrors = computed(() => {
     return new Set(keys.map(sectionOf));
 });
 
+// The file manager's open folder is in the address too (#6765): #manager/config/deep.
+const managerFolder = ref('');
+
+function address(): string {
+    const folder =
+        section.value === 'manager' && managerFolder.value !== ''
+            ? `/${managerFolder.value.split('/').map(encodeURIComponent).join('/')}`
+            : '';
+
+    return `#${section.value}${folder}`;
+}
+
+function fromAddress(): { key: SectionKey; folder: string } | null {
+    const [key, ...folder] = window.location.hash.slice(1).split('/');
+
+    if (!isSection(key)) {
+        return null;
+    }
+
+    try {
+        return { key, folder: folder.map(decodeURIComponent).join('/') };
+    } catch {
+        // Not something this page wrote.
+        return { key, folder: '' };
+    }
+}
+
 function open(key: SectionKey): void {
     section.value = key;
     window.sessionStorage.setItem(storageKey, key);
-    window.history.replaceState(window.history.state, '', `#${key}`);
+    window.history.replaceState(window.history.state, '', address());
+    rememberAddress();
 }
 
+/** A folder opened by the user is a step Back can undo. */
+function showFolder(folder: string, step: boolean): void {
+    managerFolder.value = folder;
+
+    if (section.value === 'manager' && window.location.hash !== address()) {
+        window.history[step ? 'pushState' : 'replaceState'](
+            window.history.state,
+            '',
+            address(),
+        );
+        rememberAddress();
+    }
+}
+
+// Back or Forward to another folder of this page. Inertia would build the page again from what
+// it was then, and drop what's typed in the form: so it doesn't get to see these.
+const path = computed(() => ServerController.edit.url(props.server.slug));
+
+onUnmounted(
+    onPopState(() => {
+        const place =
+            window.location.pathname === path.value ? fromAddress() : null;
+
+        if (!place) {
+            return false;
+        }
+
+        managerFolder.value = place.folder;
+        section.value = place.key;
+        window.sessionStorage.setItem(storageKey, place.key);
+        rememberAddress();
+
+        return true;
+    }),
+);
+
 onMounted(() => {
-    const fromHash = window.location.hash.slice(1);
+    const place = fromAddress();
     const saved = window.sessionStorage.getItem(storageKey);
     const firstError = sections.find((item) =>
         sectionsWithErrors.value.has(item.key),
@@ -296,8 +366,9 @@ onMounted(() => {
 
     if (firstError) {
         open(firstError.key);
-    } else if (isSection(fromHash)) {
-        open(fromHash);
+    } else if (place) {
+        managerFolder.value = place.folder;
+        open(place.key);
     } else if (isSection(saved)) {
         open(saved);
     }
@@ -310,6 +381,23 @@ watch(sectionsWithErrors, (withErrors) => {
     if (firstError && !withErrors.has(section.value)) {
         open(firstError.key);
     }
+});
+
+// Nothing typed is lost without a question (#6736): the settings, a file's text (FileManager asks
+// for that itself) and an ordinary upload, which any other request from this page stops as well.
+const { unsaved, markSaved } = useUnsavedForm(
+    'server-form',
+    `Your changes to ${props.server.name}'s settings aren't saved.`,
+);
+// Saving the settings normally goes to the list, which would close the file: then it stays here.
+const fileUnsaved = ref(false);
+const uploadingWorld = ref(false);
+useLeaveGuard({
+    lost: () =>
+        uploadingWorld.value
+            ? `${pickedName.value} is still uploading, and this stops it.`
+            : null,
+    onlyRequest: true,
 });
 
 // A refused save (#6732): the watch above opens the right section, this goes to the field.
@@ -428,6 +516,14 @@ function beforeUpload(): boolean {
     );
 }
 
+function uploadCancelled(): void {
+    uploadError.value = 'Upload cancelled.';
+
+    if (uploadFile.value) {
+        uploadFile.value.value = '';
+    }
+}
+
 function uploadDropped(): boolean {
     uploadError.value = `The upload didn't reach the app (the connection dropped or the file was too big). ${bigWorldHint}`;
 
@@ -524,13 +620,23 @@ defineOptions({
                             aria-label="has an error"
                         />
                     </Button>
-                    <Button
-                        variant="ghost"
-                        class="justify-start lg:w-full"
-                        as-child
+                    <!-- Another page, not a section of this one. -->
+                    <div
+                        class="border-l pl-1 lg:mt-2 lg:border-t lg:border-l-0 lg:pt-2 lg:pl-0"
                     >
-                        <Link :href="serverLog(props.server.slug)">Log</Link>
-                    </Button>
+                        <Button
+                            variant="ghost"
+                            class="justify-start lg:w-full"
+                            as-child
+                        >
+                            <Link :href="serverLog(props.server.slug)"
+                                >Log
+                                <ArrowRight
+                                    class="ml-auto size-4"
+                                    aria-hidden="true"
+                            /></Link>
+                        </Button>
+                    </div>
                 </nav>
             </aside>
 
@@ -556,6 +662,10 @@ defineOptions({
                     novalidate
                     :options="{ preserveScroll: 'errors' }"
                     @error="showFirstError"
+                    @success="markSaved"
+                    :transform="
+                        (data) => (fileUnsaved ? { ...data, stay: 1 } : data)
+                    "
                     v-slot="{ errors, processing }"
                 >
                     <ServerFields
@@ -586,6 +696,12 @@ defineOptions({
                         <Button variant="ghost" as-child>
                             <Link :href="index()">Cancel</Link>
                         </Button>
+                        <span
+                            v-if="unsaved && Object.keys(errors).length === 0"
+                            class="text-sm text-muted-foreground"
+                            data-test="form-unsaved"
+                            >Unsaved changes</span
+                        >
                         <p
                             v-if="Object.keys(errors).length > 0"
                             class="text-sm text-destructive"
@@ -715,6 +831,10 @@ defineOptions({
                     v-show="section === 'manager'"
                     :slug="props.server.slug"
                     :max-upload-mb="props.world.browserUploadMaxMb"
+                    :max-download-mb="props.world.fileDownloadMaxMb"
+                    :folder="managerFolder"
+                    @folder="showFolder"
+                    @unsaved="(value) => (fileUnsaved = value)"
                 />
 
                 <section
@@ -877,6 +997,7 @@ defineOptions({
                                 class="text-sm text-muted-foreground"
                                 data-test="direct-progress"
                             >
+                                Keep this page open until it's done.
                                 {{ direct.percent.value }}% ·
                                 {{ formatSize(direct.sent.value) }} of
                                 {{ formatSize(direct.total.value) }}
@@ -940,7 +1061,10 @@ defineOptions({
                         :on-before="beforeUpload"
                         :on-network-error="uploadDropped"
                         reset-on-success
-                        v-slot="{ errors, processing, progress }"
+                        @start="uploadingWorld = true"
+                        @cancel="uploadCancelled"
+                        @finish="uploadingWorld = false"
+                        v-slot="{ errors, processing, progress, cancel }"
                     >
                         <Label for="archive"
                             >Upload a world or modpack (.zip or .tar.gz)</Label
@@ -971,28 +1095,46 @@ defineOptions({
                         >
                             Uploading {{ pickedName }}…
                         </p>
-                        <progress
-                            v-if="progress"
-                            :value="progress.percentage"
-                            max="100"
-                            class="w-full"
-                        />
+                        <template v-if="processing">
+                            <progress
+                                :value="progress?.percentage ?? 0"
+                                max="100"
+                                class="w-full"
+                            />
+                            <p
+                                class="text-sm text-muted-foreground"
+                                data-test="upload-progress"
+                            >
+                                Keep this page open until it's done.
+                                {{ progress?.percentage ?? 0 }}%
+                            </p>
+                        </template>
                         <InputError
                             :message="uploadError ?? errors.archive"
                             data-test="upload-error"
                         />
-                        <Button
-                            type="button"
-                            variant="outline"
-                            :disabled="processing || props.world.running"
-                            data-test="upload-world"
-                            @click="uploadFile?.click()"
-                            >{{
-                                processing
-                                    ? 'Uploading…'
-                                    : 'Choose a file and upload'
-                            }}</Button
-                        >
+                        <div class="flex gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                :disabled="processing || props.world.running"
+                                data-test="upload-world"
+                                @click="uploadFile?.click()"
+                                >{{
+                                    processing
+                                        ? 'Uploading…'
+                                        : 'Choose a file and upload'
+                                }}</Button
+                            >
+                            <Button
+                                v-if="processing"
+                                type="button"
+                                variant="ghost"
+                                data-test="cancel-upload"
+                                @click="cancel"
+                                >Cancel</Button
+                            >
+                        </div>
                     </Form>
 
                     <div
@@ -1211,5 +1353,6 @@ defineOptions({
                 </section>
             </div>
         </div>
+        <LeaveDialog />
     </div>
 </template>

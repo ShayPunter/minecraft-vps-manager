@@ -2,7 +2,9 @@
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
+import CopyText from '@/components/CopyText.vue';
 import Heading from '@/components/Heading.vue';
+import { Button } from '@/components/ui/button';
 import { shortDateTime } from '@/lib/dates';
 import { edit, index, log as show } from '@/routes/admin/servers';
 
@@ -32,6 +34,9 @@ const props = defineProps<{
         started_at: string | null;
     } | null;
     lines: LogLine[];
+    // There are more than these: the page opens with the newest.
+    older: boolean;
+    sourceLabels: Record<LogLine['source'], string>;
     retentionDays: number;
     maxLines: number;
 }>();
@@ -52,22 +57,46 @@ const statusLabel = ref(props.run?.status_label ?? '');
 const error = ref(props.run?.error ?? null);
 const active = ref(props.run?.active ?? false);
 const follow = ref(true);
-// Lines dropped from the top of the view: an open tab keeps only the newest maxLines (#5753).
-const trimmed = ref(false);
+// Not all of the run is here: it opens with the newest lines, and an open tab keeps only the
+// newest maxLines (#5753).
+const trimmed = ref(props.older);
 const box = ref<HTMLElement | null>(null);
 let timer: ReturnType<typeof setInterval> | null = null;
-
-const sourceLabels: Record<LogLine['source'], string> = {
-    setup: 'setup',
-    prepare: 'prepare',
-    minecraft: 'server',
-    fallback: 'pulled',
-    watchdog: 'app',
-};
 
 // The VPS sends new lines every 2 s; the page asks every 2 s (Shay, Nov 29: a live log).
 const POLL_MS = 2000;
 const IDLE_POLL_MS = 5000;
+// A dead connection can leave a request hanging: that's a failed one too (#6757).
+const POLL_TIMEOUT_MS = 10_000;
+
+// A quiet server and a dead connection must not look the same: after this many failed requests in
+// a row the page says so.
+const FAILURES_SHOWN = 3;
+const failures = ref(0);
+// What the last failed request got: an HTTP status, or null for no answer at all.
+const failedWith = ref<number | null>(null);
+const notUpdating = computed(() => {
+    if (
+        failures.value > 0 &&
+        (failedWith.value === 401 || failedWith.value === 419)
+    ) {
+        return 'Not updating: you were signed out. Reload the page and sign in again.';
+    }
+
+    if (failures.value < FAILURES_SHOWN) {
+        return null;
+    }
+
+    return failedWith.value === null
+        ? 'Not updating: no connection. Trying again.'
+        : `Not updating: the app answered ${failedWith.value}. Trying again.`;
+});
+let asking = false;
+
+function failed(httpStatus: number | null): void {
+    failures.value++;
+    failedWith.value = httpStatus;
+}
 
 // Lines worth seeing first: Java's errors and stack traces, then warnings.
 const ERROR_PATTERN =
@@ -95,6 +124,23 @@ const shown = computed(() => {
     );
 });
 
+const filtering = computed(
+    () => errorsOnly.value || filter.value.trim() !== '',
+);
+const count = computed(() => {
+    const all = lines.value.length.toLocaleString();
+
+    return filtering.value
+        ? `${shown.value.length.toLocaleString()} of ${all} lines`
+        : `${all} lines`;
+});
+
+/** What's on screen, as it reads there. */
+const shownText = (): string =>
+    shown.value
+        .map((line) => `[${props.sourceLabels[line.source]}] ${line.line}`)
+        .join('\n');
+
 // Scrolling up to read stops following; scrolling back to the bottom follows again.
 function onScroll(): void {
     if (!box.value) {
@@ -117,6 +163,12 @@ async function scrollDown(): Promise<void> {
 const onNewest = props.run === null || props.run.id === props.runs[0]?.id;
 
 async function poll(): Promise<void> {
+    // One at a time: two with the same `after` would bring the same lines twice.
+    if (asking) {
+        return;
+    }
+
+    asking = true;
     const after =
         lines.value.length > 0 ? lines.value[lines.value.length - 1].id : 0;
     const url = ServerLogController.lines.url(props.server.slug, {
@@ -127,9 +179,12 @@ async function poll(): Promise<void> {
         const response = await fetch(url, {
             headers: { Accept: 'application/json' },
             credentials: 'same-origin',
+            signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
         });
 
         if (!response.ok) {
+            failed(response.status);
+
             return;
         }
 
@@ -140,6 +195,7 @@ async function poll(): Promise<void> {
             error: string | null;
             latest_run: number | null;
         };
+        failures.value = 0;
 
         if (
             onNewest &&
@@ -177,6 +233,9 @@ async function poll(): Promise<void> {
         }
     } catch {
         // Offline for a moment: the next tick tries again.
+        failed(null);
+    } finally {
+        asking = false;
     }
 }
 
@@ -225,6 +284,14 @@ onBeforeUnmount(stopPolling);
         />
 
         <p
+            role="status"
+            class="text-sm font-medium empty:hidden"
+            data-test="log-not-updating"
+        >
+            {{ notUpdating }}
+        </p>
+
+        <p
             v-if="!run"
             class="text-sm text-muted-foreground"
             data-test="no-runs"
@@ -255,7 +322,9 @@ onBeforeUnmount(stopPolling);
                 </label>
                 <span data-test="run-status"
                     >{{ statusLabel
-                    }}<template v-if="active"> · updating live</template></span
+                    }}<template v-if="active && !notUpdating">
+                        · updating live</template
+                    ></span
                 >
                 <label class="flex items-center gap-2">
                     <input
@@ -284,6 +353,25 @@ onBeforeUnmount(stopPolling);
                     class="h-9 rounded-md border border-input bg-transparent px-3 text-sm dark:bg-input/30"
                     data-test="log-filter"
                 />
+                <span
+                    class="text-muted-foreground tabular-nums"
+                    data-test="log-count"
+                    >{{ count }}</span
+                >
+                <div class="flex gap-2">
+                    <CopyText label="Copy" :text="shownText" />
+                    <Button variant="outline" size="sm" as-child>
+                        <a
+                            :href="
+                                ServerLogController.download.url(server.slug, {
+                                    query: { run: run.id },
+                                })
+                            "
+                            data-test="log-download"
+                            >Download log</a
+                        >
+                    </Button>
+                </div>
             </div>
 
             <p
@@ -296,7 +384,10 @@ onBeforeUnmount(stopPolling);
 
             <div
                 ref="box"
-                class="h-[70vh] overflow-auto rounded-xl border border-sidebar-border/70 bg-black p-3 font-mono text-xs leading-5 text-neutral-100"
+                class="h-[70vh] overflow-auto rounded-xl border border-sidebar-border/70 bg-black p-3 font-mono text-xs leading-5 text-neutral-100 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
+                tabindex="0"
+                role="region"
+                aria-label="Log lines"
                 data-test="log-lines"
                 @scroll="onScroll"
             >
@@ -305,7 +396,8 @@ onBeforeUnmount(stopPolling);
                     class="text-neutral-400"
                     data-test="log-trimmed"
                 >
-                    Showing the newest {{ maxLines.toLocaleString() }} lines.
+                    Showing the newest {{ lines.length.toLocaleString() }}
+                    lines.
                 </p>
                 <p v-if="lines.length === 0" class="text-neutral-400">
                     No log lines yet.

@@ -88,6 +88,23 @@ export async function uploadZip(
     await (await chooser).setFiles(file);
 }
 
+/** World storage, set up once by whichever spec needs it first. */
+export async function ensureWorldStorage(page: Page): Promise<void> {
+    await page.goto('/admin/world-storage');
+    const storage = page.locator('[data-test="storage-status"]');
+    await expect(storage).toBeVisible();
+
+    if ((await storage.textContent())?.includes('Not set up')) {
+        await page
+            .getByLabel('Host', { exact: true })
+            .fill('storage.example.com');
+        await page.getByLabel('User').fill('minecraft');
+        await page.getByLabel('Password', { exact: true }).fill('storage-pass');
+        await page.locator('[data-test="save-storage"]').click();
+        await expect(storage).toContainText('Saved here');
+    }
+}
+
 /** The question before another world takes the current one's place (#6731). */
 export async function confirmReplace(page: Page): Promise<void> {
     await page.locator('[data-test="confirm-replace"]').click();
