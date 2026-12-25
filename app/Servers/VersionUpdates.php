@@ -175,8 +175,11 @@ class VersionUpdates
                     throw new UpdateRefused("Stop {$server->name} first: its stop would save the old world again.");
                 }
 
-                $old = array_intersect_key($server->getAttributes(), array_flip(WorldArchive::SOFTWARE_SETTINGS));
-                $label = $server->softwareLabel();
+                // What the world's own stop noted (#6877): the form may already have been saved for
+                // the next world. Without a note, the server as it is.
+                if ($archive !== null && ($archive->settings['reason'] ?? null) !== 'save') {
+                    $archive->noteSoftware($server, 'save');
+                }
 
                 $server->fill([...$attributes, 'run_sh' => null, 'user_jvm_args' => null]);
                 $server->minecraft_build = null;
@@ -189,7 +192,7 @@ class VersionUpdates
                 if ($archive !== null) {
                     $archive->pinned_at = now();
                     $archive->pinned_for = mb_substr($server->softwareLabel(), 0, 40);
-                    $archive->settings = [...$old, 'label' => $label];
+                    $archive->settings = array_diff_key((array) $archive->settings, ['reason' => true]);
                     $archive->save();
                 }
             }));

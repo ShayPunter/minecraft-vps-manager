@@ -319,7 +319,10 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   with the app's keys, size checked on the bucket, recorded unchecked (`sha256` null, so
   the first start checks it like an import). The bucket needs a CORS rule (PUT from the
   app's origin, `ExposeHeaders: ETag`): `DirectUploads::corsRule()`, shown on Admin → World
-  storage. In testing/e2e the part links are `PUT /_fake-s3/{token}/{part}`
+  storage. A dropped connection (#6756) costs only the parts on their way: a request without an answer (network, 5xx, 90 s
+  without progress) is tried again until 10 minutes pass with nothing moving (3 when nothing ever arrived, the only case that
+  mentions CORS). `…/direct/renew` signs new links: after a 403, and every 30 minutes, which also keeps the 2 h session alive
+  for `complete`. Asking `complete` twice gives the same archive. In testing/e2e the part links are `PUT /_fake-s3/{token}/{part}`
   (`FakeS3PartController`, signed, outside the web middleware, registered in those envs
   only), parts kept in `.fake-s3-parts/` on the fake disk; E2E sets `MVM_S3_PART_MB=5`.
   Checked for real (Nov 28): headless Chromium on `artisan serve` (localhost) uploaded a
@@ -692,7 +695,7 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
 - Replaced worlds (#6731): an upload, import, link or direct upload pins the world it takes over from
   (`WorldArchive::keepReplaced()`, called in `Archives::record()` for every source but `save`), with the server's
   `SOFTWARE_SETTINGS`. `world_archives.settings['reason']`: `save` (noted on every save, not pinned), `replaced`, or none for a
-  start over. A world keeps the note of its own stop when it's replaced or current again: the form may already be set for the
+  start over. A world keeps the note of its own stop when it's replaced, set aside by a start over (#6877) or current again: the form may already be set for the
   next world. "Use this world" (`VersionUpdates::useWorld()`) switches to any archive with the software it was saved with,
   after checking the file on storage, and pins the one it leaves; a rollback does the same. Kept until the server is
   deleted. `has_level` false = no level.dat (a warning; zips are looked into with `ArchiveIndex`, null = not known).
@@ -703,7 +706,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   and its WorldArchive's fields, so Admin → World storage can restore it as a new server (a free slug, the address only if
   nobody took it, a new share link). `worlds:purge-deleted` runs hourly; one that won't delete stays for the next hour.
   A cache lock per world keeps a purge and a restore apart. A path in `deleted_worlds` counts as taken for imports, since
-  a slug can be used again. Without the box nothing changed: files stay, and only `app:world-history` lists them.
+  a slug can be used again. Without the box every world gets a row without `delete_after` (#6755): listed and
+  restored the same way, each with the software noted on it, and only an admin removes it. Worlds kept by deletes before
+  that have no row; `app:world-history` lists their files.
 - File manager (#6116, `App\Servers\FileManager`; `FileManager.vue`, its own chunk): a stopped
   server's saved folder. `ArchiveIndex` lists the current archive without downloading it:
   `ZipDirectory` reads the zip's central directory (ZIP64 too) and single files with ranged

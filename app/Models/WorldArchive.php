@@ -136,7 +136,7 @@ class WorldArchive extends Model
     {
         $this->pinned_at = null;
         $this->pinned_for = null;
-        $this->settings = isset($this->settings['reason']) ? [...$this->settings, 'reason' => 'save'] : null;
+        $this->settings = $this->settings !== null ? [...$this->settings, 'reason' => 'save'] : null;
         $this->save();
     }
 

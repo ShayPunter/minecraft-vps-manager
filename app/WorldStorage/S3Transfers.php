@@ -61,7 +61,7 @@ class S3Transfers
             return new S3Upload(
                 path: $path,
                 uploadId: $uploadId,
-                partUrls: array_map(fn (int $n) => $this->fakeUrl($settings, $path, "part{$n}"), range(1, $maxParts)),
+                partUrls: $this->partUrls($settings, $path, $uploadId, $ttlSeconds, $maxParts),
                 partBytes: $partBytes,
                 completeUrl: $this->fakeUrl($settings, $path, 'complete'),
                 readBackUrl: $this->fakeUrl($settings, $path, 'get'),
@@ -69,18 +69,12 @@ class S3Transfers
         }
 
         $client = $this->client($settings);
-        $key = $settings->objectKey($path);
-        $base = ['Bucket' => $settings->bucket, 'Key' => $key];
+        $base = ['Bucket' => $settings->bucket, 'Key' => $settings->objectKey($path)];
         $uploadId = (string) $client->createMultipartUpload([...$base, 'ContentType' => 'application/zip'])->get('UploadId');
         $expires = "+{$ttlSeconds} seconds";
         $sign = fn (string $name, array $args): string => (string) $client
             ->createPresignedRequest($client->getCommand($name, [...$base, ...$args]), $expires)->getUri();
-
-        $parts = [];
-
-        for ($n = 1; $n <= $maxParts; $n++) {
-            $parts[] = $sign('UploadPart', ['UploadId' => $uploadId, 'PartNumber' => $n]);
-        }
+        $parts = $this->partUrls($settings, $path, $uploadId, $ttlSeconds, $maxParts);
 
         return new S3Upload(
             path: $path,
@@ -90,6 +84,29 @@ class S3Transfers
             completeUrl: $sign('CompleteMultipartUpload', ['UploadId' => $uploadId]),
             readBackUrl: $sign('GetObject', []),
         );
+    }
+
+    /**
+     * Links for the parts of an upload that was started before (also: new ones for old, #6756).
+     *
+     * @return list<string>
+     */
+    public function partUrls(StorageSettings $settings, string $path, string $uploadId, int $ttlSeconds, int $parts): array
+    {
+        $this->checkS3($settings);
+
+        if ($this->storage->isFake()) {
+            return array_map(fn (int $n): string => $this->fakeUrl($settings, $path, "part{$n}"), range(1, $parts));
+        }
+
+        $client = $this->client($settings);
+
+        return array_map(fn (int $n): string => (string) $client->createPresignedRequest($client->getCommand('UploadPart', [
+            'Bucket' => $settings->bucket,
+            'Key' => $settings->objectKey($path),
+            'UploadId' => $uploadId,
+            'PartNumber' => $n,
+        ]), "+{$ttlSeconds} seconds")->getUri(), range(1, $parts));
     }
 
     /**
