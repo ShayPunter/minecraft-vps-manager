@@ -6,11 +6,12 @@ use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
+use App\Models\PasswordLink;
 use App\Models\User;
-use App\Support\PasswordHint;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -36,6 +37,7 @@ class UserController extends Controller
                 'role' => $user->role->value,
                 'role_label' => $user->role->label(),
                 'two_factor' => $user->two_factor_confirmed_at !== null,
+                'awaiting_password' => $user->awaiting_password,
                 'created_at' => $user->created_at?->toIso8601String(),
                 'can_delete' => $actor->can('delete', $user),
             ]);
@@ -51,20 +53,21 @@ class UserController extends Controller
 
         return Inertia::render('admin/users/Create', [
             'roles' => Role::options(),
-            'passwordHint' => PasswordHint::text(),
         ]);
     }
 
     public function store(StoreUserRequest $request): RedirectResponse
     {
-        /** @var array{name: string, email: string, role: string, password: string} $data */
+        /** @var array{name: string, email: string, role: string} $data */
         $data = $request->validated();
 
         $user = new User([
             'name' => $data['name'],
             'email' => $data['email'],
-            'password' => $data['password'],
+            // Nobody knows this one: the account's owner chooses theirs with the link (#6768).
+            'password' => Str::random(64),
         ]);
+        $user->awaiting_password = true;
         $user->role = Role::from($data['role']);
         // Admins vouch for the address; there's no sign-up mail to confirm it.
         $user->email_verified_at = now();
@@ -72,7 +75,7 @@ class UserController extends Controller
 
         Inertia::flash('toast', ['type' => 'success', 'message' => "Created {$user->name}."]);
 
-        return to_route('admin.users.index');
+        return $this->withNewLink($user);
     }
 
     public function edit(Request $request, User $user): Response
@@ -86,30 +89,36 @@ class UserController extends Controller
                 'email' => $user->email,
                 'role' => $user->role->value,
                 'is_self' => $request->user()?->is($user) ?? false,
+                'awaiting_password' => $user->awaiting_password,
+                'link_expires_at' => $user->passwordLink()->where('expires_at', '>', now())->first()?->expires_at->toIso8601String(),
             ],
             'roles' => Role::options(),
-            'passwordHint' => PasswordHint::text(),
         ]);
     }
 
     public function update(UpdateUserRequest $request, User $user): RedirectResponse
     {
-        /** @var array{name: string, email: string, role: string, password: string|null} $data */
+        /** @var array{name: string, email: string, role: string} $data */
         $data = $request->validated();
 
         $user->name = $data['name'];
         $user->email = $data['email'];
         $user->role = Role::from($data['role']);
-
-        if (filled($data['password'] ?? null)) {
-            $user->password = $data['password'];
-        }
-
         $user->save();
 
         Inertia::flash('toast', ['type' => 'success', 'message' => "Saved {$user->name}."]);
 
         return to_route('admin.users.index');
+    }
+
+    /**
+     * A new one-time link to choose a password (#6768). The current password works until it's used.
+     */
+    public function passwordLink(User $user): RedirectResponse
+    {
+        Gate::authorize('makePasswordLink', $user);
+
+        return $this->withNewLink($user);
     }
 
     public function destroy(User $user): RedirectResponse
@@ -122,5 +131,15 @@ class UserController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => "Deleted {$name}."]);
 
         return to_route('admin.users.index');
+    }
+
+    /**
+     * The link is only ever here: the database has a hash of it.
+     */
+    private function withNewLink(User $user): RedirectResponse
+    {
+        Inertia::flash('passwordLink', PasswordLink::issue($user));
+
+        return to_route('admin.users.edit', $user);
     }
 }

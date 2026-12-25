@@ -25,6 +25,14 @@ class UserPolicy
     }
 
     /**
+     * A one-time link to choose a password (#6768). Your own password is under Settings.
+     */
+    public function makePasswordLink(User $actor, User $user): bool
+    {
+        return $actor->isAdmin() && ! $actor->is($user);
+    }
+
+    /**
      * Admins can delete anyone but themselves, so the panel can't lock its last admin out.
      */
     public function delete(User $actor, User $user): bool

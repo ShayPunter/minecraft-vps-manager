@@ -91,21 +91,18 @@ class UserManagementTest extends TestCase
     {
         $admin = User::factory()->admin()->create();
 
-        $this->actingAs($admin)
+        $response = $this->actingAs($admin)
             ->post('/admin/users', [
                 'name' => 'Sam',
                 'email' => 'sam@example.com',
                 'role' => 'player',
-                'password' => 'correct-horse',
-                'password_confirmation' => 'correct-horse',
-            ])
-            ->assertRedirect('/admin/users');
+            ]);
 
         $sam = User::query()->where('email', 'sam@example.com')->firstOrFail();
+        $response->assertRedirect("/admin/users/{$sam->id}/edit");
         $this->assertSame('Sam', $sam->name);
         $this->assertSame(Role::Player, $sam->role);
         $this->assertNotNull($sam->email_verified_at);
-        $this->assertTrue(Hash::check('correct-horse', $sam->password));
     }
 
     public function test_creating_validates_the_input(): void
@@ -118,15 +115,13 @@ class UserManagementTest extends TestCase
                 'name' => '',
                 'email' => 'taken@example.com',
                 'role' => 'owner',
-                'password' => 'a',
-                'password_confirmation' => 'b',
             ])
-            ->assertSessionHasErrors(['name', 'email', 'role', 'password']);
+            ->assertSessionHasErrors(['name', 'email', 'role']);
 
         $this->assertSame(2, User::query()->count());
     }
 
-    public function test_admins_edit_users_and_keep_the_password_when_left_blank(): void
+    public function test_admins_edit_users_and_the_password_stays(): void
     {
         $admin = User::factory()->admin()->create();
         $player = User::factory()->create(['password' => 'old-password']);
@@ -144,8 +139,9 @@ class UserManagementTest extends TestCase
                 'name' => 'Renamed',
                 'email' => 'renamed@example.com',
                 'role' => 'admin',
-                'password' => '',
-                'password_confirmation' => '',
+                // There's no such field any more (#6768).
+                'password' => 'typed-by-admin',
+                'password_confirmation' => 'typed-by-admin',
             ])
             ->assertRedirect('/admin/users');
 
@@ -154,24 +150,6 @@ class UserManagementTest extends TestCase
         $this->assertSame('renamed@example.com', $player->email);
         $this->assertSame(Role::Admin, $player->role);
         $this->assertTrue(Hash::check('old-password', $player->password));
-    }
-
-    public function test_admins_can_set_a_new_password(): void
-    {
-        $admin = User::factory()->admin()->create();
-        $player = User::factory()->create();
-
-        $this->actingAs($admin)
-            ->put("/admin/users/{$player->id}", [
-                'name' => $player->name,
-                'email' => $player->email,
-                'role' => 'player',
-                'password' => 'brand-new-pass',
-                'password_confirmation' => 'brand-new-pass',
-            ])
-            ->assertRedirect('/admin/users');
-
-        $this->assertTrue(Hash::check('brand-new-pass', (string) $player->fresh()?->password));
     }
 
     public function test_an_email_can_be_kept_on_update_but_not_taken_from_someone_else(): void

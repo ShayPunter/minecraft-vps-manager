@@ -47,6 +47,11 @@ class TooManyTries
             RateLimiter::for($name, fn (Request $request): Limit => Limit::perMinute($tries)
                 ->by($request->user()?->id !== null ? 'user:'.$request->user()->id : 'ip:'.$request->ip()));
         }
+
+        // Signed out as a rule (#6768): said next to the field, since a 429 has no page there.
+        RateLimiter::for('password-link', fn (Request $request): Limit => Limit::perMinute(10)
+            ->by('ip:'.$request->ip())
+            ->response(fn () => back(303)->withErrors(['password' => self::MESSAGE])));
     }
 
     /**
