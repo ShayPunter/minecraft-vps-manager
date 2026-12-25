@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Form } from '@inertiajs/vue3';
+import { useTemplateRef } from 'vue';
 import BootEstimateNote from '@/components/BootEstimateNote.vue';
 import HowToJoin from '@/components/HowToJoin.vue';
 import ReadyNotice from '@/components/ReadyNotice.vue';
@@ -10,6 +11,7 @@ import StartBlocked from '@/components/StartBlocked.vue';
 import StopServerButton from '@/components/StopServerButton.vue';
 import { Button } from '@/components/ui/button';
 import SharedServerController from '@/actions/App/Http/Controllers/SharedServerController';
+import { useActionFocus } from '@/composables/useActionFocus';
 import { serverActionErrors } from '@/lib/serverActions';
 import { rememberStart } from '@/composables/useStartedTitle';
 import { start } from '@/routes/servers';
@@ -20,11 +22,15 @@ defineProps<{
     /** On a share page (#5462): Start goes through the link. */
     shareToken?: string;
 }>();
+
+useActionFocus(useTemplateRef<HTMLElement>('card'));
 </script>
 
 <template>
     <li
-        class="flex min-w-0 flex-col gap-3 rounded-xl border p-4"
+        ref="card"
+        tabindex="-1"
+        class="flex min-w-0 flex-col gap-3 rounded-xl border p-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         :data-test="`server-${server.slug}`"
     >
         <!-- Wraps when the text is large, so the status is never cut off (#6764). -->
@@ -87,6 +93,8 @@ defineProps<{
             <Button
                 type="submit"
                 size="sm"
+                class="max-md:h-11 max-md:px-5"
+                data-server-action
                 :disabled="processing || server.start_blocked !== null"
                 :aria-label="`Start ${server.name}`"
                 >Start</Button

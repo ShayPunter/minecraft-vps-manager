@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
 import AppLogoIcon from '@/components/AppLogoIcon.vue';
+import ServerAnnouncer from '@/components/ServerAnnouncer.vue';
 import ServerCard from '@/components/ServerCard.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import { Button } from '@/components/ui/button';
@@ -65,6 +66,7 @@ const staleSince = useStatusPoll(
                     Servers
                 </h2>
                 <StaleNote :since="staleSince" />
+                <ServerAnnouncer :servers="servers" />
                 <ul
                     v-if="servers.length > 0"
                     class="grid grid-cols-1 gap-3 sm:grid-cols-2"

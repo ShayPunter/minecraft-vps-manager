@@ -84,13 +84,38 @@ export async function openWithServers(
     ).toBeVisible();
 }
 
+/** Every control has a name, every page one h1 and one main (#6758, #6767). */
+const NAMES_AND_STRUCTURE = [
+    'aria-input-field-name',
+    'aria-toggle-field-name',
+    'button-name',
+    'duplicate-id-aria',
+    'heading-order',
+    'image-alt',
+    'input-button-name',
+    'label',
+    'label-content-name-mismatch',
+    'landmark-main-is-top-level',
+    'landmark-one-main',
+    'link-name',
+    'page-has-heading-one',
+    'select-name',
+];
+
 /** What axe finds for these rules, short enough to read in a failure. */
-export async function axe(page: Page, rules: string[]): Promise<string[]> {
+export async function axe(
+    page: Page,
+    rules: string[] = NAMES_AND_STRUCTURE,
+): Promise<string[]> {
     // Colours fade in after a theme change or a hover: measure them once they are there.
     await page.evaluate(() =>
-        Promise.all(document.getAnimations().map((a) => a.finished)).catch(
-            () => {},
-        ),
+        Promise.all(
+            document
+                .getAnimations()
+                // Not a blinking caret, which never ends.
+                .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+                .map((a) => a.finished),
+        ).catch(() => {}),
     );
     const { violations } = await new AxeBuilder({ page })
         .withRules(rules)

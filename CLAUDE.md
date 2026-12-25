@@ -75,6 +75,11 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   Vue pages in `resources/js/pages/admin/users`, shared fields in
   `components/admin/UserFields.vue` (native select with `:selected` on the options).
 - Shared props: `auth.user` (without relations) and `auth.isAdmin` (sidebar "Users" link).
+- Accessibility (#6758, #6767): `InputError` ties itself to the first control in its group (`lib/fieldErrors.ts`:
+  `aria-invalid`, `aria-describedby`, `role="alert"`), so put it next to its field. `app.ts` focuses the first wrong
+  field after any refused form. `Button` takes the focus back after it was disabled for sending; `useActionFocus`
+  hands it from Start to Stop on a card (`data-server-action`). `ServerAnnouncer` says "X is online." once per list.
+  `Heading` is the page's `h1`; `variant="small"` an `h2`. `accessibility.spec` runs axe over the pages.
 - Error page (#6745): `resources/views/errors/page.blade.php` for every status, plain Blade with its own CSS, so it
   works without the database, a session or a build. It never prints the exception's message, and every 404 is the
   same page (`ErrorPageTest`). A new status needs its own `errors/<status>.blade.php`: Laravel's own view wins otherwise.

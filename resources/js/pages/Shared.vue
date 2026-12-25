@@ -2,6 +2,7 @@
 import { Head, Link } from '@inertiajs/vue3';
 import SharedServerController from '@/actions/App/Http/Controllers/SharedServerController';
 import AppLogoIcon from '@/components/AppLogoIcon.vue';
+import ServerAnnouncer from '@/components/ServerAnnouncer.vue';
 import ServerCard from '@/components/ServerCard.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import { Button } from '@/components/ui/button';
@@ -56,6 +57,7 @@ const staleSince = useStatusPoll(() => [props.server.status], ['server']);
             </div>
 
             <StaleNote :since="staleSince" />
+            <ServerAnnouncer :servers="[server]" />
 
             <ul>
                 <ServerCard :server="server" :share-token="token" />

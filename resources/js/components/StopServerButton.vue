@@ -63,6 +63,8 @@ const label = computed(() =>
             <Button
                 variant="outline"
                 size="sm"
+                class="max-md:h-11 max-md:px-5"
+                data-server-action
                 :aria-label="`${label} ${server.name}`"
                 >{{ label }}</Button
             >
@@ -106,6 +108,8 @@ const label = computed(() =>
             type="submit"
             variant="outline"
             size="sm"
+            class="max-md:h-11 max-md:px-5"
+            data-server-action
             :disabled="processing"
             :aria-label="`${label} ${server.name}`"
             >{{ label }}</Button

@@ -7,6 +7,7 @@ import Heading from '@/components/Heading.vue';
 import ServerStatusBadge from '@/components/ServerStatusBadge.vue';
 import ServerStatusLine from '@/components/ServerStatusLine.vue';
 import StaleNote from '@/components/StaleNote.vue';
+import ServerAnnouncer from '@/components/ServerAnnouncer.vue';
 import StopServerButton from '@/components/StopServerButton.vue';
 import { Button } from '@/components/ui/button';
 import {
@@ -59,6 +60,7 @@ const staleSince = useStatusPoll(
         </div>
 
         <StaleNote :since="staleSince" />
+        <ServerAnnouncer :servers="servers" />
 
         <div
             v-if="servers.length === 0"
@@ -150,7 +152,7 @@ const staleSince = useStatusPoll(
                                         <Button
                                             variant="destructive"
                                             size="sm"
-                                            :aria-label="`Delete the VPS of ${server.name} without saving`"
+                                            :aria-label="`Delete without saving: the VPS of ${server.name}`"
                                             >Delete without saving</Button
                                         >
                                     </DialogTrigger>

@@ -2,6 +2,7 @@
 import { Head, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import Heading from '@/components/Heading.vue';
+import ServerAnnouncer from '@/components/ServerAnnouncer.vue';
 import ServerCard from '@/components/ServerCard.vue';
 import StaleNote from '@/components/StaleNote.vue';
 import { useStableOrder } from '@/composables/useStableOrder';
@@ -50,6 +51,7 @@ const staleSince = useStatusPoll(
         />
 
         <StaleNote :since="staleSince" />
+        <ServerAnnouncer :servers="servers" />
 
         <ul
             v-if="servers.length > 0"
