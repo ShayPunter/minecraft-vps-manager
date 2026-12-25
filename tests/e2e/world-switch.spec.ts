@@ -72,6 +72,28 @@ test('an admin uploads the wrong zip, plays on, and switches back to the played 
     await expect(row).not.toContainText('kept:');
     await expect(row.getByRole('button')).toHaveCount(0);
 
+    // The one it left goes for good, after a question (#6842). The current one has no button for it.
+    const wrong = archives.filter({
+        hasText: 'kept: replaced by another world',
+    });
+    await expect(wrong).toHaveCount(1);
+    const before = await archives.count();
+    await wrong.getByRole('button', { name: /^Delete this world/ }).click();
+    const sure = page.locator('[data-test="delete-world"]');
+    await expect(sure).toContainText('Delete the world saved on');
+    await expect(sure).toContainText(/-save\.zip, \d+ KB/);
+    await expect(sure).toContainText("This can't be undone.");
+    await sure.getByRole('button', { name: 'Cancel' }).click();
+    await expect(archives).toHaveCount(before);
+    await wrong.getByRole('button', { name: /^Delete this world/ }).click();
+    await sure.locator('[data-test="confirm-delete-archive"]').click();
+    await expect(
+        page.getByText(/^Deleted .*-save\.zip for good\./),
+    ).toBeVisible();
+    await expect(wrong).toHaveCount(0);
+    await expect(archives).toHaveCount(before - 1);
+    await expect(row).toContainText('current');
+
     // Its next start and stop work with it.
     await startAndStop(page, 'Mist', 'mist');
 });

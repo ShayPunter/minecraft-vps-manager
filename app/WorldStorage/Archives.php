@@ -8,8 +8,10 @@ use App\Models\ServerRun;
 use App\Models\User;
 use App\Models\WorldArchive;
 use App\Servers\ServerFiles;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -347,6 +349,107 @@ class Archives
                     $archive->delete();
                 }
             });
+    }
+
+    /**
+     * An admin deletes one kept world for good (#6842). Everything is looked up again under the lock
+     * that starts and switches take: the page that asked may be old. The world is claimed there, so
+     * no switch can pick it while storage takes its time, and no start has to wait for that. When
+     * it's unclear whether the file is really gone, the row stays.
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException with the reason, and nothing is changed in the list
+     */
+    public function deleteKept(Server $server, int $id): WorldArchive
+    {
+        // Far longer than storage takes with every retry.
+        $claim = Cache::lock(self::claimKey($id), 1800);
+
+        try {
+            $archive = Cache::lock('mvm:start', 15)->block(5, function () use ($server, $id, $claim): WorldArchive {
+                $archive = $server->worldArchives()->whereKey($id)->first()
+                    ?? throw new RuntimeException("That world isn't in the list any more.");
+
+                if ($server->activeRun()->exists()) {
+                    throw new RuntimeException("Stop {$server->name} first.");
+                }
+
+                if (Server::query()->where('current_world_archive_id', $archive->id)->exists()) {
+                    throw new RuntimeException("{$archive->fileName()} is the current world now, so it wasn't deleted.");
+                }
+
+                if (WorldArchive::query()->where('path', $archive->path)->whereKeyNot($archive->id)->exists()
+                    || DeletedWorld::query()->where('path', $archive->path)->exists()) {
+                    throw new RuntimeException("{$archive->fileName()} is also the world of another or a deleted server, so it wasn't deleted.");
+                }
+
+                if (! $claim->get()) {
+                    throw new RuntimeException("{$archive->fileName()} is being deleted already.");
+                }
+
+                return $archive;
+            });
+        } catch (LockTimeoutException) {
+            throw new RuntimeException('Another server is being started right now. Try again in a moment.');
+        }
+
+        try {
+            $this->removeForGood($archive);
+            $archive->delete();
+        } finally {
+            $claim->release();
+        }
+
+        return $archive;
+    }
+
+    /**
+     * Whether deleteKept() is at work on it. Ask under the `mvm:start` lock, where claims are made.
+     */
+    public static function isBeingDeleted(int $id): bool
+    {
+        $claim = Cache::lock(self::claimKey($id), 5);
+
+        if (! $claim->get()) {
+            return true;
+        }
+
+        $claim->release();
+
+        return false;
+    }
+
+    private static function claimKey(int $id): string
+    {
+        return "mvm:world-delete:{$id}";
+    }
+
+    /**
+     * Unlike deleteFile(), a file that isn't there is a refusal: storage may point somewhere else now.
+     *
+     * @throws StorageUnavailable
+     * @throws RuntimeException
+     */
+    private function removeForGood(WorldArchive $archive): void
+    {
+        $disk = $this->storage->disk();
+
+        try {
+            $found = $disk->exists($archive->path);
+            $gone = $found && $disk->delete($archive->path) && ! $disk->exists($archive->path);
+        } catch (Throwable $e) {
+            Log::warning("Couldn't delete world archive {$archive->path}: {$e->getMessage()}");
+
+            throw new RuntimeException("World storage didn't delete {$archive->fileName()}: {$e->getMessage()}", previous: $e);
+        }
+
+        if (! $found) {
+            throw new RuntimeException("{$archive->fileName()} isn't in world storage, so it stays in the list. Was the storage server changed?");
+        }
+
+        if (! $gone) {
+            throw new RuntimeException("World storage didn't delete {$archive->fileName()}. Try again.");
+        }
     }
 
     /**

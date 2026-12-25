@@ -17,6 +17,7 @@ import ServerController from '@/actions/App/Http/Controllers/Admin/ServerControl
 import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldArchiveController';
 import CopyAddress from '@/components/CopyAddress.vue';
 import InputError from '@/components/InputError.vue';
+import DeleteWorld from '@/components/admin/DeleteWorld.vue';
 import RollBack from '@/components/admin/RollBack.vue';
 import ReplaceWorld from '@/components/admin/ReplaceWorld.vue';
 import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
@@ -276,6 +277,7 @@ const sectionsWithErrors = computed(() => {
             ![
                 'archive',
                 'use',
+                'delete_world',
                 'import',
                 'url',
                 'direct',
@@ -939,12 +941,22 @@ defineOptions({
                                         >Download</a
                                     >
                                 </Button>
+                                <DeleteWorld
+                                    v-if="!archive.current"
+                                    :slug="props.server.slug"
+                                    :archive="archive"
+                                    :disabled="props.world.running"
+                                />
                             </div>
                         </li>
                     </ul>
                     <InputError
                         :message="$page.props.errors?.use"
                         data-test="use-world-error"
+                    />
+                    <InputError
+                        :message="$page.props.errors?.delete_world"
+                        data-test="delete-world-error"
                     />
                     <p
                         v-if="
@@ -953,7 +965,7 @@ defineOptions({
                         "
                         class="text-sm text-muted-foreground"
                     >
-                        Stop the server to use another world.
+                        Stop the server to use or delete another world.
                     </p>
 
                     <div

@@ -101,6 +101,24 @@ class WorldArchiveController extends Controller
     }
 
     /**
+     * Delete a kept world for good (#6842). By id, not by model: one that's gone already gets a
+     * message, not a 404.
+     */
+    public function destroy(Request $request, Server $server, int $archive, Archives $archives): RedirectResponse
+    {
+        try {
+            $deleted = $archives->deleteKept($server, $archive);
+        } catch (StorageUnavailable|RuntimeException $e) {
+            throw ValidationException::withMessages(['delete_world' => "Not deleted: {$e->getMessage()}"]);
+        }
+
+        Log::info('Kept world deleted', ['server' => $server->slug, 'archive' => $deleted->id, 'path' => $deleted->path, 'size' => $deleted->size, 'by' => $request->user()?->id]);
+        Inertia::flash('toast', ['type' => 'success', 'message' => "Deleted {$deleted->fileName()} for good."]);
+
+        return back();
+    }
+
+    /**
      * Use a zip from the server's import folder (#6092), for worlds too big to upload
      * through the browser (Cloudflare refuses request bodies over 100 MB).
      */
