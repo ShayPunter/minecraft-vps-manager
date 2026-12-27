@@ -18,6 +18,7 @@ import WorldArchiveController from '@/actions/App/Http/Controllers/Admin/WorldAr
 import CopyAddress from '@/components/CopyAddress.vue';
 import InputError from '@/components/InputError.vue';
 import DeleteWorld from '@/components/admin/DeleteWorld.vue';
+import PackUpdate from '@/components/admin/PackUpdate.vue';
 import RollBack from '@/components/admin/RollBack.vue';
 import ReplaceWorld from '@/components/admin/ReplaceWorld.vue';
 import ServerConfigFields from '@/components/admin/ServerConfigFields.vue';
@@ -49,6 +50,7 @@ import type {
     ServerCatalog,
     ServerConfig,
     ServerDefinition,
+    PackUpdate as PackUpdateProps,
     ServerRollback,
     ServerUpdate,
     SoftwareOptions,
@@ -71,6 +73,8 @@ const props = defineProps<{
     wakerAddress: string | null;
     // Version updates (#6115); null for a custom server or a modpack.
     update: ServerUpdate | null;
+    // A modpack's (#7095), else null.
+    packUpdate: PackUpdateProps | null;
     // The world from before starting over (#6571), for those servers too.
     rollback: ServerRollback | null;
     world: {
@@ -723,6 +727,18 @@ defineOptions({
                     :name="props.server.name"
                     :software="props.server.software"
                     :update="props.update"
+                    :server-running="world.running"
+                />
+
+                <PackUpdate
+                    v-else-if="props.packUpdate"
+                    v-show="section === 'software'"
+                    :slug="props.server.slug"
+                    :name="props.server.name"
+                    :pack="props.packUpdate"
+                    :rollback="props.rollback"
+                    :java-version="props.server.java_version"
+                    :java-versions="props.javaVersions"
                     :server-running="world.running"
                 />
 

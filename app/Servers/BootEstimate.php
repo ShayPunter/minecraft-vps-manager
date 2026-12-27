@@ -34,6 +34,11 @@ class BootEstimate
      */
     public static function typicalSeconds(Server $server): ?int
     {
+        // Installs a new modpack under the saved world (#7095): like neither kind.
+        if ($server->updating_pack !== null) {
+            return null;
+        }
+
         return self::median(self::durations(self::ofKind(self::installs($server))->where('server_id', $server->id), self::OWN_SAMPLE));
     }
 
@@ -49,7 +54,7 @@ class BootEstimate
 
         return $installs
             ? $query->whereNull('world_archive_id')->whereHas('server', fn (Builder $q) => $q->whereIn('software', $installable))
-            : $query->where(fn (Builder $q) => $q
+            : $query->whereNull('update_pack')->where(fn (Builder $q) => $q
                 ->whereNotNull('world_archive_id')
                 ->orWhereHas('server', fn (Builder $s) => $s->whereNotIn('software', $installable)));
     }

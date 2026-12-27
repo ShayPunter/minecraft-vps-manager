@@ -111,6 +111,14 @@ const versionLocked = computed(
         props.server.software === chosen.value,
 );
 
+// A saved world already has its pack: only an update changes it (#7095).
+const packLocked = computed(
+    () =>
+        !startOver.value &&
+        props.server?.pack_locked === true &&
+        props.server.software === chosen.value,
+);
+
 // What was picked or typed for each software stays while the page is open (#6762), so a look
 // at another one doesn't lose it.
 const pickedVersions: Partial<Record<SoftwareValue, string>> = {};
@@ -834,6 +842,13 @@ function toggleFallback(name: string, on: boolean): void {
         <div v-if="chosen === 'pack_url'" class="grid gap-2">
             <Label for="pack_url">Server pack URL</Label>
             <Input
+                v-if="packLocked"
+                id="pack_url"
+                :model-value="server?.pack_url ?? ''"
+                disabled
+            />
+            <Input
+                v-else
                 id="pack_url"
                 name="pack_url"
                 type="url"
@@ -842,7 +857,7 @@ function toggleFallback(name: string, on: boolean): void {
                 required
                 autocomplete="off"
             />
-            <p class="text-sm text-muted-foreground">
+            <p v-if="!packLocked" class="text-sm text-muted-foreground">
                 The download link of the pack's server files zip (on CurseForge:
                 the pack's Files tab → Server Pack). A Forge or NeoForge
                 installer in it (All the Mods 10 ships one) runs on the first
@@ -851,9 +866,18 @@ function toggleFallback(name: string, on: boolean): void {
             <InputError :message="errors.pack_url" />
         </div>
 
+        <div v-if="chosen === 'modrinth' && packLocked" class="grid gap-2">
+            <Label for="modrinth_locked">Modrinth modpack</Label>
+            <Input
+                id="modrinth_locked"
+                :model-value="server?.modrinth_title ?? ''"
+                disabled
+            />
+            <InputError :message="errors.modrinth_version_id" />
+        </div>
         <KeepAlive>
             <ModrinthPicker
-                v-if="chosen === 'modrinth'"
+                v-if="chosen === 'modrinth' && !packLocked"
                 :project-id="server?.modrinth_project_id"
                 :version-id="server?.modrinth_version_id"
                 :title="server?.modrinth_title"
@@ -867,9 +891,13 @@ function toggleFallback(name: string, on: boolean): void {
             class="text-sm text-muted-foreground"
             data-test="pack-hint"
         >
-            <template v-if="keepsWorld">
-                This server has a saved world, so starts use that. Changing the
-                pack here doesn't reinstall it.
+            <template v-if="packLocked">
+                This server has a saved world, so starts use that. Use Update
+                below for a newer version of the pack.
+            </template>
+            <template v-else-if="keepsWorld">
+                This server has a saved world, so starts use that and the pack
+                isn't installed.
             </template>
             <template v-else>
                 The first start installs the pack and its loader, and the first

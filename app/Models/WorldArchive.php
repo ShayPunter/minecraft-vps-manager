@@ -25,7 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $minecraft_version
  * @property int|null $minecraft_build
  * @property int|null $java_version
- * @property array<string, mixed>|null $settings the software settings that go with this world (Server attributes, SOFTWARE_SETTINGS), "label" and "reason": "save", "replaced" (#6731), or none for a start over (#6571)
+ * @property array<string, mixed>|null $settings the software settings that go with this world (Server attributes, SOFTWARE_SETTINGS), "label" and "reason": "save", "replaced" (#6731), "update" with "edited_files" for the world from before a modpack update (#7095), or none for a start over (#6571)
  * @property bool|null $has_level whether an upload or import holds a level.dat (#6731); null = not known
  * @property string|null $world_version the version its level.dat names (#6553), null = not known
  * @property CarbonImmutable|null $version_checked_at when that was looked at (WorldVersion)
@@ -86,6 +86,25 @@ class WorldArchive extends Model
     }
 
     /**
+     * Keep it as the world from before a modpack update (#7095). The pack is the one its own stop
+     * noted, the rest is what the server has now.
+     *
+     * @param  list<string>  $editedFiles  what the new pack replaces of the admins' changes
+     */
+    public function pinBeforePack(Server $server, string $version, string $from, array $editedFiles): void
+    {
+        $noted = ($this->settings['software'] ?? null) === $server->software->value
+            ? array_intersect_key((array) $this->settings, array_flip(['pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'minecraft_version']))
+            : [];
+
+        $this->noteSoftware($server, 'update');
+        $this->settings = [...(array) $this->settings, ...$noted, 'label' => $from, 'edited_files' => $editedFiles];
+        $this->pinned_at = now();
+        $this->pinned_for = $version;
+        $this->save();
+    }
+
+    /**
      * What the server runs with this world (#6731), so switching back to it brings that along.
      * Doesn't save.
      */
@@ -121,6 +140,12 @@ class WorldArchive extends Model
     public function isBeforeStartOver(): bool
     {
         return $this->pinned_at !== null && $this->settings !== null && ! isset($this->settings['reason']);
+    }
+
+    /** Kept as the way back from a modpack update (#7095). */
+    public function isBeforePackUpdate(): bool
+    {
+        return $this->pinned_at !== null && ($this->settings['reason'] ?? null) === 'update';
     }
 
     /** Set aside when an upload, an import or a switch put another world in its place (#6731). */

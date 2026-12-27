@@ -38,6 +38,8 @@ use Illuminate\Support\Str;
  * @property string|null $updating_to the version the next start updates it to (#6115, VersionUpdates)
  * @property Software|null $updating_software the software that start changes it to, null = stays the same (#6553)
  * @property int|null $update_java_version the Java that version needs
+ * @property array{label: string, from: string, java_version: int, pack_url?: string, modrinth_version_id?: string, minecraft_version?: string}|null $updating_pack the modpack version the next start updates it to (#7095, PackUpdates)
+ * @property list<string>|null $edited_files what admins changed in its folder with the file manager (#7095)
  * @property string|null $pack_url a server-pack zip (#5352)
  * @property string|null $modrinth_project_id a Modrinth modpack (#5352)
  * @property string|null $modrinth_version_id its version
@@ -220,10 +222,12 @@ class Server extends Model
     /**
      * How long a start may take before the watchdog gives up: the admin's own setting, else
      * defaultBootTimeoutMinutes().
+     *
+     * @param  bool  $installsPack  the start puts a new modpack under the saved world (#7095)
      */
-    public function bootTimeoutMinutes(): int
+    public function bootTimeoutMinutes(bool $installsPack = false): int
     {
-        return $this->boot_timeout_minutes ?? $this->defaultBootTimeoutMinutes();
+        return $this->boot_timeout_minutes ?? $this->defaultBootTimeoutMinutes($installsPack);
     }
 
     /**
@@ -232,11 +236,11 @@ class Server extends Model
      * so the pack, its mods and the loader get installed), plus worldMinutes() for the saved
      * world the start downloads and unpacks. Never above minecraft.max_boot_timeout_minutes.
      */
-    public function defaultBootTimeoutMinutes(): int
+    public function defaultBootTimeoutMinutes(bool $installsPack = false): int
     {
         $minutes = (int) config('minecraft.boot_timeout_minutes');
 
-        if ($this->software->isPack() && $this->current_world_archive_id === null) {
+        if ($installsPack || ($this->software->isPack() && $this->current_world_archive_id === null)) {
             $minutes = max($minutes, (int) config('minecraft.pack_boot_timeout_minutes'));
         }
 
@@ -307,6 +311,24 @@ class Server extends Model
     }
 
     /**
+     * A modpack server with a saved world: starts use that folder, so another pack in the form
+     * would change nothing. Only an update does (#7095), or starting over.
+     */
+    public function packIsLocked(): bool
+    {
+        return $this->software->isPack() && $this->current_world_archive_id !== null;
+    }
+
+    /** No update waits any more. Doesn't save. */
+    public function dropUpdate(): void
+    {
+        $this->updating_to = null;
+        $this->updating_software = null;
+        $this->updating_pack = null;
+        $this->update_java_version = null;
+    }
+
+    /**
      * A first start that can't work (#6749): the app installs the server itself, so no folder
      * brings its own accepted eula.txt, and nobody ticked the box. A custom server and an
      * uploaded or saved world may have one, so those aren't stopped.
@@ -360,6 +382,8 @@ class Server extends Model
             'share_token' => 'encrypted',
             'software' => Software::class,
             'updating_software' => Software::class,
+            'updating_pack' => 'array',
+            'edited_files' => 'array',
             'properties' => 'array',
             'whitelist' => 'array',
             'ops' => 'array',

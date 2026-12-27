@@ -116,7 +116,7 @@ class Watchdog
             ->with('server.currentWorldArchive')
             ->get()
             ->each(function (ServerRun $run): void {
-                $minutes = $run->server->bootTimeoutMinutes();
+                $minutes = $run->server->bootTimeoutMinutes($run->update_pack !== null);
                 // No running VPS yet: that part gets minecraft.vps_timeout_minutes, not the
                 // whole start's time (which grows with the world, #54).
                 $noVpsYet = in_array($run->status, [RunStatus::Provisioning, RunStatus::Booting], true);

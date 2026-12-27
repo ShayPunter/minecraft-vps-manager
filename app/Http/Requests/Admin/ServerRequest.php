@@ -29,6 +29,8 @@ use Illuminate\Validation\Validator;
  */
 class ServerRequest extends FormRequest
 {
+    private const PACK_FIELDS = ['pack_url', 'modrinth_project_id', 'modrinth_version_id'];
+
     public function authorize(): bool
     {
         return $this->user()?->isAdmin() ?? false;
@@ -42,6 +44,11 @@ class ServerRequest extends FormRequest
         // update or a rollback moves it (#6115). An uploaded world's version is the admin's word.
         if ($server instanceof Server && ! $this->startsOver() && $server->versionIsLocked() && $this->input('software') === $server->software->value) {
             $this->merge(['minecraft_version' => $server->minecraft_version]);
+        }
+
+        // The page doesn't send a locked pack (#7095). One that is sent is checked in after().
+        if ($server instanceof Server && ! $this->startsOver() && $server->packIsLocked() && $this->input('software') === $server->software->value) {
+            $this->merge(array_diff_key($server->only(self::PACK_FIELDS), $this->all()));
         }
 
         $this->merge([
@@ -326,6 +333,8 @@ class ServerRequest extends FormRequest
                     && Software::tryFrom((string) $this->input('software'))?->isPack() === true) {
                     // Its start would look for a launcher that was never installed (#6553).
                     $validator->errors()->add('software', "{$server->name} has a saved world, and a modpack is only installed on a server without one. Make a new server for the pack.");
+                } elseif ($server instanceof Server && $server->packIsLocked()) {
+                    $this->refuseAnotherPack($validator, $server);
                 }
             },
             function (Validator $validator): void {
@@ -336,6 +345,33 @@ class ServerRequest extends FormRequest
                 $this->config = ServerConfigForm::resolve($validator, $this->all(), $server instanceof Server && ! $this->startsOver() ? $server : null);
             },
         ];
+    }
+
+    /**
+     * Starts use the saved folder, so another pack (or Vanilla, Paper, Fabric) picked here was
+     * stored and never installed (#7095). Its own start command can run that folder.
+     */
+    private function refuseAnotherPack(Validator $validator, Server $server): void
+    {
+        $software = (string) $this->input('software');
+
+        if ($software !== $server->software->value) {
+            if ($software !== Software::Custom->value && $server->currentWorldArchive?->source === 'save') {
+                $validator->errors()->add('software', "{$server->name} has a saved world with a modpack, so this would change nothing. Tick Start over to install something else with a new world.");
+            }
+
+            return;
+        }
+
+        $field = $software === Software::PackUrl->value ? 'pack_url' : 'modrinth_version_id';
+
+        foreach (self::PACK_FIELDS as $key) {
+            if ($this->input($key) !== $server->getAttribute($key) && ($key === 'pack_url') === ($field === 'pack_url')) {
+                $validator->errors()->add($field, "{$server->name} has a saved world, so a change here would do nothing. Use Update below for a newer version of the pack, which keeps the world, or tick Start over for a new world.");
+
+                return;
+            }
+        }
     }
 
     /**

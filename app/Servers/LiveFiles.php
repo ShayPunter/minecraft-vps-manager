@@ -379,6 +379,8 @@ class LiveFiles
 
         Log::info('File changed on a running server', ['server' => $run->server->slug, 'run' => $run->id, 'action' => $what, 'path' => $path, 'by' => $by->id]);
 
+        PackUpdates::rememberEdits($run->server_id, [$path]);
+
         // A stop that began meanwhile may have packed the folder already.
         if (! self::isOpen($run->refresh())) {
             throw new FileRefused('The server began to stop during this change, so the saved world may not have it. Check the file once it has stopped.');

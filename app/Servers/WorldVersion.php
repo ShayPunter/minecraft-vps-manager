@@ -152,9 +152,7 @@ class WorldVersion
 
         // An update picked against the wrong version may be a step back.
         if ($server->updating_to !== null && version_compare($server->updating_to, $version, '<')) {
-            $server->updating_to = null;
-            $server->updating_software = null;
-            $server->update_java_version = null;
+            $server->dropUpdate();
         }
 
         $server->save();

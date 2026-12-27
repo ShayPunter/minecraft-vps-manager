@@ -449,6 +449,12 @@ class FileManager
     public function settle(ServerRun $run): void
     {
         $changes = ServerFileChange::query()->where('server_id', $run->server_id)->where('server_run_id', $run->id)->get();
+
+        // A new modpack replaced them (#7095); the archive from before it lists them.
+        if ($run->update_pack === null) {
+            PackUpdates::rememberEdits($run->server_id, array_values($changes->map(fn (ServerFileChange $c): string => $c->path)->all()));
+        }
+
         $this->drop(array_values($changes->all()), fn (): bool => true);
     }
 

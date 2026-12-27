@@ -272,6 +272,15 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
+
+        // pack-update.spec (#7095): one admin per test, for the limits on logins and starts.
+        foreach (['url', 'modrinth'] as $name) {
+            User::factory()->admin()->create([
+                'name' => 'Paz '.ucfirst($name),
+                'email' => "pack-{$name}-admin@example.com",
+                'created_at' => now()->subYear(),
+            ]);
+        }
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */
