@@ -37,6 +37,8 @@ use Illuminate\Support\Facades\Log;
  *   startOver() sets the saved world aside with its software (#6571): the next start finds none
  *              and installs into an empty folder.
  *
+ * Modpacks have their own queue() and now() in PackUpdates (#7095); the rest is shared.
+ *
  * Anything that goes wrong before the save leaves the server on its old version and world.
  */
 class VersionUpdates
@@ -185,9 +187,8 @@ class VersionUpdates
                 $server->fill([...$attributes, 'run_sh' => null, 'user_jvm_args' => null]);
                 $server->minecraft_build = null;
                 $server->current_world_archive_id = null;
-                $server->updating_to = null;
-                $server->updating_software = null;
-                $server->update_java_version = null;
+                $server->dropUpdate();
+                $server->edited_files = null;
                 $server->save();
 
                 if ($archive !== null) {
@@ -223,7 +224,7 @@ class VersionUpdates
         }
 
         // Edits waiting for the new files don't fit the old ones.
-        $dropEdits = $archive?->isBeforeStartOver() ?? false;
+        $dropEdits = $archive !== null && ($archive->isBeforeStartOver() || $archive->isBeforePackUpdate());
         $this->switchTo($server, $archive, $dropEdits);
 
         return $archive ?? throw new UpdateRefused("Stop {$server->name} first.");
@@ -293,9 +294,7 @@ class VersionUpdates
                 }
 
                 $server->current_world_archive_id = $archive->id;
-                $server->updating_to = null;
-                $server->updating_software = null;
-                $server->update_java_version = null;
+                $server->dropUpdate();
                 $server->save();
 
                 // It's the current world again, which is always kept.
@@ -323,6 +322,11 @@ class VersionUpdates
     {
         $server->forceFill(array_intersect_key($settings, array_flip(WorldArchive::SOFTWARE_SETTINGS)));
 
+        // Before a modpack update (#7095): they're in the folder again.
+        if (is_array($settings['edited_files'] ?? null)) {
+            $server->edited_files = array_values($settings['edited_files']);
+        }
+
         try {
             $memory = $this->catalog->findType($server->server_type)?->memoryGb;
         } catch (CloudException) {
@@ -338,7 +342,8 @@ class VersionUpdates
 
     /**
      * The archive "Roll back" goes to: the pinned one, unless it's the current world (an
-     * update is running). A custom server or a pack only goes back to before a start over.
+     * update is running). A custom server only goes back to before a start over, a pack also to
+     * before a modpack update (#7095).
      */
     public function rollbackPoint(Server $server): ?WorldArchive
     {
@@ -347,7 +352,7 @@ class VersionUpdates
         return $server->worldArchives()
             ->whereNotNull('pinned_at')
             // Replaced ones (#6731) have their own "Use this world".
-            ->whereNull('settings->reason')
+            ->where(fn ($query) => $query->whereNull('settings->reason')->orWhere('settings->reason', 'update'))
             ->where(fn ($query) => $query
                 ->whereNotNull('settings')
                 ->when($updates, fn ($query) => $query->orWhere(fn ($query) => $query
@@ -362,7 +367,7 @@ class VersionUpdates
     /**
      * What the server page shows, null for a server this can't update (a custom one or a pack).
      *
-     * @return array{current: string, current_build: int|null, has_world: bool, versions: list<string>, latest: string|null, newest_build: int|null, build_available: bool, error: string|null, queued: string|null, running: array{to: string, state: string, maintenance: bool}|null, last: array{to: string, state: string, error: string|null, at: string|null}|null, rollback: array{version: string, update_to: string|null, saved_at: string|null, start_over: bool}|null}|null
+     * @return array{current: string, current_build: int|null, has_world: bool, versions: list<string>, latest: string|null, newest_build: int|null, build_available: bool, error: string|null, queued: string|null, running: array{to: string, state: string, maintenance: bool}|null, last: array{to: string, state: string, error: string|null, at: string|null}|null, rollback: array{version: string, update_to: string|null, saved_at: string|null, start_over: bool, drops_edits: bool}|null}|null
      */
     public function props(Server $server): ?array
     {
@@ -385,8 +390,6 @@ class VersionUpdates
             $error = $e->getMessage();
         }
 
-        $run = $server->activeRun()->first();
-        $last = $server->runs()->whereNotNull('update_to')->whereNull('active_server_id')->orderByDesc('id')->first();
         $rollback = $this->rollbackPoint($server);
 
         return [
@@ -398,6 +401,22 @@ class VersionUpdates
             'newest_build' => $build,
             'build_available' => $build !== null && ($server->minecraft_build === null || $build > $server->minecraft_build),
             'error' => $error,
+            ...$this->progress($server),
+            'rollback' => $this->rollbackProps($server, $rollback),
+        ];
+    }
+
+    /**
+     * How its updates go, for the page: the one that waits, the one that runs, the last one.
+     *
+     * @return array{queued: string|null, running: array{to: string, state: string, maintenance: bool}|null, last: array{to: string, state: string, error: string|null, at: string|null}|null}
+     */
+    public function progress(Server $server): array
+    {
+        $run = $server->activeRun()->first();
+        $last = $server->runs()->whereNotNull('update_to')->whereNull('active_server_id')->orderByDesc('id')->first();
+
+        return [
             'queued' => $server->updatingLabel(),
             'running' => $run?->update_to !== null && $run->update_state !== null
                 ? ['to' => (string) $run->updateLabel(), 'state' => $run->update_state->value, 'maintenance' => $run->maintenance]
@@ -405,14 +424,13 @@ class VersionUpdates
             'last' => $last?->update_to !== null && $last->update_state !== null
                 ? ['to' => (string) $last->updateLabel(), 'state' => $last->update_state->value, 'error' => $last->error, 'at' => $last->ended_at?->toIso8601String()]
                 : null,
-            'rollback' => $this->rollbackProps($server, $rollback),
         ];
     }
 
     /**
      * What the page says about the world it can go back to; also for servers without updates.
      *
-     * @return array{version: string, update_to: string|null, saved_at: string|null, start_over: bool}|null
+     * @return array{version: string, update_to: string|null, saved_at: string|null, start_over: bool, drops_edits: bool}|null
      */
     public function rollbackProps(Server $server, ?WorldArchive $archive): ?array
     {
@@ -421,6 +439,7 @@ class VersionUpdates
             'update_to' => $archive->pinned_for,
             'saved_at' => $archive->created_at?->toIso8601String(),
             'start_over' => $archive->isBeforeStartOver(),
+            'drops_edits' => $archive->isBeforeStartOver() || $archive->isBeforePackUpdate(),
         ];
     }
 
@@ -501,9 +520,7 @@ class VersionUpdates
 
     private function clear(Server $server): void
     {
-        $server->updating_to = null;
-        $server->updating_software = null;
-        $server->update_java_version = null;
+        $server->dropUpdate();
         $server->save();
     }
 }

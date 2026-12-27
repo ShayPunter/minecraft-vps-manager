@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Form, router, usePage } from '@inertiajs/vue3';
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { Form, usePage } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
 import VersionUpdateController from '@/actions/App/Http/Controllers/Admin/VersionUpdateController';
 import Heading from '@/components/Heading.vue';
 import RollBack from '@/components/admin/RollBack.vue';
+import UpdateProgress from '@/components/admin/UpdateProgress.vue';
 import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -58,12 +59,6 @@ const available = computed(() => {
         ? `Update available: build ${props.update.newest_build}`
         : null;
 });
-
-const states: Record<string, string> = {
-    waiting: 'creating the VPS',
-    installing: 'putting the new version on the saved world and starting it',
-    started: 'the new version runs; the next stop saves it',
-};
 
 // Fabric: which mods have a build for the picked version. Only a warning.
 type ModStatus = 'ok' | 'replace' | 'none' | 'unknown';
@@ -128,30 +123,6 @@ if (typeof window !== 'undefined') {
     watch(picked, (version) => void checkMods(version), { immediate: true });
 }
 
-// While an update runs, follow it.
-let poll: number | undefined;
-
-watch(
-    () => props.update.running !== null,
-    (running) => {
-        window.clearInterval(poll);
-        poll = undefined;
-
-        if (running) {
-            poll = window.setInterval(
-                () => router.reload({ only: ['server', 'update', 'world'] }),
-                5000,
-            );
-        }
-    },
-    { immediate: true },
-);
-onUnmounted(() => window.clearInterval(poll));
-
-function formatDate(iso: string | null): string {
-    return iso ? new Date(iso).toLocaleString() : '';
-}
-
 const selectClass =
     'h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none';
 </script>
@@ -184,62 +155,9 @@ const selectClass =
             {{ update.error }}
         </p>
 
-        <p
-            v-if="update.running"
-            class="text-sm"
-            role="status"
-            data-test="update-running"
-        >
-            Updating to {{ update.running.to }}:
-            {{ states[update.running.state] ?? update.running.state }}.
-            <template v-if="update.running.maintenance"
-                >Nobody can join, and it stops by itself.</template
-            >
-        </p>
-        <template v-else>
+        <UpdateProgress :slug="slug" :progress="update">
             <p
-                v-if="update.last"
-                class="text-sm"
-                :class="
-                    update.last.state === 'failed'
-                        ? 'text-destructive'
-                        : 'text-muted-foreground'
-                "
-                data-test="update-last"
-            >
-                <template v-if="update.last.state === 'failed'"
-                    >The update to {{ update.last.to }} ({{
-                        formatDate(update.last.at)
-                    }}) didn't work, so the version and world from before are
-                    still in use. {{ update.last.error }}</template
-                >
-                <template v-else
-                    >Last updated to {{ update.last.to }} on
-                    {{ formatDate(update.last.at) }}.</template
-                >
-            </p>
-
-            <Form
-                v-if="update.queued"
-                v-bind="VersionUpdateController.destroy.form(slug)"
-                :options="{ preserveScroll: true }"
-                class="flex flex-wrap items-center gap-3"
-                v-slot="{ processing }"
-            >
-                <p class="text-sm" data-test="update-queued">
-                    The next start updates it to {{ update.queued }}.
-                </p>
-                <Button
-                    type="submit"
-                    variant="outline"
-                    size="sm"
-                    :disabled="processing"
-                    data-test="cancel-update"
-                    >Cancel the update</Button
-                >
-            </Form>
-            <p
-                v-else-if="!update.has_world"
+                v-if="!update.has_world"
                 class="text-sm text-muted-foreground"
                 data-test="update-no-world"
             >
@@ -342,15 +260,15 @@ const selectClass =
                     >
                 </p>
             </Form>
-            <InputError :message="errors.version" />
+        </UpdateProgress>
+        <InputError v-if="!update.running" :message="errors.version" />
 
-            <RollBack
-                v-if="update.rollback"
-                :slug="slug"
-                :name="name"
-                :rollback="update.rollback"
-                :server-running="serverRunning"
-            />
-        </template>
+        <RollBack
+            v-if="update.rollback && !update.running"
+            :slug="slug"
+            :name="name"
+            :rollback="update.rollback"
+            :server-running="serverRunning"
+        />
     </section>
 </template>

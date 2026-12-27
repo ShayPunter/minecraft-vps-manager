@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AlertController;
 use App\Http\Controllers\Admin\DeletedWorldController;
 use App\Http\Controllers\Admin\DnsController;
 use App\Http\Controllers\Admin\ModrinthController;
+use App\Http\Controllers\Admin\PackUpdateController;
 use App\Http\Controllers\Admin\ServerController;
 use App\Http\Controllers\Admin\ServerFileController;
 use App\Http\Controllers\Admin\ServerLogController;
@@ -96,6 +97,9 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
         // queueing an update must not use up an admin's starts.
         Route::post('servers/{server}/version', [VersionUpdateController::class, 'store'])
             ->middleware('throttle:version-update')->name('servers.version.store');
+        // A modpack's (#7095); cancel and roll back are the version's.
+        Route::post('servers/{server}/pack', PackUpdateController::class)
+            ->middleware('throttle:version-update')->name('servers.pack.update');
         Route::delete('servers/{server}/version', [VersionUpdateController::class, 'destroy'])->name('servers.version.destroy');
         Route::post('servers/{server}/version/rollback', [VersionUpdateController::class, 'rollback'])->name('servers.version.rollback');
         Route::get('servers/{server}/version/mods', [VersionUpdateController::class, 'mods'])

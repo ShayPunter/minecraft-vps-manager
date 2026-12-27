@@ -133,6 +133,7 @@ class ServerLauncher
                 if ($queued?->updating_to !== null) {
                     $run->update_to = $queued->updating_to;
                     $run->update_software = $queued->updating_software;
+                    $run->update_pack = $queued->updating_pack;
                     $run->update_java_version = $queued->update_java_version;
                     $run->update_state = UpdateState::Waiting;
                 }
@@ -530,6 +531,11 @@ class ServerLauncher
 
         $run->update_state = UpdateState::Started;
 
+        // The new pack's folder has none of the admins' changes yet; closeUpdate() puts the list back.
+        if ($run->update_pack !== null) {
+            Server::query()->whereKey($run->server_id)->update(['edited_files' => null]);
+        }
+
         if (! $run->maintenance) {
             $run->status = RunStatus::Online;
             $run->online_at = now();
@@ -836,7 +842,9 @@ class ServerLauncher
             }
 
             if ($archive->pinned_at === null) {
-                $archive->pin($server, (string) $run->updateLabel());
+                $run->update_pack !== null
+                    ? $archive->pinBeforePack($server, $run->update_to, $run->update_pack['from'], PackUpdates::lostEdits($server))
+                    : $archive->pin($server, (string) $run->updateLabel());
             }
         }
 
@@ -856,7 +864,7 @@ class ServerLauncher
         if ($archive !== null && $storage->isS3()) {
             try {
                 // S3 (#5347): a link to this one archive, valid a little longer than the job.
-                $linkSeconds = $server->prepareTimeoutSeconds(false) + 600;
+                $linkSeconds = $server->prepareTimeoutSeconds($run->update_pack !== null) + 600;
                 $downloadUrl = $this->s3->downloadUrl($storage, $archive->path, $linkSeconds);
 
                 foreach ($changes as $change) {
@@ -876,14 +884,17 @@ class ServerLauncher
         // are looked up now, so Paper and the Fabric loader get their newest stable build.
         // After the first stop the whole folder is saved, so later starts never reinstall.
         $install = null;
+        // An update's pack (#7095) goes under the saved world; else only a first start installs one.
+        $packUrl = $run->update_pack['pack_url'] ?? ($archive === null ? $server->pack_url : null);
+        $packVersion = $run->update_pack['modrinth_version_id'] ?? ($archive === null ? $server->modrinth_version_id : null);
 
-        if ($archive === null && $server->software === Software::PackUrl && $server->pack_url !== null) {
+        if ($server->software === Software::PackUrl && $packUrl !== null) {
             // A server-pack zip (#5352): its URL was checked when it was saved.
-            $install = PackPlan::forUrl($server->pack_url);
-        } elseif ($archive === null && $server->software === Software::Modrinth && $server->modrinth_version_id !== null) {
+            $install = PackPlan::forUrl($packUrl);
+        } elseif ($server->software === Software::Modrinth && $packVersion !== null) {
             // A Modrinth pack (#5352): its .mrpack is read now, so the index is the current one.
             try {
-                $install = $this->modrinth->plan($server->modrinth_version_id, (string) ($server->modrinth_title ?? $server->name));
+                $install = $this->modrinth->plan($packVersion, (string) ($server->modrinth_title ?? $server->name));
             } catch (ModrinthException $e) {
                 if ($e->permanent) {
                     $this->giveUp($run, "The Modrinth pack can't be installed: {$e->getMessage()}");
@@ -1107,17 +1118,24 @@ class ServerLauncher
             $server->minecraft_version = $run->update_to;
             $server->minecraft_build = $run->install_build;
             $server->java_version = $run->update_java_version ?? $server->java_version;
-            $server->updating_to = null;
-            $server->updating_software = null;
+            $server->dropUpdate();
 
             if ($run->update_software !== null) {
                 $server->software = $run->update_software;
                 $server->start_command = Installer::commandFor($server->start_command, $run->update_software);
             }
 
-            $server->update_java_version = null;
+            if ($run->update_pack !== null) {
+                $server->minecraft_version = $run->update_pack['minecraft_version'] ?? null;
+                $server->pack_url = $run->update_pack['pack_url'] ?? null;
+                $server->modrinth_version_id = $run->update_pack['modrinth_version_id'] ?? null;
+                // They were for the old pack's files; a rollback brings them back.
+                $server->run_sh = null;
+                $server->user_jvm_args = null;
+            }
 
-            $server->worldArchives()->whereNotNull('pinned_at')->whereNull('settings')->whereKeyNot($run->world_archive_id)->get()
+            $server->worldArchives()->whereNotNull('pinned_at')->whereKeyNot($run->world_archive_id)
+                ->where(fn ($query) => $query->whereNull('settings')->orWhere('settings->reason', 'update'))->get()
                 ->each(fn (WorldArchive $older) => $older->unpin());
             $run->update_state = UpdateState::Saved;
         }
@@ -1206,6 +1224,7 @@ class ServerLauncher
         if ($run->update_state === UpdateState::Waiting && ! $run->maintenance) {
             $run->update_to = null;
             $run->update_software = null;
+            $run->update_pack = null;
             $run->update_state = null;
 
             return null;
@@ -1217,9 +1236,13 @@ class ServerLauncher
         $run->update_state = UpdateState::Failed;
 
         $server = $run->server->refresh();
-        $server->updating_to = null;
-        $server->updating_software = null;
-        $server->update_java_version = null;
+        $server->dropUpdate();
+        $before = $server->currentWorldArchive;
+
+        if ($before?->isBeforePackUpdate() === true) {
+            $server->edited_files ??= array_values($before->settings['edited_files'] ?? []);
+        }
+
         $server->save();
 
         // It's still the current world, so there's nothing to roll back to.
@@ -1227,10 +1250,12 @@ class ServerLauncher
             $server->currentWorldArchive->unpin();
         }
 
+        $still = $run->update_pack['from'] ?? "{$server->software->label()} {$server->minecraft_version}";
+
         // Whoever stopped it by hand knows.
         return in_array($run->stop_reason, ['admin', 'starter'], true)
             ? null
-            : "The update to {$run->updateLabel()} didn't work: {$run->error} The server is still on {$server->software->label()} {$server->minecraft_version} with the world from before the update, and nothing from the update was saved. Start it as usual, or try the update again on its page.";
+            : "The update to {$run->updateLabel()} didn't work: {$run->error} The server is still on {$still} with the world from before the update, and nothing from the update was saved. Start it as usual, or try the update again on its page.";
     }
 
     /**

@@ -67,7 +67,7 @@ function formatDate(iso: string | null): string {
                             {{ name }} goes back to the world saved on
                             {{ formatDate(rollback.saved_at) }}. The world as it
                             is now is kept: switch back to it under World.
-                            <template v-if="rollback.start_over"
+                            <template v-if="rollback.drops_edits"
                                 >Changes waiting in the file manager are
                                 dropped.</template
                             >

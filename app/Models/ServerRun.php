@@ -50,6 +50,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $log_token_hash SHA-256 of the token this run's log shipper posts with (#5367)
  * @property string|null $update_to the version this run updates the server to (#6115), copied from the server at Start
  * @property Software|null $update_software the software it changes to, null = stays the same (#6553)
+ * @property array{label: string, from: string, java_version: int, pack_url?: string, modrinth_version_id?: string, minecraft_version?: string}|null $update_pack the modpack version it changes to (#7095)
  * @property int|null $update_java_version the Java its VPS gets for that
  * @property int|null $install_build the Paper build this run installed
  * @property UpdateState|null $update_state how far that update is
@@ -180,6 +181,7 @@ class ServerRun extends Model
             'install_build' => 'integer',
             'update_state' => UpdateState::class,
             'update_software' => Software::class,
+            'update_pack' => 'array',
             'maintenance' => 'boolean',
         ];
     }

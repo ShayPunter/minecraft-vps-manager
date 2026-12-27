@@ -15,6 +15,7 @@ use App\Models\ServerFileChange;
 use App\Models\WorldArchive;
 use App\Servers\FileManager;
 use App\Servers\GuestStarts;
+use App\Servers\PackUpdates;
 use App\Servers\RunningNow;
 use App\Servers\SavedSettings;
 use App\Servers\ServerCatalog;
@@ -82,7 +83,7 @@ class ServerController extends Controller
         return to_route('admin.servers.index');
     }
 
-    public function edit(Request $request, Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct, LinkImports $links, VersionUpdates $updates, ServerLauncher $launcher): Response
+    public function edit(Request $request, Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct, LinkImports $links, VersionUpdates $updates, PackUpdates $packs, ServerLauncher $launcher): Response
     {
         // While an update runs the page polls (#6115): move the run on, like the dashboard does.
         // (Only a partial reload: opening the page never waits on it.)
@@ -102,6 +103,9 @@ class ServerController extends Controller
                 'eula_accepted_at' => $server->eula_accepted_at?->toIso8601String(),
                 'eula_accepted_by' => $server->eulaAcceptor?->name,
                 'version_locked' => $server->versionIsLocked(),
+                'pack_locked' => $server->packIsLocked(),
+                // The one in the saved folder, whatever the form said before #7095.
+                ...($server->packIsLocked() ? PackUpdates::installed($server) : []),
             ],
             'dnsDomain' => app(Dns::class)->saved()?->domain,
             'wakerAddress' => app(Dns::class)->wakerAddress(),
@@ -112,6 +116,8 @@ class ServerController extends Controller
             'guestStarts' => GuestStarts::props($server),
             'bootTimeouts' => $this->bootTimeouts($server),
             'update' => $updates->props($server),
+            // A modpack's (#7095).
+            'packUpdate' => $packs->props($server),
             // Before a start over (#6571); a server with updates has it in there.
             'rollback' => $updates->rollbackProps($server, $updates->rollbackPoint($server)),
             'world' => [

@@ -52,7 +52,8 @@ class WorldSync
      * The files PrepareServerRun puts on the VPS: the script, and the storage login when a
      * world has to be downloaded.
      *
-     * @param  bool  $upgrade  put $install on top of the saved world: a version update (#6115)
+     * @param  bool  $upgrade  put $install on top of the saved world: a version update (#6115), or
+     *                         under it, in an empty folder: a modpack update (#7095)
      * @param  bool  $closed  nobody can join: "Update now" starts Minecraft with its port shut
      * @param  list<ServerFileChange>  $changes  the file manager's pending changes (#6116), for a saved world
      * @param  array<int, string>  $changeUrls  S3: a pre-signed link per uploaded change
@@ -66,12 +67,19 @@ class WorldSync
             throw new InvalidArgumentException('File changes need a saved world to go on (#6116).');
         }
 
-        if ($upgrade && ($archive === null || ! $install instanceof InstallPlan)) {
+        if ($upgrade && ($archive === null || $install === null)) {
             throw new InvalidArgumentException('An update needs a saved world and the version to put on it (#6115).');
         }
 
         if ($archive !== null && $install !== null && ! $upgrade) {
             throw new InvalidArgumentException('A server with a saved world is never installed over (#5351).');
+        }
+
+        if ($upgrade && $install instanceof PackPlan) {
+            // The admin's start files were for the old pack: its run.sh even names a loader version.
+            $server = clone $server;
+            $server->run_sh = null;
+            $server->user_jvm_args = null;
         }
 
         // The admin's server.properties / whitelist / ops / run.sh changes (#5377).
@@ -169,7 +177,7 @@ class WorldSync
     }
 
     /**
-     * check_zip <zip> <what>: the same rules as a world upload (ZipInspector), for server
+     * check_zip <zip> <what> [own]: the same rules as a world upload (ZipInspector), for server
      * packs, .mrpacks and, since #5527, saved worlds: nothing outside the folder, no symlinks.
      */
     private static function checkZipFunction(): string
@@ -177,7 +185,9 @@ class WorldSync
         return <<<'SH'
             check_zip() {
                 if ! unzip -tqq "$1" >/dev/null 2>&1; then echo "$2 isn't a readable zip file."; exit 27; fi
-                bad=$(zipinfo -1 "$1" | grep -E '^/|^[A-Za-z]:|\\|(^|/)\.\.(/|$)' | head -n 1 || true)
+                # "own": the app's own save. Linux made it, so there a backslash or C: is only an odd name.
+                case "${3:-}" in own) rule='^/|(^|/)\.\.(/|$)' ;; *) rule='^/|^[A-Za-z]:|\\|(^|/)\.\.(/|$)' ;; esac
+                bad=$(zipinfo -1 "$1" | grep -E "$rule" | head -n 1 || true)
                 if [ -n "$bad" ]; then echo "$2 has an entry that would unpack outside the server folder: not unpacking it."; exit 27; fi
                 if zipinfo "$1" | grep -q '^l'; then echo "$2 holds a symbolic link, which isn't allowed: not unpacking it."; exit 27; fi
             }
@@ -190,6 +200,25 @@ class WorldSync
                 if ! [ -s "$M/work/names" ]; then echo "$2 is empty."; exit 27; fi
                 if tar -tvzf "$1" 2>/dev/null | grep -qv '^[-d]'; then echo "$2 holds a link or a special file, which isn't allowed: not unpacking it."; exit 27; fi
                 rm -f "$M/work/names"
+            }
+
+            SH;
+    }
+
+    /**
+     * drop_windows_names <folder>: a mod with a Windows path in its config makes a folder that is
+     * really called "C:\Users\...". The unpacking rules refuse such names, so one in a save kept
+     * the server from ever starting again (#7102). Each one removed is named in the log.
+     */
+    private static function windowsNamesFunction(): string
+    {
+        return <<<'SH'
+            drop_windows_names() {
+                find "$1" -mindepth 1 \( -name '*\\*' -o -path "$1/[A-Za-z]:*" \) -prune -exec sh -c '
+                    for item; do
+                        printf "Left out %s: a mod made it from a Windows path.\n" "${item##*/}"
+                        rm -rf "$item"
+                    done' sh {} +
             }
 
             SH;
@@ -311,7 +340,7 @@ class WorldSync
      */
     private static function zipStep(Software $running): string
     {
-        return <<<'SH'
+        return self::windowsNamesFunction()."drop_windows_names \"\$DIR\" || true\n".<<<'SH'
             find "$DIR" -type l > "$M/work/links"
             while IFS= read -r link; do
                 echo "Not saving the symbolic link ${link#"$DIR"/}."
@@ -382,10 +411,12 @@ class WorldSync
      * A modpack install (#5352), see PackPlan. Exits: 23 download failed, 24 hash differs,
      * 25 an installer failed, 26 no way to start the pack found, 27 the zip isn't safe.
      */
-    private static function packScript(PackPlan $plan): string
+    private static function packScript(PackPlan $plan, bool $upgrade = false): string
     {
-        $script = "# No saved world yet: install {$plan->description} (#5352).\n"
-            .'echo '.self::quote("Installing {$plan->description}")."\n"
+        $script = ($upgrade
+                ? "# Install {$plan->description} in the empty folder (#7095).\n"
+                : "# No saved world yet: install {$plan->description} (#5352).\n")
+            .'echo '.self::quote(($upgrade ? 'Updating to' : 'Installing')." {$plan->description}")."\n"
             .<<<'SH'
             for tool in curl sha256sum sha512sum zipinfo; do
                 if ! command -v "$tool" >/dev/null 2>&1; then echo "$tool isn't installed on the VPS."; exit 20; fi
@@ -627,6 +658,7 @@ class WorldSync
             $install instanceof InstallPlan => ($archive !== null ? self::noteOldFilesScript($server->software) : '')
                 .self::installScript($install, upgrade: $archive !== null)
                 .($archive !== null && $server->software === Software::Paper && $install->software !== Software::Paper ? self::leavePaperScript() : ''),
+            $install instanceof PackPlan && $archive !== null => self::setAsideScript().self::packScript($install, upgrade: true).self::carryOverScript(),
             $install instanceof PackPlan => self::packScript($install),
             default => '',
         };
@@ -661,7 +693,10 @@ class WorldSync
             $world = $tar ? '"$M/work/world.tgz"' : '"$M/work/world.zip"';
             $unpack = $tar
                 ? "check_tar {$world} \"The saved world\"\nmkdir \"\$M/work/unpack\"\ntar -xzf {$world} -C \"\$M/work/unpack\" --no-same-owner --no-same-permissions\n"
-                : "check_zip {$world} \"The saved world\"\nmkdir \"\$M/work/unpack\"\nunzip -q {$world} -d \"\$M/work/unpack\"\n";
+                : ($archive->source === 'save' ? self::windowsNamesFunction() : '')
+                    ."check_zip {$world} \"The saved world\"".($archive->source === 'save' ? ' own' : '')
+                    ."\nmkdir \"\$M/work/unpack\"\nunzip -q {$world} -d \"\$M/work/unpack\"\n"
+                    .($archive->source === 'save' ? "drop_windows_names \"\$M/work/unpack\"\n" : '');
             // An update's jar (#6115) goes in after the world, over the old one.
             $fetch = self::transferFunctions($storage)
                 .'P='.self::quote($archive->path)."\n"
@@ -785,11 +820,78 @@ class WorldSync
             SH;
     }
 
-    /** $level: the world's folder, level-name in server.properties. */
-    private static function levelName(): string
+    /**
+     * A modpack update (#7095), once the saved folder is unpacked: move it aside, so the new
+     * pack is installed as on a first start and no old mod, config or loader stays. Nothing is
+     * downloaded when there's no world to bring over.
+     */
+    private static function setAsideScript(): string
     {
         return <<<'SH'
-            level=$(sed -n 's/^level-name=//p' "$DIR/server.properties" 2>/dev/null | head -n 1 | tr -d '\r' || true)
+            # The saved folder goes aside; the new pack gets an empty one (#7095).
+            OLD="$M/work/old"
+            mv "$DIR" "$OLD"
+            mkdir "$DIR"
+            find "$OLD" -type l -exec rm -f {} +
+
+            SH
+            .self::levelName('$OLD')
+            .<<<'SH'
+            level=${level#./}
+            level=${level%/}
+            case "$level" in ''|.|*/.) echo "The world is the server folder itself (level-name): a modpack update can't tell it from the pack."; exit 35 ;; esac
+            if [ ! -f "$OLD/$level/level.dat" ]; then
+                echo "The saved folder has no world in $level (no level.dat), so there is nothing to bring over to the new pack."
+                exit 35
+            fi
+
+            SH;
+    }
+
+    /**
+     * After the new pack's install (#7095): the world, its Nether and End where a server keeps
+     * those apart, any other world at the top level, and PackUpdates::CARRIED. They win over the
+     * pack's own. Everything else in the old folder is dropped.
+     */
+    private static function carryOverScript(): string
+    {
+        return "# The world and the server's own files from the saved folder (#7095).\n"
+            .<<<'SH'
+            carry() {
+                mkdir -p "$(dirname "$DIR/$1")"
+                rm -rf "${DIR:?}/${1:?}"
+                mv "$OLD/$1" "$DIR/$1"
+                echo "Brought over $1."
+            }
+            carry "$level"
+            for name in "${level}_nether" "${level}_the_end"; do
+                if [ -d "$OLD/$name" ]; then carry "$name"; fi
+            done
+            for world in "$OLD"/*/level.dat; do
+                if [ -f "$world" ]; then carry "$(basename "$(dirname "$world")")"; fi
+            done
+            # A pack's own server.properties may name another world: the saved one must be opened.
+            if [ ! -f "$OLD/server.properties" ] && [ -f "$DIR/server.properties" ]; then
+                grep -v '^level-name=' "$DIR/server.properties" > "$M/work/properties" || true
+                echo "level-name=$level" >> "$M/work/properties"
+                cat "$M/work/properties" > "$DIR/server.properties"
+            fi
+
+            SH
+            .'for name in '.implode(' ', PackUpdates::CARRIED)."; do\n"
+            .<<<'SH'
+                if [ -f "$OLD/$name" ]; then carry "$name"; fi
+            done
+            rm -rf "$OLD"
+
+            SH;
+    }
+
+    /** $level: the world's folder, level-name in server.properties of $folder. */
+    private static function levelName(string $folder = '$DIR'): string
+    {
+        return 'PROPERTIES="'.$folder."/server.properties\"\n".<<<'SH'
+            level=$(sed -n 's/^level-name=//p' "$PROPERTIES" 2>/dev/null | head -n 1 | tr -d '\r' || true)
             case "$level" in ''|/*|*..*) level=world ;; esac
 
             SH;

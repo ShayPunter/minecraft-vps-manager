@@ -179,6 +179,8 @@ export type ServerDefinition = {
     heap_mb?: number | null;
     /** A stop saved its world, so only an update or rollback moves the version (#6115). */
     version_locked?: boolean;
+    /** A modpack with a saved world: only an update changes the pack (#7095). */
+    pack_locked?: boolean;
 };
 
 /** App\Servers\VersionUpdates::props() (#6115). Versions to and from other software are "Paper 26.3" (#6553). */
@@ -193,6 +195,11 @@ export type ServerUpdate = {
     newest_build: number | null;
     build_available: boolean;
     error: string | null;
+    rollback: ServerRollback | null;
+} & UpdateProgress;
+
+/** A server's updates: the one that waits, the one that runs, the last one. */
+export type UpdateProgress = {
     queued: string | null;
     running: {
         to: string;
@@ -205,8 +212,22 @@ export type ServerUpdate = {
         error: string | null;
         at: string | null;
     } | null;
-    rollback: ServerRollback | null;
 };
+
+/** App\Servers\PackUpdates::props() (#7095). */
+export type PackUpdate = {
+    kind: 'pack_url' | 'modrinth';
+    current: string;
+    has_world: boolean;
+    pack_url: string | null;
+    /** Modrinth: newer than the current one, newest first. */
+    versions: { id: string; label: string }[];
+    error: string | null;
+    /** Files changed in the app that the new pack replaces. */
+    lost: string[];
+    /** What the last update replaced. */
+    replaced: string[];
+} & UpdateProgress;
 
 /** The world "Roll back" goes to: from before an update, or before starting over (#6571). */
 export type ServerRollback = {
@@ -214,6 +235,8 @@ export type ServerRollback = {
     update_to: string | null;
     saved_at: string | null;
     start_over: boolean;
+    /** Going back drops what waits in the file manager. */
+    drops_edits: boolean;
 };
 
 /** App\Servers\ServerConfigForm::props() (#5377). */

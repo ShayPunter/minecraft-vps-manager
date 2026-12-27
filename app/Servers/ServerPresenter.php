@@ -220,7 +220,8 @@ class ServerPresenter
         // to it when the stop has saved the world.
         if ($run?->update_to !== null) {
             $software = $run->update_software ?? $software;
-            $version = $run->update_to;
+            // A modpack's is named after the pack (#7095).
+            $version = $run->update_pack !== null ? $run->update_pack['minecraft_version'] ?? null : $run->update_to;
         }
 
         $pack = $software === Software::Modrinth ? $server->modrinth_title : null;

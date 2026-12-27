@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Minecraft\Download;
 use App\Minecraft\InstallPlan;
+use App\Minecraft\Packs\PackPlan;
 use App\Minecraft\Software;
 use App\Models\Server;
 use App\Models\WorldArchive;
@@ -231,6 +232,118 @@ class UpdateScriptTest extends TestCase
         $this->assertSame([0, ''], $this->runPart($script, 'MAX_LEVEL=', 'echo "size='));
 
         $this->assertStringNotContainsString('mvmlevel', WorldSync::saveFiles($this->server(Software::Custom), $this->storage())['/root/.mvm/save.sh'][0]);
+    }
+
+    /**
+     * A modpack update (#7095): the steps around the pack's install, which is a stand-in here.
+     *
+     * @return array{0: int, 1: string}
+     */
+    private function updatePack(string $install): array
+    {
+        $archive = new WorldArchive;
+        $archive->path = 'survival/20261222-180000-abcdef-save.zip';
+        $archive->size = 9;
+        $archive->sha256 = str_repeat('c', 64);
+        $script = WorldSync::prepareFiles($this->server(Software::PackUrl), $archive, $this->storage(), null, PackPlan::forUrl('https://example.com/new.zip'), upgrade: true)['/root/.mvm/prepare.sh'][0];
+        $start = (int) strpos($script, '# The saved folder goes aside');
+        $installs = (int) strpos($script, '# Install Server pack from example.com');
+        $carry = (int) strpos($script, "# The world and the server's own files");
+        $end = (int) strpos($script, '# No symbolic links');
+        $this->assertTrue($start > 0 && $start < $installs && $installs < $carry && $carry < $end);
+
+        return $this->runPart(substr($script, $start, $installs - $start)."\n{$install}\n".substr($script, $carry, $end - $carry).'#end', '# The saved', '#end');
+    }
+
+    public function test_a_modpack_update_brings_over_only_the_world_and_the_servers_own_files(): void
+    {
+        $dir = "{$this->root}/dir";
+        file_put_contents("{$dir}/server.properties", "level-name=my world\r\nmotd=mine\n");
+        $this->files(['my world/level.dat', 'my world/region/r.0.0.mca', 'my world_nether/DIM-1/r.mca', 'mods/old.jar', 'config/old.toml', 'libraries/net/neoforged/neoforge/1/unix_args.txt', 'whitelist.json', 'banned-ips.json', 'mvm-launch.sh']);
+        file_put_contents("{$dir}/world/level.dat", 'another world');
+        symlink('/etc/passwd', "{$dir}/my world/link");
+
+        // The new pack ships its own settings and a world of the same name.
+        [$exit, $output] = $this->updatePack('mkdir -p "$DIR/mods" "$DIR/config" "$DIR/my world/region"; echo new > "$DIR/mods/new.jar"; echo new > "$DIR/config/new.toml"; echo pack > "$DIR/server.properties"; echo pack > "$DIR/my world/region/r.9.9.mca"');
+
+        $this->assertSame(0, $exit, $output);
+        exec('cd '.escapeshellarg($dir).' && find . -type f -o -type l | sort', $found);
+        $this->assertSame(['./banned-ips.json', './config/new.toml', './mods/new.jar', './my world/level.dat', './my world/region/r.0.0.mca', './my world_nether/DIM-1/r.mca', './server.properties', './whitelist.json', './world/level.dat'], $found);
+        $this->assertStringEqualsFile("{$dir}/server.properties", "level-name=my world\r\nmotd=mine\n");
+        $this->assertStringContainsString('Brought over my world.', $output);
+        $this->assertDirectoryDoesNotExist("{$this->root}/m/work/old");
+    }
+
+    public function test_a_modpack_update_opens_the_saved_world_whatever_the_new_pack_calls_its_own(): void
+    {
+        unlink("{$this->root}/dir/server.properties");
+
+        [$exit, $output] = $this->updatePack('printf "motd=pack\nlevel-name=skyblock\n" > "$DIR/server.properties"');
+
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringEqualsFile("{$this->root}/dir/server.properties", "motd=pack\nlevel-name=world\n");
+        $this->assertStringEqualsFile("{$this->root}/dir/world/level.dat", 'the world');
+    }
+
+    public function test_a_modpack_update_without_a_world_to_bring_over_installs_nothing(): void
+    {
+        file_put_contents("{$this->root}/dir/server.properties", "level-name=elsewhere\n");
+        [$exit, $output] = $this->updatePack('echo installing');
+        $this->assertSame(35, $exit);
+        $this->assertStringContainsString('has no world in elsewhere', $output);
+        $this->assertStringNotContainsString('installing', $output);
+    }
+
+    public function test_a_modpack_update_refuses_a_world_that_is_the_server_folder(): void
+    {
+        file_put_contents("{$this->root}/dir/server.properties", "level-name=./\n");
+        $this->files(['level.dat']);
+        [$exit, $output] = $this->updatePack('echo installing');
+        $this->assertSame(35, $exit, $output);
+    }
+
+    public function test_folders_named_after_a_windows_path_never_get_into_a_save_or_out_of_one(): void
+    {
+        $dir = "{$this->root}/dir";
+        $this->files(['C:\\Users\\PC\\Downloads/pack.txt', 'D:data/x', 'config/a\\b.toml', 'config/keep.toml', 'config/C:keep']);
+        $save = WorldSync::saveFiles($this->server(Software::Modrinth), $this->storage())['/root/.mvm/save.sh'][0];
+
+        [$exit, $output] = $this->runPart($save, 'drop_windows_names() {', '(cd "$DIR" && zip');
+
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('Left out C:\\Users\\PC\\Downloads: a mod made it from a Windows path.', $output);
+        $this->assertSame(['.', '..', 'config', 'mods', 'plugins', 'server.jar', 'server.properties', 'world'], scandir($dir));
+        $this->assertSame(['.', '..', 'C:keep', 'keep.toml'], scandir("{$dir}/config"));
+
+        // A save from before this fix opens too; an uploaded zip still has to follow every rule.
+        $archive = new WorldArchive;
+        $archive->path = 'survival/20261222-180000-abcdef-save.zip';
+        $archive->size = 9;
+        $archive->sha256 = str_repeat('c', 64);
+
+        foreach (['save' => true, 'upload' => false, 'import' => false] as $source => $own) {
+            $archive->source = $source;
+            $script = WorldSync::prepareFiles($this->server(Software::Modrinth), $archive, $this->storage())['/root/.mvm/prepare.sh'][0];
+            $this->assertSame($own, str_contains($script, 'check_zip "$M/work/world.zip" "The saved world" own'), $source);
+            $this->assertSame($own, str_contains($script, 'drop_windows_names "$M/work/unpack"'), $source);
+        }
+    }
+
+    public function test_the_apps_own_saves_may_hold_odd_names_but_nothing_outside_the_folder(): void
+    {
+        $script = $this->prepare(Software::Vanilla, new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(sha1('new jar'))]));
+        $this->bin('unzip', 'exit 0');
+        $check = function (string $name, string $own) use ($script): int {
+            $this->bin('zipinfo', 'if [ "$1" = -1 ]; then printf "%s\n" '.escapeshellarg($name).'; else echo "-rw-r--r--"; fi');
+            $functions = substr($script, (int) strpos($script, 'check_zip() {'), (int) strpos($script, '# check_tar') - (int) strpos($script, 'check_zip() {'));
+
+            return $this->runPart("{$functions}\ncheck_zip a.zip World {$own}\n#end", 'check_zip() {', '#end')[0];
+        };
+
+        $this->assertSame([0, 27], [$check('C:\\Users\\PC/', 'own'), $check('C:\\Users\\PC/', '')]);
+        $this->assertSame([27, 27], [$check('../up.txt', 'own'), $check('../up.txt', '')]);
+        $this->assertSame([27, 27], [$check('/etc/x', 'own'), $check('/etc/x', '')]);
+        $this->assertSame([0, 0], [$check('world/level.dat', 'own'), $check('world/level.dat', '')]);
     }
 
     public function test_a_fabric_save_lists_its_mods(): void

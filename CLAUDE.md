@@ -730,6 +730,23 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   Checked for real (Dec 24) with Mojang's and PaperMC's jars in `eclipse-temurin:25-jre`, running the generated step:
   Vanilla 26.3 → Paper, Paper 26.3 → Vanilla → Paper, and Paper 1.21.11 → Vanilla 26.3 with its End regions kept.
   Fabric and a real VPS weren't tried. E2E: `software-change.spec` (helpers in `tests/e2e/updates.ts`).
+- Safe modpack updates (#7095, `App\Servers\PackUpdates`; `PackUpdate.vue`, `POST …/pack`): the steps of #6115 (queued, "Update
+  now", pinned, "Done", saved, one rollback) for a pack server with a saved world. `servers.updating_pack` / `server_runs.update_pack`
+  hold the new link + Java, or the Modrinth version (only newer ones, never for an older Minecraft); `updating_to` is its short name.
+  What differs is prepare.sh: the saved folder is unpacked, moved aside (`setAsideScript()`), the pack installed in an empty folder as
+  on a first start, then only the world (`level-name`, its `_nether` / `_the_end`, any other top-level folder with a level.dat) and
+  `PackUpdates::CARRIED` come over. No world to bring over = exit 35 before anything is downloaded. The form's run.sh and
+  user_jvm_args.txt are for the old pack (run.sh can name its loader), so they're dropped and come back with a rollback.
+  The pinned archive's settings have the reason `update`, the old pack's name and `edited_files`. `servers.edited_files` lists what
+  the file manager changed since Dec 27, so the page can say which of those the new pack replaces. `Server::packIsLocked()`: the form
+  can't change the pack of a saved world any more (it was stored and never installed; `PackUpdates::installed()` reads the real one
+  from the archive's note). An update gets the time limits of a pack install and doesn't count in `BootEstimate`.
+  Checked for real (Dec 27) in `eclipse-temurin:25-jre` with the app's own scripts and real jars (`systemctl`/`cloud-init` stubbed):
+  Vanilla Perfected 1.0.3 for 26.1.2 → for 26.2 reached "Done" with the same region files. A Forge/NeoForge pack, a server-pack link
+  and a real VPS weren't tried. E2E: `pack-update.spec`.
+- Odd names in saves (#7102): a mod with a Windows path in its config makes a folder really called `C:\Users\…` (Vanilla Perfected
+  does). The unpacking rules refuse such names, so its server never started again. save.sh leaves them out
+  (`WorldSync::windowsNamesFunction()`), and a world the app saved itself (`source` = `save`) may hold them: they go after unpacking.
 - Starting over (#6571, Shay: "clear the files and install new ones"): the "Start over" box (`start_over`) →
   `VersionUpdates::startOver()`. Nothing is deleted: `current_world_archive_id` becomes null, so the next start is an
   ordinary first install (any software, any version), and the old archive is pinned with the server's
