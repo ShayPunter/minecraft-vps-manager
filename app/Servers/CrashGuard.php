@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Log;
  *   Minecraft listens but the app can't reach it, it's the network: nothing is restarted.
  * - More than `minecraft.crash_loop_restarts` restarts (systemd's or the app's) within
  *   `minecraft.online_crash_window_minutes` stop the run, saving the world, with one alert.
+ * - A restart that doesn't bring it back holds off the idle stop only for so long (restartFailed()).
  */
 class CrashGuard
 {
@@ -76,7 +77,30 @@ class CrashGuard
             CheckUnresponsiveRun::dispatch($run->id);
         }
 
-        return $run->restarting_since !== null;
+        return $run->restarting_since !== null && ! $this->restartFailed($run);
+    }
+
+    /**
+     * Still no answer after the time a restart may take plus the server's idle minutes: it isn't
+     * coming back by itself. From then on the idle stop counts again, so a VPS nobody can play
+     * on doesn't keep running (#7178). One alert per outage.
+     */
+    private function restartFailed(ServerRun $run): bool
+    {
+        $minutes = $this->graceMinutes($run) + $run->server->idle_minutes;
+
+        if ($run->restarting_since === null || $run->restarting_since->gt(now()->subMinutes($minutes))) {
+            return false;
+        }
+
+        if (Cache::add("mvm:restart-failed:{$run->id}:{$run->restarting_since->getTimestamp()}", 1, 86400)) {
+            $message = "Minecraft stopped answering and didn't come back within {$minutes} minutes of a restart. "
+                .'The app now stops the server like an idle one and tries to save the world first. Check the log for the cause.';
+            $this->note($run, $message);
+            $this->alerter->send("{$run->server->name} didn't come back after a restart", $message, $run->server->name);
+        }
+
+        return true;
     }
 
     /**
@@ -160,21 +184,34 @@ class CrashGuard
             return 0;
         }
 
-        $since = now()->subMinutes((int) config('minecraft.online_crash_window_minutes'));
+        $since = now()->subMinutes($this->windowMinutes($run));
 
         if ($run->online_at->greaterThan($since)) {
             $since = $run->online_at;
         }
 
-        return ServerRunLog::query()
+        $own = ServerRunLog::query()
             ->where('server_run_id', $run->id)
             ->where('created_at', '>=', $since)
+            ->where('source', 'watchdog')
             ->where(fn ($q) => $q
-                ->where(fn ($q) => $q->where('source', 'minecraft')->where('line', 'like', '%Scheduled restart job%'))
-                ->orWhere(fn ($q) => $q->where('source', 'watchdog')->where(fn ($q) => $q
-                    ->where('line', 'like', self::STARTED_AGAIN.'%')
-                    ->orWhere('line', 'like', self::RESTARTED.'%'))))
+                ->where('line', 'like', self::STARTED_AGAIN.'%')
+                ->orWhere('line', 'like', self::RESTARTED.'%'))
             ->count();
+
+        return $own + RunLog::restartLines($run, $since)->count();
+    }
+
+    /**
+     * Long enough for the app's own restarts to add up: a Minecraft that hangs after each one
+     * is only restarted again once its grace time is over (#7178).
+     */
+    private function windowMinutes(ServerRun $run): int
+    {
+        return max(
+            (int) config('minecraft.online_crash_window_minutes'),
+            (int) config('minecraft.crash_loop_restarts') * $this->graceMinutes($run),
+        );
     }
 
     private function stopIfLooping(ServerRun $run): bool
@@ -186,7 +223,7 @@ class CrashGuard
             return false;
         }
 
-        $window = (int) config('minecraft.online_crash_window_minutes');
+        $window = $this->windowMinutes($run);
         $message = "Minecraft crashed and restarted {$restarts} times within {$window} minutes, so the server was stopped and the world on the VPS saved. Check the log for the crash.";
 
         if (! $this->launcher->requestStop($run, 'crash_loop')) {

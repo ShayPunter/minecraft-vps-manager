@@ -354,6 +354,29 @@ class RunLogTest extends TestCase
         $this->assertStringStartsWith("The start command's jar (paper.jar)", (string) $this->app->make(RunLog::class)->diagnose($run));
     }
 
+    /**
+     * #7178: a player's "Address already in use" made the app give up on an update.
+     */
+    public function test_what_players_type_is_never_a_cause(): void
+    {
+        $start = '2026-11-22T21:30:34+00:00 vps systemd[1]: Started minecraft-vanilla.service - Minecraft server vanilla.';
+        $done = '2026-11-22T21:30:39+00:00 vps mvm-start[219]: [21:30:39 INFO]: Done (4.2s)! For help, type "help"';
+        $chat = '2026-11-22T21:31:00+00:00 vps mvm-start[219]: [21:31:00 INFO]: <Steve> ';
+
+        foreach (['java.lang.UnsupportedClassVersionError', '# There is insufficient memory for the Java Runtime', 'Address already in use', 'You need to agree to the EULA', "java isn't installed", 'Cannot allocate memory'] as $typed) {
+            $this->assertNull(RunLog::explain(implode("\n", [$start, $done, $chat.$typed])), $typed);
+        }
+
+        // A typed "Started" line doesn't hide what came before it either.
+        $lines = [$start, $done, $chat.$start, $chat.'hi'];
+        $this->assertSame($lines, RunLog::sinceLastStart($lines));
+
+        // The real one, before "Done", still counts.
+        $this->assertStringContainsString("couldn't open its port", (string) RunLog::explain(implode("\n", [
+            $start, '2026-11-22T21:30:36+00:00 vps mvm-start[219]: [21:30:36 WARN]: **** FAILED TO BIND TO PORT!', $done,
+        ])));
+    }
+
     public function test_an_ordinary_log_names_no_cause(): void
     {
         $this->assertNull(RunLog::explain("[21:00:00 INFO]: Starting minecraft server version 26.3\n[21:00:05 INFO]: Done (4.2s)!"));

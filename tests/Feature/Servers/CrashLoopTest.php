@@ -118,6 +118,19 @@ class CrashLoopTest extends TestCase
         Notification::assertSentTimes(ServerAlert::class, 1);
     }
 
+    public function test_a_restart_counter_typed_in_chat_doesnt_end_a_start(): void
+    {
+        $run = $this->starting();
+        $t = now()->toIso8601String();
+        $this->app->make(RunLog::class)->append($run, 'minecraft',
+            "{$t} vps mvm-start[9895]: [18:00:00] [Server thread/INFO]: <Steve> {$t} vps systemd[1]: minecraft-test-server.service: Scheduled restart job, restart counter is at 99.");
+
+        $this->travel(1)->minutes();
+        $this->artisan('servers:watch')->assertSuccessful();
+
+        $this->assertSame(RunStatus::Starting, $run->refresh()->status);
+    }
+
     public function test_a_slow_start_without_crashes_gets_the_whole_boot_timeout(): void
     {
         $run = $this->starting();

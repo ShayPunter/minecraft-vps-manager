@@ -55,6 +55,22 @@ class RunLog
     public const SHIPPER_UNIT = 'mvm-log-ship.service';
 
     /**
+     * How a line that systemd itself wrote starts in `journalctl -o short-iso`: time, host,
+     * "systemd[1]: ". What Minecraft prints, player chat included, has its own process name
+     * there, so a pattern that starts with this can't be typed in the game (#7178).
+     */
+    private const SYSTEMD = '^\S+ \S+ systemd\[1\]: ';
+
+    private const DONE = '/\bDone \([0-9.,]+s\)!/';
+
+    /**
+     * What the Java runtime prints itself (a plugin that needs a newer Java, no memory left),
+     * straight after the journal's process name. The server's own logger puts a time or a
+     * bracket there, so nothing a player types starts a line like this.
+     */
+    private const FROM_JAVA = '/^\S+ \S+ [^\s\[]+\[\d+\]: (?:(?:Caused by: |Exception in thread "[^"]*" )?java\.lang\.(?:UnsupportedClassVersionError|OutOfMemoryError)\b|# |OpenJDK |Java HotSpot)/';
+
+    /**
      * A new token for the run's shipper: only its hash is stored, the token goes to the VPS.
      */
     public function issueToken(ServerRun $run): string
@@ -220,7 +236,7 @@ class RunLog
     public static function sinceLastStart(array $lines): array
     {
         for ($i = count($lines) - 1; $i >= 0; $i--) {
-            if (preg_match('/systemd\[1\]: Started minecraft-[a-z0-9-]+\.service/', $lines[$i]) === 1) {
+            if (preg_match('/'.self::SYSTEMD.'Started minecraft-[a-z0-9-]+\.service/', $lines[$i]) === 1) {
                 return array_slice($lines, $i);
             }
         }
@@ -228,14 +244,45 @@ class RunLog
         return $lines;
     }
 
+    /**
+     * systemd's own "Scheduled restart job, restart counter is at N" lines of a run, oldest first.
+     *
+     * @return Collection<int, string>
+     */
+    public static function restartLines(ServerRun $run, ?CarbonInterface $since = null): Collection
+    {
+        /** @var Collection<int, string> $lines */
+        $lines = ServerRunLog::query()
+            ->where('server_run_id', $run->id)
+            ->where('source', 'minecraft')
+            ->where('line', 'like', '% systemd[1]: minecraft-%.service: Scheduled restart job%')
+            ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since))
+            ->orderBy('id')
+            ->get(['line'])
+            ->map(fn (ServerRunLog $log): string => $log->line)
+            ->filter(fn (string $line): bool => preg_match('/'.self::SYSTEMD.'minecraft-[a-z0-9-]+\.service: Scheduled restart job/', $line) === 1)
+            ->values();
+
+        return $lines;
+    }
+
     /** Minecraft finished starting: "Done (12.345s)! For help, type "help"". */
     public static function reachedDone(string $log): bool
     {
-        return preg_match('/\bDone \([0-9.,]+s\)!/', $log) === 1;
+        return preg_match(self::DONE, $log) === 1;
     }
 
+    /**
+     * Why a start failed. Nobody can join before "Done"; after it the log also holds what
+     * players type, so from there only the Java runtime's own lines count (#7178).
+     */
     public static function explain(string $log): ?string
     {
+        if (preg_match(self::DONE, $log, $done, PREG_OFFSET_CAPTURE) === 1) {
+            $after = preg_grep(self::FROM_JAVA, explode("\n", substr($log, $done[0][1]))) ?: [];
+            $log = substr($log, 0, $done[0][1])."\n".implode("\n", $after);
+        }
+
         if (preg_match('/You need to agree to the EULA|eula\.txt.*(eula=false|agree)/i', $log) === 1) {
             return 'Minecraft stopped because the EULA wasn\'t accepted: tick "I accept the Minecraft EULA" in the server\'s settings.';
         }

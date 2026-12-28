@@ -537,10 +537,14 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   activating → wait; not active → `startCommand`; active under `restart_grace_minutes` (10, 20
   for packs) → wait; active longer with the port dead, or open but silent (the app's TCP connect
   works, the ping doesn't) → `restartCommand`; listening on the VPS but unreachable from the app
-  → network, a note once, no restart. No idle stop while `restarting_since` is set;
+  → network, a note once, no restart. No idle stop while `restarting_since` is set, but for no longer than the
+  grace plus the idle minutes (`restartFailed()`, #7178: one alert, then the idle stop runs);
   `recovered_at` restarts the idle countdown. Crash loop: `crash_loop_restarts` (3) restarts
   within `online_crash_window_minutes` (30), counted from the journal's "Scheduled restart job"
   lines and the app's own `watchdog` log lines (`CrashGuard::STARTED_AGAIN` / `RESTARTED`),
+  (#7178: only lines systemd itself wrote, `RunLog::restartLines()`: chat is in the same journal under
+  `mvm-start[pid]`, so every pattern on journal text starts at the line's time and host; for packs the window is 3 × their
+  grace; `RunLog::explain()` reads only the Java runtime's own lines after "Done")
   → `requestStop($run, 'crash_loop')` (`stopCommand(..., acceptUnclean: true)`), error on the
   run ("Stopped after crashes" on the card), one alert. Fakes: `FakeRemoteShell::unit()`,
   `FakeMinecraftProbe::silent()`. Checked for real (Nov 29) in `ubuntu:24.04` + systemd 255
@@ -869,7 +873,8 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   Admin → DNS and `app:doctor` (WARN only) show). `WakerLoop` (non-blocking
   `stream_select`, `tick()` drives one round, so tests run it in-process; 256
   connections, 8 per IP, 10 s each, write side shut after the answer then read away for
-  2 s), `Session` (handshake → status: Status Request → JSON, Ping → Pong; handshake →
+  2 s, dropped with over 64 KB waiting to be sent), `Session` (handshake → status: one Status Request (#7180) → JSON,
+  Ping → Pong; handshake →
   login/transfer: Login Start → Login Disconnect with a JSON text; a first packet that
   isn't id 0, the 0xFE legacy ping, packets over 2 KB → `ProtocolError`, hung up), `Packets`
   (VarInt as Java's int32, strings, framing). The host is cut at `\0` (Forge's `FML3`

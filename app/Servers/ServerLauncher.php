@@ -558,14 +558,9 @@ class ServerLauncher
      */
     private function restartsSoFar(ServerRun $run): int
     {
-        $line = ServerRunLog::query()
-            ->where('server_run_id', $run->id)
-            ->where('source', 'minecraft')
-            ->where('line', 'like', '%Scheduled restart job, restart counter is at %')
-            ->orderByDesc('id')
-            ->value('line');
+        $line = RunLog::restartLines($run)->last();
 
-        if (is_string($line) && preg_match('/restart counter is at (\d+)/', $line, $m) === 1) {
+        if ($line !== null && preg_match('/restart counter is at (\d+)/', $line, $m) === 1) {
             return (int) $m[1];
         }
 
