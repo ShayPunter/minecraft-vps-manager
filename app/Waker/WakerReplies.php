@@ -4,11 +4,13 @@ namespace App\Waker;
 
 use App\Dns\Dns;
 use App\Enums\RunStatus;
+use App\Enums\Visibility;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Servers\BootEstimate;
 use App\Servers\ServerLauncher;
 use App\Servers\StartRefused;
+use App\Servers\Whitelists;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
@@ -20,9 +22,11 @@ use Throwable;
  * it."), its icon, and the state ("Asleep", "Starting") where the player count usually is:
  * the version name is shown, in red, whenever its protocol isn't the client's, so it gets -1.
  *
- * Joining starts a stopped server that wakes on join. The admin turned that on for the server,
- * so the guest rules (daily budget, free slot) don't apply (#5818); the cap and this class's
- * per-IP limit do.
+ * Joining starts a stopped server that wakes on join, within JoinStarts' limits (#7200), the cap
+ * and this class's per-IP limit. With the whitelist on, only for a name that's on it.
+ *
+ * Anyone can ask, and names are easy to guess: a server that isn't public is never named here,
+ * and neither is its IP address (#7200). Its players find both on the website.
  */
 class WakerReplies implements Replies
 {
@@ -45,14 +49,16 @@ class WakerReplies implements Replies
             return self::entry('No server here', 'No server has this address.', 'Nothing at this address');
         }
 
+        if ($server->visibility !== Visibility::Public) {
+            return self::entry('Private', 'Join to start it, or see how it is on the website.', 'Private server');
+        }
+
         $run = $server->activeRun()->first();
 
         $usual = $run === null ? $this->usualStart($server) : null;
 
         [$state, $line] = match (true) {
-            $run === null => ['Asleep', $server->wake_on_join
-                ? 'Asleep. Join to start it'.($usual !== null ? " (ready in {$usual})" : '').'.'
-                : 'Asleep. Start it on the website.'],
+            $run === null => ['Asleep', 'Asleep. Join to start it'.($usual !== null ? " (ready in {$usual})" : '').'.'],
             in_array($run->status, self::STARTING, true) => ['Starting', 'Starting: '.$this->timeLeft($server, $run)],
             $run->status === RunStatus::Online => ['Online', $this->ownRecord($run)
                 ? "It's up! Refresh in a minute to see it."
@@ -71,20 +77,26 @@ class WakerReplies implements Replies
             return 'There is no server at this address.';
         }
 
+        $public = $server->visibility === Visibility::Public;
+        $name = $public ? $server->name : 'This server';
         $run = $server->activeRun()->first();
 
         if ($run !== null) {
             return match (true) {
-                in_array($run->status, self::STARTING, true) => "{$server->name} is starting: ".$this->timeLeft($server, $run).' Join again then.',
+                in_array($run->status, self::STARTING, true) => "{$name} is starting: ".$this->timeLeft($server, $run).' Join again then.',
                 $run->status === RunStatus::Online => $this->ownRecord($run)
-                    ? "{$server->name} is up! Your computer still has its old address: wait a minute and join again."
-                    : "{$server->name} is up at ".$this->ipAddress($run).'. Join that address.',
-                default => "{$server->name} is saving its world and stopping. Join again in a few minutes to start it.",
+                    ? "{$name} is up! Your computer still has its old address: wait a minute and join again."
+                    : ($public
+                        ? "{$name} is up at ".$this->ipAddress($run).'. Join that address.'
+                        : "{$name} is up. Its address is on the website: ".config('app.url')),
+                default => "{$name} is saving its world and stopping. Join again in a few minutes to start it.",
             };
         }
 
-        if (! $server->wake_on_join) {
-            return "{$server->name} is asleep. Start it on the website: ".config('app.url');
+        // Minecraft would turn them away once it runs. The name is only what the client says, so
+        // the daily limit holds as well.
+        if (! Whitelists::lets($server, $player)) {
+            return "You aren't on this server's whitelist, so joining doesn't start it.";
         }
 
         if (! RateLimiter::attempt("waker-start:{$ip}", self::STARTS_PER_MINUTE, fn (): bool => true, 60)) {
@@ -94,25 +106,29 @@ class WakerReplies implements Replies
         try {
             $this->launcher->start($server, null, $ip, byJoin: true);
         } catch (StartRefused $e) {
-            return "{$server->name} can't start: {$e->getMessage()}";
+            return $public
+                ? "{$name} can't start: {$e->getMessage()}"
+                : 'This server can\'t start right now. See why on the website: '.config('app.url');
         } catch (Throwable $e) {
             Log::error("Waker: start of {$server->slug} failed: {$e->getMessage()}");
 
-            return "Something went wrong starting {$server->name}. Try the website: ".config('app.url');
+            return 'Something went wrong starting '.($public ? $name : 'this server').'. Try the website: '.config('app.url');
         }
 
         // The name is what the client sent, not checked with Mojang.
         Log::info('Server started by a join', ['server' => $server->slug, 'player' => $player, 'ip' => $ip]);
 
         $usual = $this->usualStart($server);
+        $named = $public ? $name : 'this server';
 
         return $usual !== null
-            ? "Starting {$server->name} for you! It's usually ready in {$usual}: join again then."
-            : "Starting {$server->name} for you! Join again in a few minutes.";
+            ? "Starting {$named} for you! It's usually ready in {$usual}: join again then."
+            : "Starting {$named} for you! Join again in a few minutes.";
     }
 
     /**
-     * The server whose name the player typed: <subdomain>.<the DNS zone's domain>.
+     * The server whose name the player typed: <subdomain>.<the DNS zone's domain>. Only one
+     * that wakes on join: the others have no business here.
      */
     private function serverFor(string $host): ?Server
     {
@@ -124,7 +140,7 @@ class WakerReplies implements Replies
 
         $subdomain = substr($host, 0, -strlen('.'.$domain));
 
-        return $subdomain === '' ? null : Server::query()->where('subdomain', $subdomain)->first();
+        return $subdomain === '' ? null : Server::query()->where('subdomain', $subdomain)->where('wake_on_join', true)->first();
     }
 
     /**

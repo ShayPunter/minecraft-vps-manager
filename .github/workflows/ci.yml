@@ -81,6 +81,12 @@ jobs:
       - name: Type-check (vue-tsc)
         run: npm run types:check
 
+      # FTPS world storage (#7198): a server with its own certificate, for FtpsIntegrationTest.
+      - name: Start an FTPS server
+        run: |
+          sh tests/ftps/server.sh "$RUNNER_TEMP/ftps"
+          echo "MVM_FTPS_TEST_CA=$RUNNER_TEMP/ftps/ca.pem" >> "$GITHUB_ENV"
+
       - name: Tests (PHPUnit)
         run: php artisan test
         env:

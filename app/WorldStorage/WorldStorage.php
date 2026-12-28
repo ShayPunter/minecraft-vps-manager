@@ -6,7 +6,9 @@ use App\Models\WorldStorageSetting;
 use Aws\Exception\AwsException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Filesystem as Flysystem;
 use phpseclib3\Crypt\PublicKeyLoader;
 use phpseclib3\Net\SFTP;
 use Throwable;
@@ -37,6 +39,8 @@ class WorldStorage
     public function __construct(
         private readonly bool $fake,
         private readonly string $fakeRoot,
+        // Another certificate authority for FTPS, for FtpsIntegrationTest's own server.
+        private readonly ?string $ftpsCaFile = null,
     ) {}
 
     public function isFake(): bool
@@ -103,7 +107,41 @@ class WorldStorage
             return Storage::build(['driver' => 'local', 'root' => $this->fakeRoot, 'throw' => true]);
         }
 
+        if ($settings->isFtps()) {
+            $adapter = $this->ftps($settings);
+
+            return new FilesystemAdapter(new Flysystem($adapter), $adapter, ['throw' => true]);
+        }
+
         return Storage::build($settings->diskConfig());
+    }
+
+    private function ftps(StorageSettings $settings, int $connectTimeout = 20): CurlFtpsAdapter
+    {
+        return new CurlFtpsAdapter($settings->host, $settings->port, $settings->username, (string) $settings->password,
+            $settings->root, $this->ftpsCaFile, $connectTimeout);
+    }
+
+    /**
+     * What an admin should change about working settings (#7198), for the storage page. Asks an
+     * FTPS server for its certificate; other trouble with the server is the connection test's.
+     */
+    public function warning(StorageSettings $settings): ?string
+    {
+        if ($settings->isPlainHttp()) {
+            return "Worlds travel unencrypted, because the endpoint {$settings->endpoint} uses http. Starts and stops still work. "
+                .'Change it to an https address below.';
+        }
+
+        if ($settings->isFtps() && ! $this->fake) {
+            try {
+                $this->ftps($settings, 5)->signIn();
+            } catch (FtpsFailed $e) {
+                return $e->certificate ? $e->getMessage() : null;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -193,6 +231,17 @@ class WorldStorage
             $sftp = new SFTP($settings->host, $settings->port, 15);
             $signedIn = false;
 
+            // A new connection, so check who answered before sending the login (#7198).
+            $key = $sftp->getServerPublicHostKey();
+
+            if (! is_string($key) || $settings->hostKey === null
+                || StorageSettings::hostKeyBlob($key) !== StorageSettings::hostKeyBlob($settings->hostKey)) {
+                $sftp->disconnect();
+
+                return "{$settings->host}:{$settings->port} answered with another host key the second time, so the login wasn't sent. "
+                    .'Someone may be in the way: don\'t save, and test again later.';
+            }
+
             if ($settings->privateKey !== null) {
                 $signedIn = $sftp->login($settings->username, PublicKeyLoader::load($settings->privateKey));
             }
@@ -272,6 +321,15 @@ class WorldStorage
 
     private function describe(Throwable $e): string
     {
+        if ($e->getPrevious() instanceof FtpsFailed) {
+            // Flysystem repeats it with the path of our own test file.
+            $e = $e->getPrevious();
+        }
+
+        if ($e instanceof FtpsFailed) {
+            return mb_substr($e->getMessage(), 0, 500);
+        }
+
         if ($e instanceof AwsException) {
             // The SDK's own message holds the whole request URL; the error code and S3's
             // sentence are what helps.

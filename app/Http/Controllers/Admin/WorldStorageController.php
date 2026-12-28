@@ -35,8 +35,10 @@ class WorldStorageController extends Controller
         $env = config('world_storage.env');
         $fromEnv = $saved === null ? StorageSettings::fromEnv($env) : null;
 
+        $warning = null;
+
         try {
-            $storage->settings();
+            $warning = $storage->warning($storage->settings());
             $problem = null;
         } catch (StorageUnavailable $e) {
             $problem = $e->here;
@@ -61,6 +63,8 @@ class WorldStorageController extends Controller
                 'updated_at' => $saved?->updated_at?->toIso8601String(),
             ],
             'problem' => $problem,
+            'warning' => $warning,
+            'httpsOnly' => app()->isProduction(),
             'fake' => $storage->isFake(),
             // The bucket CORS rule direct uploads need (#6093).
             'corsRule' => json_encode(DirectUploads::corsRule(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),

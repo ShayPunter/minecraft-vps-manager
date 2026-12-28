@@ -4,14 +4,18 @@ namespace Tests\Feature\WorldStorage;
 
 use App\Models\User;
 use App\Models\WorldStorageSetting;
+use App\WorldStorage\CurlFtpsAdapter;
 use App\WorldStorage\StorageSettings;
 use App\WorldStorage\StorageUnavailable;
 use App\WorldStorage\WorldStorage;
 use Illuminate\Encryption\Encrypter;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Inertia\Testing\AssertableInertia;
+use LogicException;
 use phpseclib3\Crypt\EC;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class WorldStorageSettingsTest extends WorldStorageTestCase
 {
@@ -103,12 +107,12 @@ class WorldStorageSettingsTest extends WorldStorageTestCase
         $admin = User::factory()->admin()->create();
         $this->saveSettings();
 
-        $this->actingAs($admin)->put('/admin/world-storage', $this->form(['host' => 'storage.example.com', 'port' => 22, 'password' => '']))
+        $this->actingAs($admin)->put('/admin/world-storage', $this->form(['host' => 'storage.example.com', 'port' => 22, 'username' => 'minecraft', 'password' => '']))
             ->assertSessionHasNoErrors();
         $this->assertSame('hunter2-secret', WorldStorageSetting::query()->sole()->password);
 
         // Nothing left to log in with: refused, and nothing changes.
-        $this->actingAs($admin)->put('/admin/world-storage', $this->form(['host' => 'storage.example.com', 'port' => 22, 'password' => '', 'remove_password' => true]))
+        $this->actingAs($admin)->put('/admin/world-storage', $this->form(['host' => 'storage.example.com', 'port' => 22, 'username' => 'minecraft', 'password' => '', 'remove_password' => true]))
             ->assertSessionHasErrors(['password' => 'SFTP needs a password or a private key.']);
         $this->assertSame('hunter2-secret', WorldStorageSetting::query()->sole()->password);
     }
@@ -240,8 +244,94 @@ class WorldStorageSettingsTest extends WorldStorageTestCase
         $row = WorldStorageSetting::query()->sole();
         $this->assertTrue($row->ftps);
         $this->assertNull($row->host_key);
-        $this->assertSame('ftp', StorageSettings::fromModel($row)->diskConfig()['driver']);
-        $this->assertTrue(StorageSettings::fromModel($row)->diskConfig()['ssl']);
+        $settings = StorageSettings::fromModel($row);
+        $this->assertTrue($settings->isFtps());
+
+        // Through curl, which checks the certificate: PHP's FTP functions can't (#7198).
+        $disk = (new WorldStorage(fake: false, fakeRoot: ''))->disk($settings);
+        $this->assertInstanceOf(FilesystemAdapter::class, $disk);
+        $this->assertInstanceOf(CurlFtpsAdapter::class, $disk->getAdapter());
+
+        $this->expectException(LogicException::class);
+        $settings->diskConfig();
+    }
+
+    /**
+     * #7198: a test sends the login, so a saved one must not follow a changed host, port or user.
+     *
+     * @param  array<string, mixed>  $change
+     */
+    #[DataProvider('otherLogins')]
+    public function test_a_saved_password_isnt_sent_to_another_server_or_user(array $change): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->saveSettings();
+        $same = ['host' => 'storage.example.com', 'port' => 22, 'username' => 'minecraft', 'password' => ''];
+
+        // The same server, however its name is written, keeps it.
+        $this->actingAs($admin)->post('/admin/world-storage/test', $this->form([...$same, 'host' => 'Storage.Example.com']))
+            ->assertInertiaFlash('connectionTest.ok', true);
+
+        foreach (['post' => '/admin/world-storage/test', 'put' => '/admin/world-storage'] as $method => $url) {
+            $this->{$method}($url, $this->form([...$same, ...$change]))->assertSessionHasErrors(['password']);
+            $this->assertStringStartsWith('The server, its encryption or the user has changed, so enter the password or private key again.',
+                (string) session('errors')->first('password'));
+        }
+
+        $this->assertSame('storage.example.com', WorldStorageSetting::query()->sole()->host);
+
+        // Entered again, it saves.
+        $this->put('/admin/world-storage', $this->form([...$same, ...$change, 'password' => 'typed again']))->assertSessionHasNoErrors();
+        $this->assertSame('typed again', WorldStorageSetting::query()->sole()->password);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function otherLogins(): array
+    {
+        return [
+            'host' => [['host' => 'evil.example.com']],
+            'port' => [['port' => 2222]],
+            'user' => [['username' => 'someone-else']],
+        ];
+    }
+
+    public function test_a_saved_private_key_isnt_kept_for_another_server_either(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->saveSettings(['password' => null, 'private_key' => 'saved-key']);
+
+        $this->actingAs($admin)->put('/admin/world-storage', $this->form(['host' => 'evil.example.com', 'port' => 22, 'username' => 'minecraft', 'password' => '']))
+            ->assertSessionHasErrors('password');
+        $this->put('/admin/world-storage', $this->form(['host' => 'evil.example.com', 'port' => 22, 'username' => 'minecraft', 'password' => 'typed']))
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull(WorldStorageSetting::query()->sole()->private_key);
+    }
+
+    public function test_turning_tls_off_needs_the_password_again(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->saveSettings(['driver' => 'ftp', 'port' => 21, 'host_key' => null]);
+        $form = $this->form(['driver' => 'ftp', 'host' => 'storage.example.com', 'port' => 21, 'username' => 'minecraft', 'password' => '']);
+
+        $this->actingAs($admin)->put('/admin/world-storage', [...$form, 'ftps' => false])->assertSessionHasErrors('password');
+        $this->put('/admin/world-storage', [...$form, 'root' => 'elsewhere'])->assertSessionHasNoErrors();
+        $this->assertSame('hunter2-secret', WorldStorageSetting::query()->sole()->password);
+    }
+
+    public function test_curls_two_kinds_of_ftp_listing_are_read(): void
+    {
+        $this->assertSame([
+            ['world one.zip', false, 1234, 1798477380],
+            ['deep', true, null, 1798477380],
+        ], CurlFtpsAdapter::parseMlsd("Type=cdir;Modify=20261228170300; .\r\ntype=file;size=1234;modify=20261228170300;UNIX.mode=0644; world one.zip\r\ntype=dir;modify=20261228170300; deep\r\ntype=OS.unix=symlink;modify=20261228170300; link\r\n"));
+
+        $this->assertSame([
+            ['world one.zip', false, 1234, null],
+            ['deep', true, null, null],
+        ], CurlFtpsAdapter::parseList("total 8\r\ndrwxr-xr-x    3 1000     1000         4096 Dec 28 17:03 .\r\ndrwxr-xr-x    3 1000     1000         4096 Dec 28 17:03 ..\r\n-rw-r--r--    1 1000     1000         1234 Dec 28  2025 world one.zip\r\ndrwxr-xr-x    2 ftp      ftp          4096 Dec 28 17:03 deep\r\n"));
     }
 
     public function test_values_that_would_reach_a_shell_are_validated(): void
@@ -304,8 +394,9 @@ class WorldStorageSettingsTest extends WorldStorageTestCase
                 ->where('storage.has_password', true)
                 ->where('problem', fn (string $problem) => str_contains($problem, 'host key isn\'t pinned')));
 
-        // "Leave empty to keep it" holds for the env's password too.
-        $this->put('/admin/world-storage', $this->form(['password' => '']))->assertSessionHasNoErrors();
+        // "Leave empty to keep it" holds for the env's password too, for the env's server.
+        $this->put('/admin/world-storage', $this->form(['password' => '']))->assertSessionHasErrors('password');
+        $this->put('/admin/world-storage', $this->form(['host' => 'env-storage.example.com', 'port' => 22, 'username' => 'envuser', 'password' => '']))->assertSessionHasNoErrors();
         $this->assertSame('env-password', WorldStorageSetting::query()->sole()->password);
         WorldStorageSetting::query()->delete();
 

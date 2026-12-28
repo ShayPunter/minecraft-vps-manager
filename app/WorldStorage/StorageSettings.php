@@ -5,6 +5,7 @@ namespace App\WorldStorage;
 use App\Models\WorldStorageSetting;
 use Illuminate\Contracts\Encryption\DecryptException;
 use InvalidArgumentException;
+use LogicException;
 
 /**
  * How to reach the world storage server: from Admin → World storage, or the env fallback.
@@ -27,6 +28,9 @@ final readonly class StorageSettings
     // S3: scheme + host (+ port), nothing after it. Bucket names as S3 allows them (no dots
     // at either end), regions like eu-central-1, fsn1 or auto (R2).
     public const ENDPOINT_PATTERN = '/^https?:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?\/?$/';
+
+    // In production the worlds only go over https (#7198): archives hold player names and IPs.
+    public const HTTPS_ENDPOINT_PATTERN = '/^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?\/?$/';
 
     public const BUCKET_PATTERN = '/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/';
 
@@ -166,6 +170,32 @@ final readonly class StorageSettings
         return $this->driver === 's3';
     }
 
+    /** S3 over plain http, saved before that was refused (#7198) or on a test server. */
+    public function isPlainHttp(): bool
+    {
+        return $this->isS3() && str_starts_with(strtolower((string) $this->endpoint), 'http://');
+    }
+
+    /** FTP over TLS: never through PHP's FTP functions, see CurlFtpsAdapter. */
+    public function isFtps(): bool
+    {
+        return $this->driver === 'ftp' && $this->ftps;
+    }
+
+    /**
+     * Whether a secret saved with these settings may go where $to points (#7198): the same
+     * server and user, and not without encryption when it had it.
+     */
+    public function sameLogin(self $to): bool
+    {
+        return $this->driver === $to->driver
+            && strcasecmp($this->host, $to->host) === 0
+            && $this->port === $to->port
+            && $this->username === $to->username
+            && ! ($this->isFtps() && ! $to->isFtps())
+            && ! ($to->isPlainHttp() && ! $this->isPlainHttp());
+    }
+
     /**
      * Usable for starts and stops: SFTP needs a pinned host key, FTP a password, S3 a bucket,
      * a region and both keys.
@@ -239,7 +269,8 @@ final readonly class StorageSettings
     }
 
     /**
-     * A Laravel filesystem disk config (league/flysystem-sftp-v3, -ftp or -aws-s3-v3).
+     * A Laravel filesystem disk config (league/flysystem-sftp-v3, -ftp or -aws-s3-v3). Not for
+     * FTPS, which WorldStorage::disk() gives a CurlFtpsAdapter.
      *
      * @return array<string, mixed>
      */
@@ -257,6 +288,10 @@ final readonly class StorageSettings
             ];
         }
 
+        if ($this->isFtps()) {
+            throw new LogicException('PHP\'s FTP functions can\'t check a certificate: use CurlFtpsAdapter.');
+        }
+
         if ($this->driver === 'ftp') {
             return [
                 'driver' => 'ftp',
@@ -265,7 +300,7 @@ final readonly class StorageSettings
                 'username' => $this->username,
                 'password' => $this->password,
                 'root' => $this->root,
-                'ssl' => $this->ftps,
+                'ssl' => false,
                 'passive' => true,
                 'timeout' => 20,
                 'throw' => true,

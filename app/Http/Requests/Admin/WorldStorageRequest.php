@@ -15,12 +15,16 @@ use Throwable;
 
 /**
  * Admin → World storage (#5288): test or save the settings. An empty password or key field
- * keeps the saved one (they are never sent to the browser); the "remove" boxes drop it.
+ * keeps the saved one (they are never sent to the browser); the "remove" boxes drop it. A saved
+ * one is only kept for the server and user it was saved for (#7198).
  * S3 (#5347) sends the access key as `username` and the secret key as `password`, and has
  * no host or port of its own (they come from the endpoint).
  */
 class WorldStorageRequest extends FormRequest
 {
+    /** There is a saved secret, but it isn't for the server or user in the form. */
+    private bool $withheld = false;
+
     public function authorize(): bool
     {
         return $this->user()?->isAdmin() ?? false;
@@ -64,7 +68,7 @@ class WorldStorageRequest extends FormRequest
             // S3's prefix may be empty (worlds at the top of the bucket).
             'root' => [$s3 ? 'nullable' : 'required', 'string', 'max:200', 'regex:'.StorageSettings::ROOT_PATTERN, 'not_regex:/(^|\/)\.{1,2}(\/|$)/'],
             'ftps' => ['boolean'],
-            'endpoint' => $s3 ? ['nullable', 'string', 'max:255', 'regex:'.StorageSettings::ENDPOINT_PATTERN] : ['exclude'],
+            'endpoint' => $s3 ? ['nullable', 'string', 'max:255', 'regex:'.(app()->isProduction() ? StorageSettings::HTTPS_ENDPOINT_PATTERN : StorageSettings::ENDPOINT_PATTERN)] : ['exclude'],
             'region' => $s3 ? ['required', 'string', 'regex:'.StorageSettings::REGION_PATTERN] : ['exclude'],
             'bucket' => $s3 ? ['required', 'string', 'regex:'.StorageSettings::BUCKET_PATTERN, 'not_regex:/\.\./'] : ['exclude'],
             'path_style' => ['boolean'],
@@ -84,7 +88,7 @@ class WorldStorageRequest extends FormRequest
             'username.regex' => 'Use letters, digits, dots, dashes and underscores only.',
             'root.regex' => 'A folder path like minecraft-worlds or backups/minecraft: letters, digits, dots, dashes and underscores.',
             'root.not_regex' => 'The base folder can\'t contain "." or ".." parts.',
-            'endpoint.regex' => 'Enter just the address, like https://fsn1.your-objectstorage.com (no bucket, path or query).',
+            'endpoint.regex' => 'Enter just the https address, like https://fsn1.your-objectstorage.com (no bucket, path or query).',
             'region.regex' => 'A region like eu-central-1, fsn1 or auto: lowercase letters, digits and dashes.',
             'bucket.regex' => 'A bucket name: 3 to 63 lowercase letters, digits, dots and dashes.',
             'bucket.not_regex' => 'A bucket name can\'t contain "..".',
@@ -126,6 +130,14 @@ class WorldStorageRequest extends FormRequest
 
                 $settings = $this->settings();
 
+                if ($settings->password === null && $settings->privateKey === null && $this->withheld) {
+                    $validator->errors()->add('password', 'The server, its encryption or the user has changed, so enter the '
+                        .($settings->isS3() ? 'secret key' : 'password').($settings->driver === 'sftp' ? ' or private key' : '')
+                        .' again. The saved one only goes where it was saved for.');
+
+                    return;
+                }
+
                 if ($settings->driver === 'sftp' && $settings->password === null && $settings->privateKey === null) {
                     $validator->errors()->add('password', 'SFTP needs a password or a private key.');
                 }
@@ -147,43 +159,52 @@ class WorldStorageRequest extends FormRequest
      */
     public function settings(): StorageSettings
     {
-        $saved = WorldStorageSetting::query()->first();
         $driver = (string) $this->input('driver');
+        $s3 = $driver === 's3';
+        $endpoint = $s3 ? $this->stringOrNull('endpoint') : null;
+        $region = $s3 ? (string) $this->input('region') : null;
+        [$host, $port] = $s3
+            ? StorageSettings::endpointHostAndPort($endpoint, $region)
+            : [(string) $this->input('host'), (int) $this->input('port')];
 
-        if ($driver === 's3') {
-            $endpoint = $this->stringOrNull('endpoint');
-            $region = (string) $this->input('region');
-            [$host, $port] = StorageSettings::endpointHostAndPort($endpoint, $region);
+        $form = fn (?string $password, ?string $privateKey): StorageSettings => new StorageSettings(
+            driver: $driver,
+            host: $host,
+            port: $port,
+            username: (string) $this->input('username'),
+            password: $password,
+            privateKey: $privateKey,
+            root: (string) $this->input('root'),
+            ftps: ! $s3 && $this->boolean('ftps'),
+            hostKey: null,
+            endpoint: $endpoint,
+            region: $region,
+            bucket: $s3 ? (string) $this->input('bucket') : null,
+            pathStyle: $s3 && $this->boolean('path_style'),
+        );
 
-            return new StorageSettings(
-                driver: 's3',
-                host: $host,
-                port: $port,
-                username: (string) $this->input('username'),
-                password: $this->boolean('remove_password') ? null : ($this->stringOrNull('password') ?? $this->savedSecret($saved, 'password')),
-                privateKey: null,
-                root: (string) $this->input('root'),
-                ftps: false,
-                hostKey: null,
-                endpoint: $endpoint,
-                region: $region,
-                bucket: (string) $this->input('bucket'),
-                pathStyle: $this->boolean('path_style'),
-            );
+        $password = $this->stringOrNull('password');
+        $privateKey = $driver === 'sftp' ? $this->stringOrNull('private_key') : null;
+        $saved = $this->savedLogin();
+
+        // A secret only fits the type it was saved for (#6752): an SFTP password is no S3 key.
+        if ($saved !== null && $saved->driver === $driver) {
+            $keepPassword = $this->boolean('remove_password') ? null : $saved->password;
+            $keepKey = $driver !== 'sftp' || $this->boolean('remove_private_key') ? null : $saved->privateKey;
+
+            // Nor does it go to another server or user, or lose its encryption (#7198): the test
+            // would hand it over.
+            if ($saved->sameLogin($form(null, null))) {
+                $password ??= $keepPassword;
+                $privateKey ??= $keepKey;
+            } else {
+                $this->withheld = $keepPassword !== null || $keepKey !== null;
+            }
         }
 
-        return new StorageSettings(
-            driver: $driver,
-            host: (string) $this->input('host'),
-            port: (int) $this->input('port'),
-            username: (string) $this->input('username'),
-            password: $this->boolean('remove_password') ? null : ($this->stringOrNull('password') ?? $this->savedSecret($saved, 'password')),
-            privateKey: $driver !== 'sftp' || $this->boolean('remove_private_key')
-                ? null
-                : ($this->stringOrNull('private_key') ?? $this->savedSecret($saved, 'private_key')),
-            root: (string) $this->input('root'),
-            ftps: $this->boolean('ftps'),
-            hostKey: null,
+        return $form(
+            $this->boolean('remove_password') ? null : $password,
+            $this->boolean('remove_private_key') ? null : $privateKey,
         );
     }
 
@@ -194,28 +215,25 @@ class WorldStorageRequest extends FormRequest
         return is_string($value) ? $value : null;
     }
 
-    private function savedSecret(?WorldStorageSetting $saved, string $attribute): ?string
+    /**
+     * What's saved, or the env's when nothing is.
+     */
+    private function savedLogin(): ?StorageSettings
     {
-        // A secret only fits the type it was saved for (#6752): an SFTP password is no S3 key.
+        $saved = WorldStorageSetting::query()->first();
+
         if ($saved === null) {
             /** @var array<string, mixed> $env */
             $env = config('world_storage.env');
-            $fromEnv = StorageSettings::fromEnv($env);
 
-            return $fromEnv?->driver !== $this->input('driver') ? null : ($attribute === 'password' ? $fromEnv->password : $fromEnv->privateKey);
-        }
-
-        if ($saved->driver !== $this->input('driver')) {
-            return null;
+            return StorageSettings::fromEnv($env);
         }
 
         try {
-            $value = $saved->getAttribute($attribute);
+            return StorageSettings::fromModel($saved);
         } catch (DecryptException) {
             // APP_KEY changed since it was saved: as good as not set, so it has to be entered again.
             return null;
         }
-
-        return is_string($value) ? $value : null;
     }
 }

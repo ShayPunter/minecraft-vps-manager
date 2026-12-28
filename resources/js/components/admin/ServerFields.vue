@@ -222,6 +222,34 @@ const guestStartsText = computed((): string | null => {
     return `Guests who aren't signed in can start it ${times} a day${today}, and ${slots}. Signed-in players aren't limited.`;
 });
 
+// Join limits (#7200). Same rules as App\Servers\JoinStarts.
+const joinStartsText = computed((): string => {
+    const limits = props.guestStarts;
+
+    if (!limits) {
+        return '';
+    }
+
+    if (limits.joins_per_day === 0) {
+        return "Joining can't start it: MVM_JOIN_STARTS_PER_DAY is 0.";
+    }
+
+    if (limits.free_slots >= limits.max_running) {
+        return `Joining can't start it: all ${limits.max_running} server slots are kept for signed-in players (MVM_GUEST_FREE_SLOTS).`;
+    }
+
+    const times =
+        limits.joins_per_day === 1 ? 'once' : `${limits.joins_per_day} times`;
+    const today =
+        limits.joins_today === null ? '' : ` (${limits.joins_today} today)`;
+    const slots =
+        limits.free_slots === 0
+            ? 'whenever a server slot is free'
+            : `only while ${limits.free_slots} of the ${limits.max_running} server slots stay free for signed-in players`;
+
+    return `Joins can start it ${times} a day${today}, and ${slots}.`;
+});
+
 // In the script, not a template attribute: vue-tsc 3.3.13 misreads "https://" there.
 const eulaUrl = 'https://aka.ms/MinecraftEULA';
 
@@ -1070,8 +1098,12 @@ function toggleFallback(name: string, on: boolean): void {
             >
                 While it's stopped, its name points at the waker: the Minecraft
                 server list shows it as asleep, and joining starts it. Anyone
-                who knows the name can start it this way. The guest limits don't
-                apply to joins; the limit on servers running at once does.
+                who knows the name can start it this way, unless its whitelist
+                is on: then only the names on it can. {{ joinStartsText }}
+                <template v-if="visibility !== 'public'"
+                    >The list shows it as "Private server", without its name or
+                    IP address.</template
+                >
                 <template v-if="!wakerAddress"
                     ><strong
                         >Set the waker address in Admin → DNS first, or nothing

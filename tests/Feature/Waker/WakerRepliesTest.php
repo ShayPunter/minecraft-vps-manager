@@ -3,11 +3,15 @@
 namespace Tests\Feature\Waker;
 
 use App\Enums\RunStatus;
+use App\Enums\Visibility;
 use App\Models\DnsSetting;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Models\User;
+use App\Models\WorldArchive;
 use App\Servers\GuestStarts;
+use App\Servers\ServerLauncher;
+use App\Servers\Whitelists;
 use App\Waker\Favicons;
 use App\Waker\WakerReplies;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -47,9 +51,23 @@ class WakerRepliesTest extends TestCase
         return $this->app->make(WakerReplies::class);
     }
 
-    private function server(bool $wake = true): Server
+    /**
+     * @param  array<string, mixed>  $with
+     */
+    private function server(bool $wake = true, Visibility $visibility = Visibility::Public, array $with = []): Server
     {
-        return Server::factory()->create(['name' => 'ATM9', 'slug' => 'atm9', 'subdomain' => 'atm9', 'wake_on_join' => $wake]);
+        return Server::factory()->create(['name' => 'ATM9', 'slug' => 'atm9', 'subdomain' => 'atm9', 'wake_on_join' => $wake, 'visibility' => $visibility, ...$with]);
+    }
+
+    /** A start by a join earlier today that has ended. */
+    private function endedJoinStart(Server $server): void
+    {
+        $run = new ServerRun;
+        $run->server_id = $server->id;
+        $run->status = RunStatus::Stopped;
+        $run->started_by_join = true;
+        $run->ended_at = now();
+        $run->save();
     }
 
     /**
@@ -175,22 +193,144 @@ class WakerRepliesTest extends TestCase
         $this->assertSame(2, ServerRun::query()->count());
     }
 
-    public function test_the_guest_rules_dont_apply_to_a_join_but_the_cap_does(): void
+    /**
+     * #7200: a stranger could start a paid server again after every idle stop, all day.
+     */
+    public function test_joins_have_their_own_daily_limit(): void
     {
-        // Guests can't start anything from the website, and one of the two slots is taken:
-        // a guest would get "the last free slot is kept for signed-in players" (#5818).
-        config(['minecraft.guest_starts_per_day' => 0, 'minecraft.max_running' => 2, 'minecraft.guest_free_slots' => 1]);
-        $other = Server::factory()->create(['name' => 'Other', 'slug' => 'other']);
-        $this->activeRun($other, RunStatus::Online);
+        config(['minecraft.join_starts_per_day' => 2, 'minecraft.guest_starts_per_day' => 0]);
+        $this->travelTo(now()->setTime(12, 0));
+        $server = $this->server();
+        $this->endedJoinStart($server);
+
+        // The website's guest budget (0 here) has nothing to do with it (#5818).
+        $this->assertSame('Starting ATM9 for you! Join again in a few minutes.', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
+        ServerRun::query()->update(['active_server_id' => null, 'status' => RunStatus::Stopped, 'ended_at' => now()]);
+
+        // Another address doesn't get around it.
+        $this->assertSame("ATM9 can't start: It can't be started by joining any more today. Start it on the website.",
+            $this->replies()->join('atm9.example.com', 'Steve', '198.51.100.99'));
+        $this->assertSame(2, ServerRun::query()->count());
+
+        // Someone signed in still can, and tomorrow a join can too.
+        app(ServerLauncher::class)->start($server, User::factory()->create(), self::IP);
+        ServerRun::query()->update(['active_server_id' => null, 'status' => RunStatus::Stopped, 'ended_at' => now()]);
+        $this->travel(1)->days();
+        $this->assertStringStartsWith('Starting ATM9', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
+    }
+
+    public function test_a_limit_of_none_turns_starts_by_joining_off(): void
+    {
+        config(['minecraft.join_starts_per_day' => 0]);
+        $this->server();
+
+        $this->assertSame("ATM9 can't start: It can't be started by joining. Start it on the website.", $this->replies()->join('atm9.example.com', 'Steve', self::IP));
+        $this->assertSame(0, ServerRun::query()->count());
+    }
+
+    public function test_a_join_leaves_a_slot_for_signed_in_players(): void
+    {
+        config(['minecraft.max_running' => 2, 'minecraft.guest_free_slots' => 1]);
+        $this->activeRun(Server::factory()->create(['name' => 'Other', 'slug' => 'other']), RunStatus::Online);
         $server = $this->server();
 
-        $this->assertSame('Starting ATM9 for you! Join again in a few minutes.', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
-        $this->assertTrue($server->activeRun()->exists());
+        $this->assertStringContainsString('The last free server slot is kept for people who sign in', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
+        $this->assertFalse($server->activeRun()->exists());
+
+        config(['minecraft.guest_free_slots' => 0]);
+        $this->assertStringStartsWith('Starting ATM9', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
 
         // The cap still holds.
-        $third = Server::factory()->create(['name' => 'Third', 'slug' => 'third', 'subdomain' => 'third', 'wake_on_join' => true]);
+        Server::factory()->create(['name' => 'Third', 'slug' => 'third', 'subdomain' => 'third', 'wake_on_join' => true, 'visibility' => Visibility::Public]);
         $this->assertSame("Third can't start: 2 servers are already running, the most allowed at once. Try again when one has stopped.", $this->replies()->join('third.example.com', 'Steve', '198.51.100.9'));
-        $this->assertFalse($third->activeRun()->exists());
+    }
+
+    public function test_with_the_whitelist_on_only_names_on_it_start_the_server(): void
+    {
+        $server = $this->server(with: [
+            'properties' => ['white-list' => 'true'],
+            'whitelist' => [['uuid' => '00000000-0000-0000-0000-000000000001', 'name' => 'Steve']],
+            'ops' => [['uuid' => '00000000-0000-0000-0000-000000000002', 'name' => 'Boss', 'level' => 4]],
+        ]);
+
+        foreach (['Stranger', null, ''] as $player) {
+            $this->assertSame("You aren't on this server's whitelist, so joining doesn't start it.", $this->replies()->join('atm9.example.com', $player, self::IP));
+        }
+
+        $this->assertSame(0, ServerRun::query()->count());
+        // Ops get in without being on it, as in Minecraft.
+        $this->assertTrue(Whitelists::lets($server, 'boss'));
+        $this->assertStringStartsWith('Starting ATM9', $this->replies()->join('atm9.example.com', 'steve', self::IP));
+    }
+
+    public function test_the_whitelist_of_the_saved_world_counts_too(): void
+    {
+        $server = $this->server();
+        $archive = new WorldArchive;
+        $archive->server_id = $server->id;
+        $archive->path = 'atm9/a.zip';
+        $archive->size = 1;
+        $archive->source = 'upload';
+        $archive->files = [
+            'server.properties' => "white-list=true\n",
+            'whitelist.json' => '[{"uuid":"00000000-0000-0000-0000-000000000001","name":"Alex"}]',
+        ];
+        $archive->save();
+        $server->current_world_archive_id = $archive->id;
+        $server->save();
+
+        $this->assertTrue(Whitelists::lets($server, 'Alex'));
+        $this->assertFalse(Whitelists::lets($server, 'Steve'));
+
+        // Not on, or not known what's in the world yet: nobody is turned away here.
+        $server->properties = ['white-list' => 'false'];
+        $this->assertTrue(Whitelists::lets($server, 'Steve'));
+        $server->properties = ['white-list' => 'true'];
+        $archive->files = null;
+        $archive->save();
+        $this->assertTrue(Whitelists::lets($server, 'Steve'));
+    }
+
+    /**
+     * #7200: whoever guesses the address learns nothing about a server the website hides.
+     */
+    public function test_a_private_or_link_only_server_isnt_named_and_shows_no_ip(): void
+    {
+        config(['minecraft.max_running' => 5]);
+
+        foreach ([Visibility::Private, Visibility::Link] as $visibility) {
+            $server = $this->server(visibility: $visibility);
+            $this->pastRun($server, 170);
+            $asleep = $this->replies()->status('atm9.example.com');
+            $this->assertSame('Private server', $asleep['description']['text']);
+            $this->assertSame("\nJoin to start it, or see how it is on the website.", self::line($asleep));
+
+            $said = [$this->replies()->join('atm9.example.com', 'Steve', self::IP)];
+            $this->assertStringStartsWith('Starting this server for you!', $said[0]);
+            $run = $server->activeRun()->sole();
+            $run->ipv4 = '203.0.113.5';
+            $run->dns_record_id = null;
+
+            foreach ([RunStatus::Booting, RunStatus::Online, RunStatus::Stopping] as $status) {
+                $run->status = $status;
+                $run->save();
+                // The entry is the same whatever it's doing.
+                $this->assertSame($asleep, $this->replies()->status('atm9.example.com'));
+                $said[] = $this->replies()->join('atm9.example.com', 'Steve', self::IP);
+            }
+
+            $this->assertSame('This server is up. Its address is on the website: https://mc.example.com', $said[2]);
+            $run->delete();
+            config(['minecraft.join_starts_per_day' => 0]);
+            $said[] = $this->replies()->join('atm9.example.com', 'Steve', self::IP);
+            $this->assertSame("This server can't start right now. See why on the website: https://mc.example.com", $said[4]);
+            config(['minecraft.join_starts_per_day' => 10]);
+
+            $this->assertStringNotContainsString('ATM9', implode(' ', $said));
+            $this->assertStringNotContainsString('203.0.113.5', implode(' ', $said));
+            ServerRun::query()->delete();
+            $server->delete();
+        }
     }
 
     public function test_joins_from_one_address_are_limited(): void
@@ -207,12 +347,12 @@ class WakerRepliesTest extends TestCase
         $this->assertStringContainsString("can't start", $this->replies()->join('atm9.example.com', 'Steve', '198.51.100.8'));
     }
 
-    public function test_a_server_that_doesnt_wake_on_join_points_at_the_website(): void
+    public function test_a_server_that_doesnt_wake_on_join_isnt_known_here(): void
     {
         $this->server(wake: false);
 
-        $this->assertSame("\nAsleep. Start it on the website.", self::line($this->replies()->status('atm9.example.com')));
-        $this->assertSame('ATM9 is asleep. Start it on the website: https://mc.example.com', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
+        $this->assertSame('No server here', $this->replies()->status('atm9.example.com')['version']['name']);
+        $this->assertSame('There is no server at this address.', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
         $this->assertSame(0, ServerRun::query()->count());
     }
 

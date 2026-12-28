@@ -32,6 +32,8 @@ type StorageSettings = {
 const props = defineProps<{
     storage: StorageSettings;
     problem: string | null;
+    warning: string | null;
+    httpsOnly: boolean;
     fake: boolean;
     corsRule: string;
     deletedWorlds: DeletedWorld[];
@@ -90,13 +92,58 @@ watch(
     },
 );
 
-// What's saved is only offered for the type it was saved for (#6752).
+const sameType = computed(() => form.driver === props.storage.driver);
+const plainHttp = computed(
+    () => isS3.value && /^http:/i.test(form.endpoint.trim()),
+);
+
+// The same server and user, still encrypted (#7198), as StorageSettings::sameLogin() decides it.
+const sameLogin = computed(() => {
+    const saved = props.storage;
+
+    if (
+        !sameType.value ||
+        form.username.trim() !== saved.username ||
+        (form.driver === 'ftp' && saved.ftps && !form.ftps)
+    ) {
+        return false;
+    }
+
+    if (isS3.value) {
+        const now = form.endpoint.trim().replace(/\/$/, '').toLowerCase();
+
+        return (
+            now === saved.endpoint.toLowerCase() &&
+            (now !== '' || form.region.trim().toLowerCase() === saved.region)
+        );
+    }
+
+    return (
+        form.host.trim().toLowerCase() === saved.host.toLowerCase() &&
+        Number(form.port) === saved.port
+    );
+});
+
+// What's saved is only offered for the type (#6752) and the login (#7198) it was saved for.
 const savedPassword = computed(
-    () => props.storage.has_password && form.driver === props.storage.driver,
+    () => props.storage.has_password && sameLogin.value,
 );
 const savedPrivateKey = computed(
-    () => props.storage.has_private_key && form.driver === props.storage.driver,
+    () => props.storage.has_private_key && sameLogin.value,
 );
+const enterAgain = computed(
+    () =>
+        sameType.value &&
+        !sameLogin.value &&
+        (props.storage.has_password || props.storage.has_private_key),
+);
+// Their boxes are gone then, so what they said goes too.
+watch(sameLogin, (same) => {
+    if (!same) {
+        form.remove_password = false;
+        form.remove_private_key = false;
+    }
+});
 
 // The last test's answer stays next to the button until a field changes (#6752).
 type TestResult = { ok: boolean; message: string };
@@ -186,6 +233,13 @@ const sourceLabel = computed(() => {
             >
                 {{ problem }}
             </p>
+            <p
+                v-else-if="warning"
+                class="text-destructive"
+                data-test="storage-warning"
+            >
+                {{ warning }}
+            </p>
             <p v-else class="text-green-700 dark:text-green-400">
                 Ready: starts and stops use these settings.
             </p>
@@ -223,6 +277,16 @@ const sourceLabel = computed(() => {
                     <p class="text-sm text-muted-foreground">
                         Leave empty for AWS. Hetzner Object Storage, Cloudflare
                         R2, Backblaze B2 and MinIO each give you one.
+                    </p>
+                    <p
+                        v-if="plainHttp"
+                        class="text-sm text-destructive"
+                        data-test="plain-http-warning"
+                    >
+                        Plain http sends the worlds unencrypted.
+                        <template v-if="httpsOnly"
+                            >Use an https address.</template
+                        >
                     </p>
                     <InputError :message="errors.endpoint" />
                 </div>
@@ -352,6 +416,18 @@ const sourceLabel = computed(() => {
                         {{ isS3 ? 'secret key' : 'password' }}</Label
                     >
                 </div>
+                <p
+                    v-if="enterAgain"
+                    class="text-sm text-muted-foreground"
+                    data-test="enter-again"
+                >
+                    You changed the server or the user, so enter the
+                    {{ isS3 ? 'secret key' : 'password' }}
+                    <template v-if="form.driver === 'sftp'"
+                        >or private key</template
+                    >
+                    again. The saved one only goes where it was saved for.
+                </p>
                 <InputError :message="errors.password" />
             </div>
 
@@ -427,6 +503,10 @@ const sourceLabel = computed(() => {
                     data-test="plain-ftp-warning"
                 >
                     Plain FTP sends the password and the worlds unencrypted.
+                </p>
+                <p v-else class="text-sm text-muted-foreground">
+                    The server needs a certificate that's valid for its host
+                    name. Without one, use SFTP.
                 </p>
             </div>
 

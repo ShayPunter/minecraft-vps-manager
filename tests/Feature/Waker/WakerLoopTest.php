@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Waker;
 
+use App\Enums\Visibility;
 use App\Models\DnsSetting;
 use App\Models\Server;
 use App\Servers\TcpMinecraftProbe;
 use App\Waker\Packets;
 use App\Waker\Replies;
+use App\Waker\RequestLimit;
 use App\Waker\WakerLoop;
 use App\Waker\WakerReplies;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -38,7 +40,7 @@ class WakerLoopTest extends TestCase
         $row->waker_ipv4 = '198.51.100.10';
         $row->save();
 
-        Server::factory()->create(['name' => 'ATM9', 'slug' => 'atm9', 'subdomain' => 'atm9', 'wake_on_join' => true]);
+        Server::factory()->create(['name' => 'ATM9', 'slug' => 'atm9', 'subdomain' => 'atm9', 'wake_on_join' => true, 'visibility' => Visibility::Public]);
 
         $this->loop = new WakerLoop($this->app->make(WakerReplies::class), maxPerIp: 3, timeoutSeconds: 1.0);
         $this->address = $this->loop->listen('127.0.0.1', 0);
@@ -168,6 +170,38 @@ class WakerLoopTest extends TestCase
         $other = $this->connect();
         $this->assertNotSame('', $this->exchange($other, TcpMinecraftProbe::statusRequest('atm9.example.com', 25565), untilClosed: false));
         fclose($other);
+    }
+
+    /**
+     * #7200: every answer costs database queries, so one address gets so many a minute.
+     */
+    public function test_one_address_gets_a_number_of_answers_a_minute(): void
+    {
+        $this->loop->close();
+        $this->loop = new WakerLoop($this->app->make(WakerReplies::class), limit: new RequestLimit(perMinute: 2));
+        $this->address = $this->loop->listen('127.0.0.1', 0);
+        $ask = function (string $bytes): string {
+            $client = $this->connect();
+            $answer = $this->exchange($client, $bytes, untilClosed: false);
+            fclose($client);
+            $this->loop->tick(0.02);
+
+            return $answer;
+        };
+        $ping = TcpMinecraftProbe::statusRequest('atm9.example.com', 25565);
+
+        $this->assertNotSame('', $ask($ping));
+        $this->assertNotSame('', $ask($ping));
+        DB::enableQueryLog();
+        $this->assertSame('', $ask($ping));
+        // A join counts as well, and starts nothing.
+        $this->assertSame('', $ask(Packets::packet(0x00, Packets::varInt(773).Packets::string('atm9.example.com').pack('n', 25565).Packets::varInt(2))
+            .Packets::packet(0x00, Packets::string('Steve').random_bytes(16))));
+        $this->assertCount(0, DB::getQueryLog());
+        $this->assertFalse(Server::query()->sole()->activeRun()->exists());
+
+        $limit = new RequestLimit(perMinute: 1);
+        $this->assertSame([true, false, true], [$limit->allow('198.51.100.1'), $limit->allow('198.51.100.1'), $limit->allow('198.51.100.2')]);
     }
 
     public function test_a_connection_with_too_much_waiting_is_dropped(): void
