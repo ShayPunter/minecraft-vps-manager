@@ -40,7 +40,7 @@ class PackUpdates
     ) {}
 
     /**
-     * @param  array{pack_url?: string|null, java_version?: int|null, modrinth_version_id?: string|null}  $wanted
+     * @param  array{pack_url?: string|null, pack_sha256?: string|null, java_version?: int|null, modrinth_version_id?: string|null}  $wanted
      *
      * @throws UpdateRefused
      */
@@ -49,7 +49,7 @@ class PackUpdates
         $this->assertUpdatable($server);
 
         $pack = $server->software === Software::PackUrl
-            ? $this->fromUrl($server, (string) ($wanted['pack_url'] ?? ''), (int) ($wanted['java_version'] ?? $server->java_version))
+            ? $this->fromUrl($server, (string) ($wanted['pack_url'] ?? ''), (int) ($wanted['java_version'] ?? $server->java_version), PackPlan::cleanSha256($wanted['pack_sha256'] ?? null))
             : $this->fromModrinth($server, (string) ($wanted['modrinth_version_id'] ?? ''));
 
         $server->updating_pack = $pack;
@@ -64,7 +64,7 @@ class PackUpdates
     /**
      * On a boot nobody can join.
      *
-     * @param  array{pack_url?: string|null, java_version?: int|null, modrinth_version_id?: string|null}  $wanted
+     * @param  array{pack_url?: string|null, pack_sha256?: string|null, java_version?: int|null, modrinth_version_id?: string|null}  $wanted
      *
      * @throws UpdateRefused
      * @throws StartRefused when no server can start now; then nothing stays queued
@@ -88,14 +88,18 @@ class PackUpdates
     }
 
     /**
-     * @return array{label: string, from: string, java_version: int, pack_url: string}
+     * @return array{label: string, from: string, java_version: int, pack_url: string, pack_sha256: string|null}
      *
      * @throws UpdateRefused
      */
-    private function fromUrl(Server $server, string $url, int $java): array
+    private function fromUrl(Server $server, string $url, int $java, ?string $sha256): array
     {
         if (! PackPlan::validUrl($url)) {
             throw new UpdateRefused('Use the https link to the server pack\'s zip, without spaces or quotes.');
+        }
+
+        if ($sha256 !== null && preg_match(PackPlan::SHA256_PATTERN, $sha256) !== 1) {
+            throw new UpdateRefused('A SHA-256 is 64 characters: digits and the letters a to f.');
         }
 
         if (! in_array($java, config('minecraft.java_versions'), true)) {
@@ -103,7 +107,7 @@ class PackUpdates
         }
 
         // The same link is fine: some packs always publish their newest version there.
-        return ['label' => self::urlLabel($url), 'from' => $this->currentLabel($server, []), 'java_version' => $java, 'pack_url' => $url];
+        return ['label' => self::urlLabel($url), 'from' => $this->currentLabel($server, []), 'java_version' => $java, 'pack_url' => $url, 'pack_sha256' => $sha256];
     }
 
     /**

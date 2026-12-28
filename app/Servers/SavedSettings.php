@@ -30,6 +30,7 @@ class SavedSettings
         'software' => 'software',
         'minecraft_version' => 'Minecraft version',
         'pack_url' => 'modpack',
+        'pack_sha256' => 'modpack',
         'modrinth_project_id' => 'modpack',
         'modrinth_version_id' => 'modpack',
         'start_command' => 'start command',

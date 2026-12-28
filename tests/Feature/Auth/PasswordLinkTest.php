@@ -20,7 +20,8 @@ class PasswordLinkTest extends TestCase
 
     public function test_a_new_account_gets_a_link_and_no_password_anybody_knows(): void
     {
-        $this->actingAs(User::factory()->admin()->create())
+        // The list is by name: a random one can come after Sam.
+        $this->actingAs(User::factory()->admin()->create(['name' => 'Admin']))
             ->post('/admin/users', ['name' => 'Sam', 'email' => 'sam@example.com', 'role' => 'player', 'password' => 'typed-by-admin', 'password_confirmation' => 'typed-by-admin'])
             ->assertSessionHasNoErrors()
             ->assertInertiaFlash('passwordLink');

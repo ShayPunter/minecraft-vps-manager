@@ -116,13 +116,14 @@ class PackUpdateTest extends TestCase
 
     public function test_a_new_link_is_installed_under_the_world_and_saved_by_the_next_stop(): void
     {
-        $server = $this->packServer();
+        $server = $this->packServer(['pack_sha256' => str_repeat('a', 64)]);
         $world = $server->currentWorldArchive;
         $this->assertNotNull($world);
 
-        $this->sendUrl()->assertSessionHasNoErrors();
+        $this->send(['update_pack_url' => self::NEW, 'update_java_version' => 25, 'update_pack_sha256' => ' '.str_repeat('B', 64).' '])->assertSessionHasNoErrors();
         $server->refresh();
         $this->assertSame('ServerFiles-8.7.zip', $server->updating_to);
+        $this->assertSame(str_repeat('a', 64), $server->pack_sha256);
         $this->assertSame([self::OLD, 21], [$server->pack_url, $server->java_version], 'Only a saved update moves the pack.');
 
         $run = $this->boot($this->start($server));
@@ -137,6 +138,7 @@ class PackUpdateTest extends TestCase
         $this->assertNotContains(0, $places);
         $this->assertSame($sorted, $places);
         $this->assertStringNotContainsString(self::OLD, $script);
+        $this->assertStringContainsString("WANT='".str_repeat('b', 64)."'", $script);
 
         $world->refresh();
         $this->assertTrue($world->isBeforePackUpdate());
@@ -149,6 +151,7 @@ class PackUpdateTest extends TestCase
         $this->assertSame([self::NEW, 25, null, null], [$server->pack_url, $server->java_version, $server->updating_to, $server->updating_pack]);
         $this->assertSame($run->saved_world_archive_id, $server->current_world_archive_id);
         $this->assertSame(self::NEW, $server->currentWorldArchive?->settings['pack_url'] ?? null, 'The new world is noted with the new pack.');
+        $this->assertSame(str_repeat('b', 64), $server->pack_sha256);
         Notification::assertNothingSent();
 
         // One click back, to the pack, its Java and its world.
@@ -162,6 +165,7 @@ class PackUpdateTest extends TestCase
         $server->refresh();
         $this->assertSame([self::OLD, 21, $world->id], [$server->pack_url, $server->java_version, $server->current_world_archive_id]);
         $this->assertNull($world->refresh()->pinned_at);
+        $this->assertSame(str_repeat('a', 64), $server->pack_sha256, 'The old pack keeps its own hash.');
 
         $this->shell()->forget();
         $this->boot($this->start($server));
@@ -320,6 +324,17 @@ class PackUpdateTest extends TestCase
         $this->post('/admin/servers/atm/version/rollback')->assertSessionHasNoErrors();
 
         $this->assertSame(self::OLD, $server->refresh()->pack_url);
+    }
+
+    public function test_a_new_link_has_no_old_hash_and_a_wrong_one_is_refused(): void
+    {
+        $server = $this->packServer(['pack_sha256' => str_repeat('a', 64)]);
+
+        $this->send(['update_pack_url' => self::NEW, 'update_java_version' => 25, 'update_pack_sha256' => 'abc'])->assertSessionHasErrors('version');
+        $this->sendUrl()->assertSessionHasNoErrors();
+        $this->boot($this->start($server->refresh()));
+
+        $this->assertStringContainsString("WANT=''", $this->files()['/root/.mvm/prepare.sh']);
     }
 
     public function test_updates_that_make_no_sense_are_refused(): void

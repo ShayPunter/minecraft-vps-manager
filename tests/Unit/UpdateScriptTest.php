@@ -141,6 +141,9 @@ class UpdateScriptTest extends TestCase
     {
         file_put_contents("{$this->root}/dir/fabric-server-launch.jar", 'old launcher');
         file_put_contents("{$this->root}/dir/mods/lithium.jar", 'a mod');
+        $this->bin('runuser', 'echo "as $2"; shift 3; exec "$@"');
+        $this->bin('chown', 'echo "chown $*"');
+        $this->bin('pkill', 'echo "pkill $*"');
         $installer = new Download('https://maven.fabricmc.net/x/fabric-installer.jar', 'fabric-installer.jar', 'sha256', hash('sha256', 'new jar'), intoServerFolder: false);
         $script = $this->prepare(Software::Fabric, new InstallPlan(Software::Fabric, '26.3', 'Fabric 26.3', [$this->jar(sha1('new jar')), $installer], fabricLoader: '0.20.1'));
 
@@ -148,6 +151,7 @@ class UpdateScriptTest extends TestCase
 
         $this->assertSame(0, $exit, $output);
         $this->assertStringContainsString('server -mcversion 26.3 -loader 0.20.1 -dir', $output);
+        $this->assertStringContainsString('as minecraft', $output);
         $this->assertStringEqualsFile("{$this->root}/dir/fabric-server-launch.jar", 'launcher');
         $this->assertStringEqualsFile("{$this->root}/dir/mods/lithium.jar", 'a mod');
     }

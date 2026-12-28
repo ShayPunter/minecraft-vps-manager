@@ -295,6 +295,20 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
 - Limits (#6751, `App\Http\TooManyTries`): every throttled route has its own named limiter. Laravel counts all unnamed
   ones (`throttle:10,1`) of a user in one counter; a test refuses them. Over the limit: a toast on Inertia visits, a 200 with
   `error` on the fetch() routes, else the plain 429.
+- Account limits (#7182): addresses are counted with `ClientIp::key()` (an IPv6 /64 is one visitor). `login` has a second limit,
+  30 wrong tries an hour per account from everywhere (only refused tries count, so E2E sign-ins don't use it up). Fortify has
+  no limiter setting for its reset routes: `ThrottleAccountForms` (web group, after `RefuseListInput`) applies
+  `TooManyTries::RESET_LINK` / `RESET`. Every Settings form that checks the password shares `password-change`. Nothing says
+  whether an address has an account: `App\Http\Responses\Neutral*`, and the reset mail goes out after the answer
+  (`User::sendPasswordResetNotification()`, `defer()`: `dispatch()->afterResponse()` runs again on every later request of a test).
+- Installers (#7193): every loader's installer runs through `run_installer` (`WorldSync::installerFunction()`): as the `minecraft`
+  user, from a folder it can't change, then everything of that user is ended and links are removed before root writes again.
+  Anything new that runs somebody else's program in prepare.sh goes through it. A pack's own installer jar only names the
+  version (`packLoaderScript()`); no readable version = exit 25. `servers.pack_sha256` (optional, also in `updating_pack` and the
+  archives' notes) is compared before the zip is opened, exit 24. Checked for real (Dec 28) in `eclipse-temurin:21-jre` with the
+  app's own prepare.sh (`systemctl`/`cloud-init` stubbed, empty packs): NeoForge 21.1.250, Forge 1.20.1-47.4.0 and Fabric 1.21.1
+  installed and reached "Done"; a hostile stand-in couldn't read /root/.mvm, write outside, or leave a process or link.
+  Quilt and a real VPS weren't tried.
 - World storage (#5288, `App\WorldStorage`): one SFTP or FTP(S) server, set in Admin →
   World storage (`WorldStorageSetting`, one row; password and private key `encrypted` +
   `$hidden`, never sent to the page: it only gets `has_password`). The env
@@ -616,7 +630,7 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
     - its `.sha256`. Real Modrinth links are percent-encoded (`Download` allows `%`) and real
       paths have apostrophes. prepare.sh (`WorldSync::packScript`): `check_zip` (unzip -t, zipinfo
       for `/`, drive letters, `\`, `..`, symlinks; exit 27), pack URL → curl, size + SHA-256 in
-      the log, unzip (single-folder rule), a top-level `neoforge-*/forge-*-installer.jar` runs with
+      the log, unzip (single-folder rule), the loader a top-level `neoforge-*/forge-*-installer.jar` names (#7193) is installed with
       `--installServer` when there's no `libraries/` (`packLoaderScript()`); with no installer
       jar either (ATM10 To the Sky's `startserver.sh` downloads it), the `NEOFORGE_VERSION=` /
       `FORGE_VERSION=` (+ `MINECRAFT_VERSION=`) line of a top-level `.sh`, ServerPackCreator's

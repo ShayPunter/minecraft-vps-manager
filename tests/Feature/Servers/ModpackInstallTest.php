@@ -202,6 +202,30 @@ class ModpackInstallTest extends TestCase
         $this->assertSame('java -Xms6400M -Xmx6400M -jar server.jar nogui', $server->start_command);
     }
 
+    public function test_a_server_packs_sha256_is_kept_checked_and_dropped_with_the_pack(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $sha = str_repeat('0a', 32);
+
+        $this->post('/admin/servers', $this->valid(['pack_sha256' => 'not a hash']))->assertSessionHasErrors('pack_sha256');
+        $this->post('/admin/servers', $this->valid(['pack_sha256' => ' '.strtoupper($sha).' ', 'eula' => '1']))->assertSessionHasNoErrors();
+        $server = Server::query()->sole();
+        $this->assertSame($sha, $server->pack_sha256);
+
+        $this->startAndBoot($server);
+        $script = $this->files()['/root/.mvm/prepare.sh'];
+        $this->assertStringContainsString("WANT='{$sha}'", $script);
+        $this->assertLessThan(strpos($script, 'unzip -q "$M/work/pack.zip"'), strpos($script, '[ "$sum" != "$WANT" ]'));
+
+        // Cleared on the form = no check; other software = no hash.
+        $other = Server::factory()->create(['slug' => 'other', 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'pack_sha256' => $sha]);
+        $this->put('/admin/servers/other', $this->valid(['slug' => 'other', 'pack_sha256' => '']))->assertSessionHasNoErrors();
+        $this->assertNull($other->refresh()->pack_sha256);
+        $other->update(['pack_sha256' => $sha]);
+        $this->put('/admin/servers/other', $this->valid(['slug' => 'other', 'software' => 'vanilla', 'minecraft_version' => '26.3']))->assertSessionHasNoErrors();
+        $this->assertNull($other->refresh()->pack_sha256);
+    }
+
     public function test_the_first_start_of_a_server_pack_downloads_checks_and_runs_its_installer(): void
     {
         $server = Server::factory()->create(['slug' => 'atm10', 'eula_accepted_at' => now(), 'software' => Software::PackUrl, 'pack_url' => self::ATM10, 'heap_mb' => 6400, 'start_command' => 'sh mvm-launch.sh']);
@@ -214,7 +238,7 @@ class ModpackInstallTest extends TestCase
         $this->assertStringContainsString("U='".self::ATM10."'", $script);
         $this->assertStringContainsString('check_zip "$M/work/pack.zip" "The server pack"', $script);
         $this->assertStringContainsString("-name 'neoforge-*-installer.jar' -o -name 'forge-*-installer.jar'", $script);
-        $this->assertStringContainsString('java -jar "$inst" --installServer', $script);
+        $this->assertStringContainsString('run_installer "$M/work/loader-installer.jar" --installServer', $script);
         $this->assertStringContainsString('> "$DIR/mvm-launch.sh"', $script);
         $this->assertStringContainsString("HEAP=6400\n", $script);
         // Install, then memory, then the admin's files, then the start.
@@ -236,7 +260,7 @@ class ModpackInstallTest extends TestCase
         $this->assertStringContainsString('done < "$M/mrfiles"', $script);
         $this->assertStringContainsString('for o in overrides server-overrides; do', $script);
         $this->assertStringContainsString("\"\$DIR\"/server.jar sha1 '".FakeVersions::SHA1."'", $script);
-        $this->assertStringContainsString("java -jar \"\$M/work/fabric-installer.jar\" server -mcversion '1.21.11' -loader '0.20.1' -dir \"\$DIR\"", $script);
+        $this->assertStringContainsString("run_installer \"\$M/work/fabric-installer.jar\" server -mcversion '1.21.11' -loader '0.20.1' -dir \"\$DIR\"", $script);
         $this->assertSame(
             FakeModrinth::SHA512." https://cdn.modrinth.com/data/gvQqBUqZ/versions/x/lithium-0.15.0.jar mods/lithium-0.15.0.jar\n"
             .FakeModrinth::SHA512." https://github.com/example/cobble/raw/main/settings.json config/Cobble Pack/settings.json\n",
@@ -255,7 +279,7 @@ class ModpackInstallTest extends TestCase
 
         $script = $this->files()['/root/.mvm/prepare.sh'];
         $this->assertStringContainsString("get 'https://maven.neoforged.net/releases/net/neoforged/neoforge/21.11.4/neoforge-21.11.4-installer.jar' \"\$M/work\"/neoforge-installer.jar sha256", $script);
-        $this->assertStringContainsString('if ! (cd "$DIR" && java -jar "$M/work/neoforge-installer.jar" --installServer); then echo "The NeoForge 21.11.4 installer failed."; exit 25; fi', $script);
+        $this->assertStringContainsString('if ! run_installer "$M/work/neoforge-installer.jar" --installServer; then echo "The NeoForge 21.11.4 installer failed."; exit 25; fi', $script);
         $this->assertStringNotContainsString('server.jar sha1', $script, 'NeoForge fetches Minecraft itself.');
     }
 

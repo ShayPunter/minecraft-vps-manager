@@ -885,7 +885,7 @@ class ServerLauncher
 
         if ($server->software === Software::PackUrl && $packUrl !== null) {
             // A server-pack zip (#5352): its URL was checked when it was saved.
-            $install = PackPlan::forUrl($packUrl);
+            $install = PackPlan::forUrl($packUrl, $run->update_pack !== null ? $run->update_pack['pack_sha256'] ?? null : $server->pack_sha256);
         } elseif ($server->software === Software::Modrinth && $packVersion !== null) {
             // A Modrinth pack (#5352): its .mrpack is read now, so the index is the current one.
             try {
@@ -1123,6 +1123,7 @@ class ServerLauncher
             if ($run->update_pack !== null) {
                 $server->minecraft_version = $run->update_pack['minecraft_version'] ?? null;
                 $server->pack_url = $run->update_pack['pack_url'] ?? null;
+                $server->pack_sha256 = $run->update_pack['pack_sha256'] ?? null;
                 $server->modrinth_version_id = $run->update_pack['modrinth_version_id'] ?? null;
                 // They were for the old pack's files; a rollback brings them back.
                 $server->run_sh = null;

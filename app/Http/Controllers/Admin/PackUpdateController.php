@@ -25,12 +25,14 @@ class PackUpdateController extends Controller
     {
         $data = $request->validate([
             'update_pack_url' => ['nullable', 'string', 'max:2048'],
+            'update_pack_sha256' => ['nullable', 'string', 'max:100'],
             'update_java_version' => ['nullable', 'integer'],
             'update_modrinth_version' => ['nullable', 'string', 'max:20'],
             'when' => ['required', Rule::in(['next', 'now'])],
         ]);
         $wanted = [
             'pack_url' => isset($data['update_pack_url']) ? trim($data['update_pack_url']) : null,
+            'pack_sha256' => $data['update_pack_sha256'] ?? null,
             'java_version' => isset($data['update_java_version']) ? (int) $data['update_java_version'] : null,
             'modrinth_version_id' => $data['update_modrinth_version'] ?? null,
         ];

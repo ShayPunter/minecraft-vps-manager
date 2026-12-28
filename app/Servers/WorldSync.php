@@ -398,13 +398,44 @@ class WorldSync
         if ($install->software === Software::Fabric) {
             $installer = $install->installer();
 
-            $script .= 'echo '.self::quote("Running the Fabric installer (loader {$install->fabricLoader})")."\n"
-                .'if ! java -jar "$M/work/'.$installer?->file.'" server -mcversion '.self::quote($install->version)
+            $script .= self::installerFunction().'echo '.self::quote("Running the Fabric installer (loader {$install->fabricLoader})")."\n"
+                .'if ! run_installer "$M/work/'.$installer?->file.'" server -mcversion '.self::quote($install->version)
                 .' -loader '.self::quote((string) $install->fabricLoader).' -dir "$DIR"; then echo "The Fabric installer failed."; exit 25; fi'."\n"
                 .'if [ ! -f "$DIR/fabric-server-launch.jar" ]; then echo "The Fabric installer wrote no fabric-server-launch.jar."; exit 25; fi'."\n";
         }
 
         return $script."\n";
+    }
+
+    /**
+     * run_installer <jar> <arguments…> (#7193): a loader's installer, in the server folder. It is
+     * somebody else's program, so it runs as the minecraft user, like the server, and never as
+     * root: it can't read /root/.mvm, where the storage login comes later. The jar goes to a
+     * folder that user can read but not change. Afterwards nothing it started may still run, and
+     * its symbolic links go, before root writes in the folder again.
+     */
+    public static function installerFunction(): string
+    {
+        return <<<'SH'
+            for tool in runuser pkill; do
+                if ! command -v "$tool" >/dev/null 2>&1; then echo "$tool isn't installed on the VPS."; exit 20; fi
+            done
+            run_installer() {
+                box=$(mktemp -d /tmp/mvm-installer.XXXXXXXX) || return 1
+                cp "$1" "$box/installer.jar" || return 1
+                shift
+                chmod 0755 "$box" && chmod 0644 "$box/installer.jar" || return 1
+                # A zip can store entries with no permissions at all.
+                chmod -R u+rwX "$DIR" && chown -R minecraft:minecraft "$DIR" || return 1
+                done=0
+                (cd "$DIR" && runuser -u minecraft -- java -jar "$box/installer.jar" "$@") || done=1
+                pkill -KILL -u minecraft || true
+                rm -rf "${box:?}"
+                find "$DIR" -type l -exec rm -f {} + || return 1
+                return "$done"
+            }
+
+            SH;
     }
 
     /**
@@ -416,6 +447,7 @@ class WorldSync
         $script = ($upgrade
                 ? "# Install {$plan->description} in the empty folder (#7095).\n"
                 : "# No saved world yet: install {$plan->description} (#5352).\n")
+            .self::installerFunction()
             .'echo '.self::quote(($upgrade ? 'Updating to' : 'Installing')." {$plan->description}")."\n"
             .<<<'SH'
             for tool in curl sha256sum sha512sum zipinfo; do
@@ -435,12 +467,14 @@ class WorldSync
             SH;
 
         if ($plan->software === Software::PackUrl) {
-            $script .= 'U='.self::quote((string) $plan->packUrl)."\n"
+            $script .= 'U='.self::quote((string) $plan->packUrl)."\nWANT=".self::quote((string) $plan->packSha256)."\n"
                 .<<<'SH'
                 if ! dl "$U" "$M/work/pack.zip"; then echo "Couldn't download the server pack."; exit 23; fi
-                check_zip "$M/work/pack.zip" "The server pack"
                 # No hash is published for a server-pack URL, so the log keeps what was installed.
-                echo "Server pack: $(stat -c %s "$M/work/pack.zip") bytes, SHA-256 $(sha256sum "$M/work/pack.zip" | cut -d " " -f 1)"
+                sum=$(sha256sum "$M/work/pack.zip" | cut -d " " -f 1)
+                echo "Server pack: $(stat -c %s "$M/work/pack.zip") bytes, SHA-256 $sum"
+                if [ -n "$WANT" ] && [ "$sum" != "$WANT" ]; then echo "The server pack doesn't match the SHA-256 on the server's page: not installing it."; exit 24; fi
+                check_zip "$M/work/pack.zip" "The server pack"
                 mkdir "$M/work/unpack"
                 unzip -q "$M/work/pack.zip" -d "$M/work/unpack"
                 rm -f "$M/work/pack.zip"
@@ -499,9 +533,9 @@ class WorldSync
             $version = self::quote($loader->loaderVersion);
 
             $script .= 'echo '.self::quote("Installing {$loader->label()}")."\n".match ($loader->loader) {
-                'fabric' => "if ! java -jar {$installer} server -mcversion {$mc} -loader {$version} -dir \"\$DIR\"; then echo \"The Fabric installer failed.\"; exit 25; fi\n",
-                'quilt' => "if ! java -jar {$installer} install server {$mc} {$version} --install-dir=\"\$DIR\"; then echo \"The Quilt installer failed.\"; exit 25; fi\n",
-                default => "if ! (cd \"\$DIR\" && java -jar {$installer} --installServer); then echo \"The {$loader->label()} installer failed.\"; exit 25; fi\n",
+                'fabric' => "if ! run_installer {$installer} server -mcversion {$mc} -loader {$version} -dir \"\$DIR\"; then echo \"The Fabric installer failed.\"; exit 25; fi\n",
+                'quilt' => "if ! run_installer {$installer} install server {$mc} {$version} --install-dir=\"\$DIR\"; then echo \"The Quilt installer failed.\"; exit 25; fi\n",
+                default => "if ! run_installer {$installer} --installServer; then echo \"The {$loader->label()} installer failed.\"; exit 25; fi\n",
             };
         }
 
@@ -512,29 +546,47 @@ class WorldSync
      * A server pack with no libraries/ yet (#5352) gets its Forge/NeoForge installed here; the
      * pack's own start script never runs (it restarts the server forever, and as root).
      *
-     *   1. A top-level neoforge-*-installer.jar / forge-*-installer.jar (All the Mods 10).
+     *   1. The version in the name of a top-level neoforge-*-installer.jar / forge-*-installer.jar
+     *      (All the Mods 10). The pack's own jar never runs (#7193): nothing says who made it.
      *   2. Else the version the pack's start script would download (ATM10 To the Sky's run.sh:
      *      NEOFORGE_VERSION=21.1.250), or ServerPackCreator's variables.txt (MODLOADER,
      *      MODLOADER_VERSION, MINECRAFT_VERSION). Top-level *.sh, variables.txt and an
-     *      admin's run.sh from the server page are read as text, never run. The installer
-     *      comes from the loader's Maven with the .sha256 published next to it (ModLoaders).
+     *      admin's run.sh from the server page are read as text, never run.
      *
-     * Uses dl/get from packScript. Public for the test that runs it with a real sh.
+     * Either way the installer comes from the loader's Maven with the .sha256 published next to
+     * it (ModLoaders). Uses dl/get from packScript and installerFunction(). Public for the test
+     * that runs it with a real sh.
      */
     public static function packLoaderScript(): string
     {
         return <<<'SH'
             if [ ! -d "$DIR/libraries" ]; then
                 inst=$(find "$DIR" -maxdepth 1 -type f \( -name 'neoforge-*-installer.jar' -o -name 'forge-*-installer.jar' \) | sort | tail -n 1)
-                if [ -z "$inst" ]; then
+                loader=""
+                ver=""
+                if [ -n "$inst" ]; then
+                    name=$(basename "$inst")
+                    loader=${name%%-*}
+                    ver=${name#*-}
+                    ver=${ver%-installer.jar}
+                    case "$ver" in
+                        [0-9]*) ;;
+                        *) ver="" ;;
+                    esac
+                    case "$ver" in *[!A-Za-z0-9.+-]*) ver="" ;; esac
+                    if [ -z "$ver" ]; then
+                        echo "Can't read the loader's version from the pack's $name, and an installer from a pack is never run. Rename it in the zip (neoforge-21.1.250-installer.jar, forge-1.20.1-47.4.0-installer.jar)."
+                        exit 25
+                    fi
+                    found="The pack ships an installer for"
+                else
                     # NAME=value lines (export/set, quotes and CRs allowed); values are letters, digits and . + - only.
                     packvar() {
                         for f in "$DIR"/*.sh "$DIR"/variables.txt "$M/files/run.sh"; do
                             if [ -f "$f" ] && [ ! -L "$f" ]; then cat "$f"; echo; fi
                         done | tr -d "\"'\r" | sed -nE "s/^[[:space:]]*((export|set)[[:space:]]+)?$1=([A-Za-z0-9][A-Za-z0-9.+-]*)[[:space:]]*$/\3/p" | head -n 1
                     }
-                    loader=""
-                    ver=""
+                    found="The pack ships no installer but its start script names"
                     mc=$(packvar MINECRAFT_VERSION)
                     [ -n "$mc" ] || mc=$(packvar MC_VERSION)
                     if [ -n "$(packvar NEOFORGE_VERSION)" ]; then
@@ -560,31 +612,25 @@ class WorldSync
                         [0-9]*) ;;
                         *) ver="" ;;
                     esac
-                    if [ -n "$loader" ] && [ -n "$ver" ]; then
-                        if [ "$loader" = neoforge ]; then
-                            name="NeoForge $ver"
-                            url="https://maven.neoforged.net/releases/net/neoforged/neoforge/$ver/neoforge-$ver-installer.jar"
-                        else
-                            name="Forge $ver"
-                            url="https://maven.minecraftforge.net/net/minecraftforge/forge/$ver/forge-$ver-installer.jar"
-                        fi
-                        echo "The pack ships no installer but its start script names $name: downloading it."
-                        if ! dl "$url.sha256" "$M/work/installer.sha256"; then echo "Couldn't download $url.sha256 (is $name a real version?)."; exit 23; fi
-                        want=$(head -c 64 "$M/work/installer.sha256" | tr 'A-F' 'a-f')
-                        case "$want" in
-                            *[!0-9a-f]*|"") echo "$url.sha256 isn't a SHA-256."; exit 23 ;;
-                        esac
-                        if [ "${#want}" != 64 ]; then echo "$url.sha256 isn't a SHA-256."; exit 23; fi
-                        get "$url" "$M/work/loader-installer.jar" sha256 "$want"
-                        inst="$M/work/loader-installer.jar"
-                        label="$name installer"
-                    fi
-                else
-                    label="pack's $(basename "$inst")"
                 fi
-                if [ -n "$inst" ]; then
-                    echo "Running the $label"
-                    if ! (cd "$DIR" && java -jar "$inst" --installServer); then echo "The pack's installer failed."; exit 25; fi
+                if [ -n "$loader" ] && [ -n "$ver" ]; then
+                    if [ "$loader" = neoforge ]; then
+                        name="NeoForge $ver"
+                        url="https://maven.neoforged.net/releases/net/neoforged/neoforge/$ver/neoforge-$ver-installer.jar"
+                    else
+                        name="Forge $ver"
+                        url="https://maven.minecraftforge.net/net/minecraftforge/forge/$ver/forge-$ver-installer.jar"
+                    fi
+                    echo "$found $name: downloading it from the loader's own site."
+                    if ! dl "$url.sha256" "$M/work/installer.sha256"; then echo "Couldn't download $url.sha256 (is $name a real version?)."; exit 23; fi
+                    want=$(head -c 64 "$M/work/installer.sha256" | tr 'A-F' 'a-f')
+                    case "$want" in
+                        *[!0-9a-f]*|"") echo "$url.sha256 isn't a SHA-256."; exit 23 ;;
+                    esac
+                    if [ "${#want}" != 64 ]; then echo "$url.sha256 isn't a SHA-256."; exit 23; fi
+                    get "$url" "$M/work/loader-installer.jar" sha256 "$want"
+                    echo "Running the $name installer"
+                    if ! run_installer "$M/work/loader-installer.jar" --installServer; then echo "The $name installer failed."; exit 25; fi
                 fi
             fi
 

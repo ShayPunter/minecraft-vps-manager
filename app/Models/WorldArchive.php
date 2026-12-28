@@ -38,7 +38,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class WorldArchive extends Model
 {
     /** Server attributes that belong to the files in its folder: set aside and put back with them. */
-    public const SOFTWARE_SETTINGS = ['software', 'minecraft_version', 'minecraft_build', 'java_version', 'start_command', 'heap_mb', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'run_sh', 'user_jvm_args'];
+    public const SOFTWARE_SETTINGS = ['software', 'minecraft_version', 'minecraft_build', 'java_version', 'start_command', 'heap_mb', 'pack_url', 'pack_sha256', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'run_sh', 'user_jvm_args'];
 
     /**
      * @return BelongsTo<Server, $this>
@@ -94,7 +94,7 @@ class WorldArchive extends Model
     public function pinBeforePack(Server $server, string $version, string $from, array $editedFiles): void
     {
         $noted = ($this->settings['software'] ?? null) === $server->software->value
-            ? array_intersect_key((array) $this->settings, array_flip(['pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'minecraft_version']))
+            ? array_intersect_key((array) $this->settings, array_flip(['pack_url', 'pack_sha256', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'minecraft_version']))
             : [];
 
         $this->noteSoftware($server, 'update');

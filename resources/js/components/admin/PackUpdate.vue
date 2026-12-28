@@ -31,6 +31,7 @@ const errors = computed(
 
 const isUrl = computed(() => props.pack.kind === 'pack_url');
 const url = ref('');
+const sha256 = ref('');
 const java = ref(props.javaVersion);
 const version = ref(props.pack.versions[0]?.id ?? '');
 
@@ -47,6 +48,7 @@ watch(
     () => props.pack.current,
     () => {
         url.value = '';
+        sha256.value = '';
         java.value = props.javaVersion;
     },
 );
@@ -110,6 +112,19 @@ const selectClass =
                             :placeholder="placeholder"
                             required
                             autocomplete="off"
+                        />
+                    </div>
+                    <div class="grid gap-2">
+                        <Label for="update_pack_sha256"
+                            >SHA-256 of the new zip (optional)</Label
+                        >
+                        <Input
+                            id="update_pack_sha256"
+                            v-model="sha256"
+                            name="update_pack_sha256"
+                            class="font-mono"
+                            autocomplete="off"
+                            spellcheck="false"
                         />
                     </div>
                     <div class="grid gap-2">

@@ -123,6 +123,7 @@ const packLocked = computed(
 // at another one doesn't lose it.
 const pickedVersions: Partial<Record<SoftwareValue, string>> = {};
 const packUrl = ref(props.server?.pack_url ?? '');
+const packSha256 = ref(props.server?.pack_sha256 ?? '');
 const startCommand = ref(props.server?.start_command ?? './run.sh');
 const javaVersion = ref(props.server?.java_version ?? 21);
 
@@ -859,11 +860,33 @@ function toggleFallback(name: string, on: boolean): void {
             />
             <p v-if="!packLocked" class="text-sm text-muted-foreground">
                 The download link of the pack's server files zip (on CurseForge:
-                the pack's Files tab → Server Pack). A Forge or NeoForge
-                installer in it (All the Mods 10 ships one) runs on the first
-                start.
+                the pack's Files tab → Server Pack). A Forge or NeoForge version
+                is installed on the first start, from the loader's own site.
             </p>
             <InputError :message="errors.pack_url" />
+        </div>
+        <div v-if="chosen === 'pack_url'" class="grid gap-2">
+            <Label for="pack_sha256">SHA-256 of the zip (optional)</Label>
+            <Input
+                v-if="packLocked"
+                id="pack_sha256"
+                :model-value="server?.pack_sha256 ?? ''"
+                disabled
+            />
+            <Input
+                v-else
+                id="pack_sha256"
+                name="pack_sha256"
+                v-model="packSha256"
+                class="font-mono"
+                autocomplete="off"
+                spellcheck="false"
+            />
+            <p v-if="!packLocked" class="text-sm text-muted-foreground">
+                When the pack's page shows one: a zip that isn't exactly that
+                file is not installed.
+            </p>
+            <InputError :message="errors.pack_sha256" />
         </div>
 
         <div v-if="chosen === 'modrinth' && packLocked" class="grid gap-2">

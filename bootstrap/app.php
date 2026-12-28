@@ -4,6 +4,7 @@ use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\RefuseListInput;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\ThrottleAccountForms;
 use App\Http\TooManyTries;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -34,6 +35,8 @@ return Application::configure(basePath: dirname(__DIR__))
             AuthenticateSession::class,
             // Card 6362: before anything reads the account forms' fields.
             RefuseListInput::class,
+            // Card 7182: the password reset forms, which Fortify leaves without a limit.
+            ThrottleAccountForms::class,
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,

@@ -27,7 +27,7 @@ class DeletedWorlds
     private const SERVER_SETTINGS = [
         'name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'fallback_locations',
         'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join',
-        'software', 'minecraft_version', 'minecraft_build', 'pack_url', 'modrinth_project_id', 'modrinth_version_id',
+        'software', 'minecraft_version', 'minecraft_build', 'pack_url', 'pack_sha256', 'modrinth_project_id', 'modrinth_version_id',
         'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args',
         'eula_accepted_at', 'eula_accepted_by',
     ];
