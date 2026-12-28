@@ -228,6 +228,7 @@ const fieldSections: Record<string, SectionKey> = {
     software: 'software',
     minecraft_version: 'software',
     pack_url: 'software',
+    pack_sha256: 'software',
     modrinth_project_id: 'software',
     modrinth_version_id: 'software',
     start_command: 'software',

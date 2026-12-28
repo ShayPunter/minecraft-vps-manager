@@ -173,6 +173,7 @@ export type ServerDefinition = {
     minecraft_version: string | null;
     /** Modpacks (#5352). */
     pack_url?: string | null;
+    pack_sha256?: string | null;
     modrinth_project_id?: string | null;
     modrinth_version_id?: string | null;
     modrinth_title?: string | null;

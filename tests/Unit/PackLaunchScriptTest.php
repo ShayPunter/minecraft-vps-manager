@@ -130,13 +130,20 @@ class PackLaunchScriptTest extends TestCase
         mkdir($this->root.'/bin');
         file_put_contents($this->root.'/sha256', $sha256File);
         file_put_contents($this->root.'/bin/java', "#!/bin/sh\necho \"java \$* in \$(basename \"\$PWD\")\"\nmkdir -p libraries/net/neoforged/neoforge/x\necho args > libraries/net/neoforged/neoforge/x/unix_args.txt\n");
-        chmod($this->root.'/bin/java', 0755);
+        // Not root here: runuser says who it would be, and nothing of this machine is ended.
+        file_put_contents($this->root.'/bin/runuser', "#!/bin/sh\necho \"runuser \$1 \$2\"\nshift 3\nexec \"\$@\"\n");
+        file_put_contents($this->root.'/bin/chown', "#!/bin/sh\necho \"chown \$1 \$2\"\n");
+        file_put_contents($this->root.'/bin/pkill', "#!/bin/sh\necho \"pkill \$*\"\n");
+
+        foreach (['java', 'runuser', 'chown', 'pkill'] as $tool) {
+            chmod("{$this->root}/bin/{$tool}", 0755);
+        }
 
         $stubs = "PATH='{$this->root}/bin':\$PATH\n"
             ."dl() { echo \"dl \$1\"; cp '{$this->root}/sha256' \"\$2\"; }\n"
             ."get() { echo \"get \$1 \$2 \$3 \$4\"; echo jar > \"\$2\"; }\n";
 
-        return $this->runStep($stubs.WorldSync::packLoaderScript(), $files);
+        return $this->runStep($stubs.WorldSync::installerFunction().WorldSync::packLoaderScript(), $files);
     }
 
     public function test_a_pack_whose_start_script_downloads_neoforge_gets_that_version_installed(): void
@@ -152,7 +159,8 @@ class PackLaunchScriptTest extends TestCase
         $this->assertStringContainsString("dl {$url}.sha256", $output);
         $this->assertStringContainsString("get {$url} {$this->root}/m/work/loader-installer.jar sha256 abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", $output);
         $this->assertStringContainsString('Running the NeoForge 21.1.250 installer', $output);
-        $this->assertStringContainsString("java -jar {$this->root}/m/work/loader-installer.jar --installServer in dir", $output);
+        // As the minecraft user (#7193), who gets the folder first and can't read /root/.mvm.
+        $this->assertMatchesRegularExpression('~chown -R minecraft:minecraft\nrunuser -u minecraft\njava -jar /tmp/mvm-installer\.\w+/installer\.jar --installServer in dir\npkill -KILL -u minecraft~', $output);
         $this->assertFileExists($this->root.'/dir/libraries/net/neoforged/neoforge/x/unix_args.txt');
     }
 
@@ -181,12 +189,21 @@ class PackLaunchScriptTest extends TestCase
         $this->assertStringContainsString('names NeoForge 21.1.250', $output);
     }
 
-    public function test_a_shipped_installer_wins_and_an_installed_pack_is_left_alone(): void
+    public function test_a_shipped_installer_only_names_the_version_and_an_installed_pack_is_left_alone(): void
     {
+        // #7193: the jar in the pack is never run; the same version comes from the loader's site.
         [$exit, $output] = $this->runLoaderStep(['neoforge-21.1.266-installer.jar' => 'x', 'run.sh' => "NEOFORGE_VERSION=21.1.250\n"]);
         $this->assertSame(0, $exit, $output);
-        $this->assertStringNotContainsString('dl ', $output);
-        $this->assertStringContainsString("Running the pack's neoforge-21.1.266-installer.jar", $output);
+        $this->assertStringContainsString('ships an installer for NeoForge 21.1.266', $output);
+        $this->assertStringContainsString("get https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.266/neoforge-21.1.266-installer.jar {$this->root}/m/work/loader-installer.jar sha256 ", $output);
+        $this->assertStringNotContainsString("java -jar {$this->root}/dir", $output);
+
+        $this->tearDown();
+        $this->setUp();
+
+        [$exit, $output] = $this->runLoaderStep(['forge-1.20.1-47.4.0-installer.jar' => 'x']);
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('get https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.0/forge-1.20.1-47.4.0-installer.jar ', $output);
 
         $this->tearDown();
         $this->setUp();
@@ -194,6 +211,40 @@ class PackLaunchScriptTest extends TestCase
         [$exit, $output] = $this->runLoaderStep(['libraries/x.jar' => 'x', 'run.sh' => "NEOFORGE_VERSION=21.1.250\n"]);
         $this->assertSame(0, $exit, $output);
         $this->assertSame('', $output);
+    }
+
+    public function test_an_installer_without_a_readable_version_stops_the_install(): void
+    {
+        foreach (['forge-latest-installer.jar', 'neoforge-21.1 $(id)-installer.jar', 'forge-installer-installer.jar'] as $jar) {
+            [$exit, $output] = $this->runLoaderStep([$jar => 'x']);
+            $this->assertSame(25, $exit, $output);
+            $this->assertStringContainsString("Can't read the loader's version from the pack's {$jar}", $output);
+            $this->assertStringNotContainsString('java', $output);
+
+            $this->tearDown();
+            $this->setUp();
+        }
+    }
+
+    public function test_links_an_installer_leaves_are_gone_before_root_writes_again_and_its_failure_counts(): void
+    {
+        $this->runLoaderStep([]);
+        file_put_contents($this->root.'/outside', 'untouched');
+        $path = "PATH='{$this->root}/bin':\$PATH\n";
+        $call = 'if run_installer "$M/work/x.jar" --installServer; then echo worked; else echo refused; fi'."\n";
+        file_put_contents($this->root.'/m/work/x.jar', 'jar');
+
+        file_put_contents($this->root.'/bin/java', "#!/bin/sh\nln -s '{$this->root}/outside' mvm-launch.sh\n");
+        [$exit, $output] = $this->runStep($path.WorldSync::installerFunction().$call.WorldSync::launchScript(), ['server.jar' => 's']);
+        $this->assertSame(0, $exit, $output);
+        $this->assertStringContainsString('worked', $output);
+        $this->assertSame('untouched', file_get_contents($this->root.'/outside'));
+        $this->assertFalse(is_link($this->root.'/dir/mvm-launch.sh'));
+
+        file_put_contents($this->root.'/bin/java', "#!/bin/sh\nexit 1\n");
+        [, $output] = $this->runStep($path.WorldSync::installerFunction().$call, []);
+        $this->assertStringContainsString('refused', $output);
+        $this->assertSame([], glob('/tmp/mvm-installer.*/installer.jar') ?: []);
     }
 
     public function test_odd_versions_are_ignored_and_a_bad_hash_file_stops_the_install(): void

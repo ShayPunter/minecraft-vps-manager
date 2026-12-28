@@ -40,6 +40,15 @@ test('an admin makes a server from a server-pack URL, then switches it to a Modr
             'https://mediafilez.forgecdn.net/files/7012/345/ServerFiles-8.6.zip',
         );
     await page.getByLabel('Java version').selectOption('21');
+
+    // #7193: what the zip must be, when the pack's page says.
+    const sha256 = page.getByLabel('SHA-256 of the zip (optional)');
+    await sha256.fill('abc');
+    await page.locator('[data-test="save-server"]').click();
+    await expect(
+        page.getByText('A SHA-256 is 64 characters: digits and'),
+    ).toBeVisible();
+    await sha256.fill('AB'.repeat(32));
     await page.locator('[data-test="save-server"]').click();
     await expect(page.getByText('Created All the Mods 10.')).toBeVisible();
 
@@ -48,6 +57,9 @@ test('an admin makes a server from a server-pack URL, then switches it to a Modr
     await expect(page.getByLabel('Software')).toHaveValue('pack_url');
     await expect(page.getByLabel('Server pack URL')).toHaveValue(
         'https://mediafilez.forgecdn.net/files/7012/345/ServerFiles-8.6.zip',
+    );
+    await expect(page.getByLabel('SHA-256 of the zip')).toHaveValue(
+        'ab'.repeat(32),
     );
     await expect(page.getByLabel('Java version')).toHaveValue('21');
     await expect(page.locator('[data-test="pack-hint"]')).toContainText(

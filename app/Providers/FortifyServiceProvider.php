@@ -3,6 +3,10 @@
 namespace App\Providers;
 
 use App\Actions\Fortify\ResetUserPassword;
+use App\Http\ClientIp;
+use App\Http\Responses\NeutralPasswordResetLinkResponse;
+use App\Http\Responses\NeutralPasswordResetResponse;
+use App\Http\TooManyTries;
 use App\Support\PasswordHint;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -11,8 +15,11 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
+use Laravel\Fortify\Contracts\FailedPasswordResetLinkRequestResponse;
+use Laravel\Fortify\Contracts\FailedPasswordResetResponse;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
+use Symfony\Component\HttpFoundation\Response;
 
 class FortifyServiceProvider extends ServiceProvider
 {
@@ -21,7 +28,9 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Card 7182: nothing on these pages says whether an address has an account.
+        $this->app->bind(FailedPasswordResetLinkRequestResponse::class, NeutralPasswordResetLinkResponse::class);
+        $this->app->bind(FailedPasswordResetResponse::class, NeutralPasswordResetResponse::class);
     }
 
     /**
@@ -80,10 +89,16 @@ class FortifyServiceProvider extends ServiceProvider
         RateLimiter::for('login', function (Request $request) {
             // This runs before RefuseListInput, so a list (email[]=x) still gets here (#6362).
             $username = $request->input(Fortify::username());
-            $throttleKey = Str::transliterate(Str::lower(is_string($username) ? $username : '').'|'.$request->ip());
+            $account = Str::transliterate(Str::lower(is_string($username) ? $username : ''));
 
-            return Limit::perMinute(5)->by($throttleKey);
+            return [
+                Limit::perMinute(5)->by($account.'|'.ClientIp::key($request)),
+                // Card 7182: from many addresses together. Only wrong tries count, and there are
+                // enough of them that a stranger can't easily keep the owner out.
+                Limit::perHour(TooManyTries::LOGIN_PER_HOUR)->by('account:'.$account)
+                    ->after(fn (Response $response): bool => TooManyTries::wasRefused($response))
+                    ->response(fn () => back(303)->withErrors([Fortify::username() => TooManyTries::ACCOUNT_MESSAGE])),
+            ];
         });
-
     }
 }

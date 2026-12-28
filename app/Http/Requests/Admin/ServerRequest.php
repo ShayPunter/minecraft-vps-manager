@@ -29,7 +29,7 @@ use Illuminate\Validation\Validator;
  */
 class ServerRequest extends FormRequest
 {
-    private const PACK_FIELDS = ['pack_url', 'modrinth_project_id', 'modrinth_version_id'];
+    private const PACK_FIELDS = ['pack_url', 'pack_sha256', 'modrinth_project_id', 'modrinth_version_id'];
 
     public function authorize(): bool
     {
@@ -58,6 +58,7 @@ class ServerRequest extends FormRequest
             // Left out, it's a custom server, as every server was before #5351.
             'software' => filled($this->input('software')) ? $this->input('software') : Software::Custom->value,
             'icon_url' => filled($this->input('icon_url')) ? $this->input('icon_url') : null,
+            'pack_sha256' => PackPlan::cleanSha256($this->input('pack_sha256')),
             'description' => filled($this->input('description')) ? $this->input('description') : null,
             'subdomain' => $this->normalisedSubdomain(),
             'wake_on_join' => $this->boolean('wake_on_join'),
@@ -136,6 +137,7 @@ class ServerRequest extends FormRequest
             // A server-pack URL doesn't say which Java it needs, so the admin picks it (#5352).
             'java_version' => ['exclude_unless:software,custom,pack_url', 'required', 'integer', Rule::in(config('minecraft.java_versions'))],
             'pack_url' => ['exclude_unless:software,pack_url', 'required', 'string', 'max:2048', 'url:https', 'regex:'.PackPlan::URL_PATTERN],
+            'pack_sha256' => ['exclude_unless:software,pack_url', 'nullable', 'string', 'regex:'.PackPlan::SHA256_PATTERN],
             'modrinth_project_id' => ['exclude_unless:software,modrinth', 'required', 'string', 'regex:'.ModrinthVersion::ID_PATTERN],
             'modrinth_version_id' => ['exclude_unless:software,modrinth', 'required', 'string', 'regex:'.ModrinthVersion::ID_PATTERN],
             'idle_minutes' => ['required', 'integer', 'min:5', 'max:240'],
@@ -166,6 +168,7 @@ class ServerRequest extends FormRequest
             'pack_url.required' => 'Paste the server pack\'s download link.',
             'pack_url.url' => 'Use the https link to the server pack\'s zip.',
             'pack_url.regex' => 'Use the https link to the server pack\'s zip, without spaces or quotes.',
+            'pack_sha256.regex' => 'A SHA-256 is 64 characters: digits and the letters a to f.',
             'modrinth_project_id.required' => 'Search for a modpack and pick one.',
             'modrinth_project_id.regex' => 'Search for a modpack and pick one.',
             'modrinth_version_id.required' => 'Pick a version of the modpack.',
@@ -213,6 +216,7 @@ class ServerRequest extends FormRequest
         // Only the chosen software's own fields are kept (#5352).
         if ($software !== Software::PackUrl) {
             $attributes['pack_url'] = null;
+            $attributes['pack_sha256'] = null;
         }
 
         if ($software !== Software::Modrinth) {
@@ -366,7 +370,7 @@ class ServerRequest extends FormRequest
         $field = $software === Software::PackUrl->value ? 'pack_url' : 'modrinth_version_id';
 
         foreach (self::PACK_FIELDS as $key) {
-            if ($this->input($key) !== $server->getAttribute($key) && ($key === 'pack_url') === ($field === 'pack_url')) {
+            if ($this->input($key) !== $server->getAttribute($key) && str_starts_with($key, 'pack_') === ($field === 'pack_url')) {
                 $validator->errors()->add($field, "{$server->name} has a saved world, so a change here would do nothing. Use Update below for a newer version of the pack, which keeps the world, or tick Start over for a new world.");
 
                 return;
@@ -493,7 +497,7 @@ class ServerRequest extends FormRequest
      */
     private function resolvePack(Validator $validator, Software $software): void
     {
-        if ($validator->errors()->hasAny(['pack_url', 'java_version', 'modrinth_project_id', 'modrinth_version_id'])) {
+        if ($validator->errors()->hasAny(['pack_url', 'pack_sha256', 'java_version', 'modrinth_project_id', 'modrinth_version_id'])) {
             return;
         }
 

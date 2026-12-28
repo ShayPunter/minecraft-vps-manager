@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\Role;
 use Carbon\CarbonImmutable;
 use Database\Factories\UserFactory;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -12,6 +13,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
+
+use function Illuminate\Support\defer;
 
 /**
  * @property int $id
@@ -61,6 +64,17 @@ class User extends Authenticatable
                 $user->passwordLink()->delete();
             }
         });
+    }
+
+    /**
+     * After the answer (#7182): only an address with an account has a mail to send, and waiting
+     * for the mail server would tell it apart from one without.
+     *
+     * @param  string  $token
+     */
+    public function sendPasswordResetNotification(#[\SensitiveParameter] $token): void
+    {
+        defer(fn () => $this->notify(new ResetPassword($token)))->always();
     }
 
     /**

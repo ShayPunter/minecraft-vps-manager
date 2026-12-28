@@ -38,9 +38,10 @@ use Illuminate\Support\Str;
  * @property string|null $updating_to the version the next start updates it to (#6115, VersionUpdates)
  * @property Software|null $updating_software the software that start changes it to, null = stays the same (#6553)
  * @property int|null $update_java_version the Java that version needs
- * @property array{label: string, from: string, java_version: int, pack_url?: string, modrinth_version_id?: string, minecraft_version?: string}|null $updating_pack the modpack version the next start updates it to (#7095, PackUpdates)
+ * @property array{label: string, from: string, java_version: int, pack_url?: string, pack_sha256?: string|null, modrinth_version_id?: string, minecraft_version?: string}|null $updating_pack the modpack version the next start updates it to (#7095, PackUpdates)
  * @property list<string>|null $edited_files what admins changed in its folder with the file manager (#7095)
  * @property string|null $pack_url a server-pack zip (#5352)
+ * @property string|null $pack_sha256 what that zip must be, when the admin gave it (#7193)
  * @property string|null $modrinth_project_id a Modrinth modpack (#5352)
  * @property string|null $modrinth_version_id its version
  * @property string|null $modrinth_title shown in the form
@@ -65,7 +66,7 @@ use Illuminate\Support\Str;
  * @property-read ServerRun|null $latestRun
  * @property-read WorldArchive|null $currentWorldArchive
  */
-#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'fallback_locations', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
+#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'fallback_locations', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'pack_sha256', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
 class Server extends Model
 {
     /** @use HasFactory<ServerFactory> */

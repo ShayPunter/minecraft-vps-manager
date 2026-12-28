@@ -232,7 +232,7 @@ class SoftwareInstallTest extends TestCase
         $script = $this->prepareScript();
         $this->assertStringContainsString("\"\$DIR\"/server.jar sha1 '".FakeVersions::SHA1."'", $script);
         $this->assertStringContainsString("\"\$M/work\"/fabric-installer.jar sha256 '".FakeVersions::SHA256."'", $script);
-        $this->assertStringContainsString("java -jar \"\$M/work/fabric-installer.jar\" server -mcversion '1.21.11' -loader '0.20.1' -dir \"\$DIR\"", $script);
+        $this->assertStringContainsString("run_installer \"\$M/work/fabric-installer.jar\" server -mcversion '1.21.11' -loader '0.20.1' -dir \"\$DIR\"", $script);
     }
 
     public function test_a_server_with_a_saved_world_is_never_installed_over(): void

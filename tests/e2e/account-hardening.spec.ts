@@ -31,3 +31,17 @@ test('changing the email address asks for the current password', async ({
     await logOut(page);
     await logIn(page, 'hardening-moved@example.com');
 });
+
+// Card 7182: the page says the same for an address with and without an account.
+test('forgot password never tells who has an account', async ({ page }) => {
+    for (const address of ['player@example.com', 'nobody@example.com']) {
+        await page.goto('/forgot-password');
+        await page.getByLabel('Email address').fill(address);
+        await page
+            .locator('[data-test="email-password-reset-link-button"]')
+            .click();
+        await expect(page.locator('div[role="status"]')).toHaveText(
+            'We have emailed your password reset link.',
+        );
+    }
+});
