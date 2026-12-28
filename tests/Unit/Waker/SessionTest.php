@@ -78,6 +78,18 @@ class SessionTest extends TestCase
         return json_decode(Packets::readString($body, $offset, 32767), true);
     }
 
+    public function test_only_one_status_request_is_answered(): void
+    {
+        $session = new Session($this->replies(), '198.51.100.7');
+
+        try {
+            $session->receive(self::handshake('atm9.example.com', 1).str_repeat(Packets::packet(0x00, ''), 1500));
+            $this->fail('A second status request must end the connection.');
+        } catch (ProtocolError) {
+            $this->assertCount(1, $this->pings, 'One lookup, not one per request.');
+        }
+    }
+
     public function test_a_status_ping_gets_the_entry_and_the_pong_and_never_starts_anything(): void
     {
         $session = new Session($this->replies(), '198.51.100.7');

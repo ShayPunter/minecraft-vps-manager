@@ -12,7 +12,8 @@ use Throwable;
  * same code. Non-blocking throughout; each connection gets a Session.
  *
  * Limits, since port 25565 is scanned all day: at most $maxConnections at once and
- * $maxPerIp from one address, $timeoutSeconds per connection, and Session's packet limits.
+ * $maxPerIp from one address, $timeoutSeconds per connection, at most MAX_OUT_BYTES waiting
+ * to be sent to one, and Session's packet limits.
  * After the last answer the write side is shut and the rest is read away for up to
  * CLOSE_SECONDS, so the message isn't lost to a reset.
  */
@@ -21,6 +22,9 @@ final class WakerLoop
     private const CLOSE_SECONDS = 2.0;
 
     private const READ_BYTES = 4096;
+
+    /** One answer with its icon is under 30 KB; more than this means the other side isn't reading. */
+    public const MAX_OUT_BYTES = 64 * 1024;
 
     /** @var resource|null */
     private $server = null;
@@ -181,6 +185,12 @@ final class WakerLoop
             return;
         } catch (Throwable $e) {
             Log::error("Waker: answering {$this->connections[$id]['ip']} failed: {$e->getMessage()}");
+            $this->drop($id);
+
+            return;
+        }
+
+        if (strlen($this->connections[$id]['out']) > self::MAX_OUT_BYTES) {
             $this->drop($id);
 
             return;

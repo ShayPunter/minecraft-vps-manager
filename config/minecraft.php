@@ -48,7 +48,8 @@ return [
     'world_minutes_per_gb' => (int) (env('MVM_WORLD_MINUTES_PER_GB') ?: 2),
     // A start is given up as soon as systemd has restarted a crashing Minecraft this often (#5376).
     // Online (CrashGuard, Shay, Nov 29): this many restarts, systemd's or the app's, within
-    // online_crash_window_minutes stop the run (the world is saved).
+    // online_crash_window_minutes stop the run (the world is saved). For modpacks the window is
+    // longer: crash_loop_restarts times their grace time (CrashGuard::windowMinutes()).
     'crash_loop_restarts' => 3,
     'online_crash_window_minutes' => 30,
     // An online server that missed this many minute pings in a row gets checked over SSH

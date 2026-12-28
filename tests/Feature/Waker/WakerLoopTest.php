@@ -6,9 +6,11 @@ use App\Models\DnsSetting;
 use App\Models\Server;
 use App\Servers\TcpMinecraftProbe;
 use App\Waker\Packets;
+use App\Waker\Replies;
 use App\Waker\WakerLoop;
 use App\Waker\WakerReplies;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\UsesFakeWorldStorage;
 use Tests\TestCase;
 
@@ -145,6 +147,51 @@ class WakerLoopTest extends TestCase
         $this->assertTrue(feof($client));
         fclose($client);
         $this->assertSame(0, $this->loop->connectionCount());
+    }
+
+    /**
+     * #7180: one connection could keep the waker busy for everyone and fill its memory.
+     */
+    public function test_many_status_requests_at_once_end_the_connection(): void
+    {
+        $client = $this->connect();
+        DB::enableQueryLog();
+
+        $this->exchange($client, TcpMinecraftProbe::statusRequest('atm9.example.com', 25565).str_repeat(Packets::packet(0x00, ''), 1900));
+
+        $this->assertTrue(feof($client));
+        fclose($client);
+        $this->assertSame(0, $this->loop->connectionCount());
+        $this->assertLessThan(20, count(DB::getQueryLog()), 'Answered once at most.');
+
+        // Everyone else is still served.
+        $other = $this->connect();
+        $this->assertNotSame('', $this->exchange($other, TcpMinecraftProbe::statusRequest('atm9.example.com', 25565), untilClosed: false));
+        fclose($other);
+    }
+
+    public function test_a_connection_with_too_much_waiting_is_dropped(): void
+    {
+        $replies = new class implements Replies
+        {
+            public function status(string $host): array
+            {
+                return ['favicon' => str_repeat('a', WakerLoop::MAX_OUT_BYTES)];
+            }
+
+            public function join(string $host, ?string $player, string $ip): string
+            {
+                return '';
+            }
+        };
+        $this->loop->close();
+        $this->loop = new WakerLoop($replies);
+        $this->address = $this->loop->listen('127.0.0.1', 0);
+        $client = $this->connect();
+
+        $this->assertSame('', $this->exchange($client, TcpMinecraftProbe::statusRequest('atm9.example.com', 25565)));
+        $this->assertSame(0, $this->loop->connectionCount());
+        fclose($client);
     }
 
     public function test_silent_connections_time_out_and_one_address_gets_a_few_at_once(): void

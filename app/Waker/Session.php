@@ -5,7 +5,7 @@ namespace App\Waker;
 /**
  * One connection to the waker (#5620), as a state machine over the bytes that arrive.
  *
- *   handshake → status: Status Request → the server-list entry; Ping → Pong; done.
+ *   handshake → status: one Status Request → the server-list entry; Ping → Pong; done.
  *   handshake → login (or transfer, 1.20.5+): Login Start → Login Disconnect with what
  *               happened (started, starting, why not); done.
  *
@@ -24,6 +24,8 @@ final class Session
     private string $host = '';
 
     private bool $done = false;
+
+    private bool $statusSent = false;
 
     public function __construct(
         private readonly Replies $replies,
@@ -136,6 +138,14 @@ final class Session
     private function status(int $id, string $body): string
     {
         if ($id === 0x00) {
+            // A client asks once. Each answer costs database queries, and thousands of these
+            // two-byte requests fit in one read (#7180).
+            if ($this->statusSent) {
+                throw new ProtocolError('A second status request.');
+            }
+
+            $this->statusSent = true;
+
             return Packets::packet(0x00, Packets::string(Packets::json($this->replies->status($this->host))));
         }
 
