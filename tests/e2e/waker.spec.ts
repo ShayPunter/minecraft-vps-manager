@@ -65,6 +65,13 @@ test('a stopped server that wakes on join has its name at the waker', async ({
     await expect(page.locator('[data-test="wake-on-join-hint"]')).toContainText(
         'joining starts it',
     );
+    // Its own daily limit, and no name for a private server (#7200).
+    await expect(page.locator('[data-test="wake-on-join-hint"]')).toContainText(
+        /Joins can start it 10 times a day, and only while 1 of the \d+ server slots stay free/,
+    );
+    await expect(page.locator('[data-test="wake-on-join-hint"]')).toContainText(
+        'The list shows it as "Private server"',
+    );
     await page.locator('[data-test="save-server"]').click();
     await expect(page.getByText('Created Night Owl.')).toBeVisible();
 

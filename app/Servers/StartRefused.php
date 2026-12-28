@@ -36,6 +36,17 @@ class StartRefused extends RuntimeException
         return new self("Sign in to start {$name} now: the last free server slot is kept for signed-in players. Or try again when another server has stopped.");
     }
 
+    /** The two for a join (#7200) don't name the server: the waker says these to anyone. */
+    public static function joinBudget(int $perDay): self
+    {
+        return new self('It can\'t be started by joining'.($perDay > 0 ? ' any more today' : '').'. Start it on the website.');
+    }
+
+    public static function joinSlot(): self
+    {
+        return new self('The last free server slot is kept for people who sign in on the website. Start it there, or try again when another server has stopped.');
+    }
+
     public static function noWorldStorage(?User $viewer): self
     {
         if ($viewer?->isAdmin() !== true) {

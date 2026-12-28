@@ -14,6 +14,33 @@ use Illuminate\Support\Facades\Cache;
 class Whitelists
 {
     /**
+     * Whether a player with this name could join (#7200): the whitelist is off, or the name is on it
+     * or among the ops, as Minecraft decides it. Yes as well while the saved world's list isn't
+     * known yet.
+     */
+    public static function lets(Server $server, ?string $player): bool
+    {
+        if (! (self::on(collect([$server]))[$server->id] ?? false)) {
+            return true;
+        }
+
+        $archive = $server->current_world_archive_id !== null
+            ? WorldArchive::query()->find($server->current_world_archive_id, ['id', 'files'])
+            : null;
+
+        if ($server->whitelist === null && $archive !== null && $archive->files === null) {
+            return true;
+        }
+
+        $players = [
+            ...($server->whitelist ?? ServerFiles::parsePlayers($archive->files['whitelist.json'] ?? '[]')),
+            ...($server->ops ?? ServerFiles::parsePlayers($archive->files['ops.json'] ?? '[]')),
+        ];
+
+        return $player !== null && in_array(strtolower($player), array_map(fn (array $p): string => strtolower($p['name']), $players), true);
+    }
+
+    /**
      * For a page of servers. Open pages ask with every poll, so what a saved world says is kept in
      * the cache: an archive's files don't change once they're known.
      *

@@ -113,8 +113,10 @@ class ServerLauncher
                 }
 
                 // Guests (public card, share link) have their own budget and leave a slot free (#5526).
-                // A join on a Wake on join server doesn't (#5818).
-                if ($user === null && ! $byJoin) {
+                // A join on a Wake on join server has its own (#5818, #7200).
+                if ($byJoin) {
+                    JoinStarts::check($server, $active, $cap);
+                } elseif ($user === null) {
                     GuestStarts::check($server, $active, $cap);
                 }
 

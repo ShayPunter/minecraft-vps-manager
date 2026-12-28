@@ -5,6 +5,7 @@ namespace Tests\Feature\WorldStorage;
 use App\WorldStorage\RangeReader;
 use App\WorldStorage\StorageSettings;
 use App\WorldStorage\WorldStorage;
+use ReflectionMethod;
 use Tests\TestCase;
 
 /**
@@ -102,6 +103,18 @@ class SftpIntegrationTest extends TestCase
         // The disk refuses it too (Flysystem checks the fingerprint).
         $this->expectException(\Throwable::class);
         $this->storage()->disk($this->settings()->withHostKey($other))->put('it-test/x', 'x');
+    }
+
+    /**
+     * #7198: the test signs in on a second connection, which must check the key again.
+     */
+    public function test_the_login_isnt_sent_when_the_second_connection_has_another_key(): void
+    {
+        $settings = $this->settings()->withHostKey('ssh-ed25519 '.base64_encode(str_repeat('x', 51)));
+
+        $refused = (new ReflectionMethod(WorldStorage::class, 'signIn'))->invoke($this->storage(), $settings);
+
+        $this->assertStringContainsString("so the login wasn't sent", $refused);
     }
 
     public function test_a_wrong_password_fails_without_echoing_it(): void

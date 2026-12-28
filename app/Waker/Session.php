@@ -30,6 +30,7 @@ final class Session
     public function __construct(
         private readonly Replies $replies,
         private readonly string $ip,
+        private readonly RequestLimit $limit = new RequestLimit,
     ) {}
 
     /**
@@ -145,6 +146,7 @@ final class Session
             }
 
             $this->statusSent = true;
+            $this->withinLimit();
 
             return Packets::packet(0x00, Packets::string(Packets::json($this->replies->status($this->host))));
         }
@@ -156,6 +158,16 @@ final class Session
         }
 
         throw new ProtocolError("Unexpected status packet {$id}.");
+    }
+
+    /**
+     * @throws ProtocolError when this address has asked too often (#7200): it's hung up on, unanswered
+     */
+    private function withinLimit(): void
+    {
+        if (! $this->limit->allow($this->ip)) {
+            throw new ProtocolError('Too many requests.');
+        }
     }
 
     private function login(int $id, string $body): string
@@ -172,6 +184,7 @@ final class Session
             $player = null;
         }
 
+        $this->withinLimit();
         $this->done = true;
         $message = $this->replies->join($this->host, $player, $this->ip);
 

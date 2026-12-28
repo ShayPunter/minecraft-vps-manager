@@ -11,6 +11,10 @@ return [
     'guest_starts_per_day' => is_numeric(env('MVM_GUEST_STARTS_PER_DAY')) ? (int) env('MVM_GUEST_STARTS_PER_DAY') : 3,
     'guest_free_slots' => is_numeric(env('MVM_GUEST_FREE_SLOTS')) ? (int) env('MVM_GUEST_FREE_SLOTS') : 1,
 
+    // Starts by joining a Wake on join server (#7200): this often a day (UTC) per server
+    // (0 = never), and only while guest_free_slots stay free.
+    'join_starts_per_day' => is_numeric(env('MVM_JOIN_STARTS_PER_DAY')) ? (int) env('MVM_JOIN_STARTS_PER_DAY') : 10,
+
     // How often (seconds) a page view may ask the provider how a starting VPS is doing.
     // The scheduler's servers:advance runs every minute whether anyone is looking or not.
     'check_interval' => is_numeric(env('MVM_CHECK_INTERVAL')) ? (int) env('MVM_CHECK_INTERVAL') : 10,

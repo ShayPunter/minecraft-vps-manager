@@ -5,6 +5,7 @@ namespace Tests\Feature\WorldStorage;
 use App\Models\User;
 use App\Models\WorldStorageSetting;
 use App\WorldStorage\WorldStorage;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -114,6 +115,33 @@ class S3WorldStorageSettingsTest extends WorldStorageTestCase
         $row = WorldStorageSetting::query()->sole();
         $this->assertSame('other-bucket', $row->bucket);
         $this->assertSame('secret/key+with=odd chars', $row->password);
+    }
+
+    public function test_production_only_takes_https_and_says_when_the_saved_one_isnt(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $http = $this->form(['endpoint' => 'http://minio.internal:9000']);
+
+        // Saved before (#7198), or on a test server.
+        $this->actingAs($admin)->put('/admin/world-storage', $http)->assertSessionHasNoErrors();
+        $this->app['env'] = 'production';
+
+        $this->get('/admin/world-storage')->assertInertia(fn (Assert $page) => $page
+            ->where('problem', null)
+            ->where('httpsOnly', true)
+            ->where('warning', fn (string $warning) => str_contains($warning, 'http://minio.internal:9000 uses http') && str_contains($warning, 'still work')));
+        // Starts and stops go on with it.
+        $this->assertTrue(app(WorldStorage::class)->settings()->isPlainHttp());
+
+        $this->from('/admin/world-storage')->withoutMiddleware(PreventRequestForgery::class);
+        $this->put('/admin/world-storage', $http)->assertSessionHasErrors('endpoint');
+        $this->post('/admin/world-storage/test', $http)->assertSessionHasErrors('endpoint');
+        $this->app['env'] = 'testing';
+
+        // Another address is another login: the secret key has to be entered again.
+        $this->put('/admin/world-storage', $this->form(['password' => '']))->assertSessionHasErrors('password');
+        $this->put('/admin/world-storage', $this->form())->assertSessionHasNoErrors();
+        $this->get('/admin/world-storage')->assertInertia(fn (Assert $page) => $page->where('warning', null)->where('httpsOnly', false));
     }
 
     public function test_a_refused_key_saves_nothing(): void

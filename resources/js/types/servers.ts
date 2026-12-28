@@ -133,6 +133,9 @@ export type GuestStartLimits = {
     free_slots: number;
     max_running: number;
     used_today: number | null;
+    // Starts by joining a Wake on join server (#7200), from App\Servers\JoinStarts.
+    joins_per_day: number;
+    joins_today: number | null;
 };
 
 // The watchdog's defaults for giving up on a start, in minutes (ServerController::bootTimeouts()).

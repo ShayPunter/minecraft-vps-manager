@@ -114,6 +114,32 @@ test('an admin sets up world storage, uploads a world and downloads it again', a
     );
     expect(await page.content()).not.toContain('storage-pass-123');
 
+    // Nor does it go to another server (#7198): it has to be entered again.
+    const again = page.locator('[data-test="enter-again"]');
+    await expect(again).toHaveCount(0);
+    await page.getByLabel('Host', { exact: true }).fill('other.example.com');
+    await expect(again).toContainText('enter the password or private key');
+    await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute(
+        'placeholder',
+        '',
+    );
+    await expect(page.getByLabel(/^Remove the saved/)).toHaveCount(0);
+    await page.locator('[data-test="test-storage"]').click();
+    await expect(
+        page.getByText('The saved one only goes where it was saved for.', {
+            exact: false,
+        }),
+    ).toHaveCount(2);
+    await expect(page.locator('[data-test="test-result"]')).toBeHidden();
+    await page
+        .getByLabel('Host', { exact: true })
+        .fill('u123456.your-storagebox.de');
+    await expect(again).toHaveCount(0);
+    await page.locator('[data-test="test-storage"]').click();
+    await expect(page.locator('[data-test="test-result"]')).toContainText(
+        'Connected, and the base folder is writable.',
+    );
+
     // A server to give a world to.
     await page.goto('/admin/servers/create');
     await page.getByLabel('Name').fill('Storage Test');
@@ -296,6 +322,11 @@ test('an admin switches world storage to S3 and back (#5347)', async ({
     );
     await page.getByLabel('Type').selectOption('s3');
     await expect(page.getByLabel('Folder prefix (optional)')).toBeVisible();
+    await page.getByLabel('Endpoint').fill('http://minio.example.com:9000');
+    await expect(
+        page.locator('[data-test="plain-http-warning"]'),
+    ).toBeVisible();
+    await page.getByLabel('Endpoint').fill('');
 
     await page
         .getByLabel('Endpoint')

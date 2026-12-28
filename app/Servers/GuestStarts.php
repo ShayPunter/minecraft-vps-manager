@@ -28,7 +28,7 @@ class GuestStarts
 
     /**
      * Guest starts of this server since midnight (UTC), failed ones included: a VPS
-     * that was created still cost money. Starts by a join (#5818) aren't guest starts.
+     * that was created still cost money. Starts by a join (#5818) have their own budget (JoinStarts).
      */
     public static function usedToday(Server $server): int
     {
@@ -77,7 +77,7 @@ class GuestStarts
     /**
      * For the admin server form.
      *
-     * @return array{per_day: int, free_slots: int, max_running: int, used_today: int|null}
+     * @return array{per_day: int, free_slots: int, max_running: int, used_today: int|null, joins_per_day: int, joins_today: int|null}
      */
     public static function props(?Server $server): array
     {
@@ -86,6 +86,8 @@ class GuestStarts
             'free_slots' => self::freeSlots(),
             'max_running' => (int) config('minecraft.max_running'),
             'used_today' => $server !== null ? self::usedToday($server) : null,
+            'joins_per_day' => JoinStarts::perDay(),
+            'joins_today' => $server !== null ? JoinStarts::usedToday($server) : null,
         ];
     }
 }

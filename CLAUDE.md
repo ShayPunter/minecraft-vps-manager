@@ -454,7 +454,16 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   `delfer/alpine-ftp-server` (plain FTP, `chpasswd` for an odd password). Save, read-back,
   rename, download, SHA-256 refusal, running-server refusal, wrong host key, single-folder
   zip. `putFiles()` against an alpine sshd (`openssh-sftp-server` needed) from `php:8.4-cli`.
-  FTPS wasn't checked for real (no certificate in the test setup).
+  FTPS in the app goes through `CurlFtpsAdapter` (#7198), never PHP's FTP functions or
+  league/flysystem-ftp, which can't check a certificate (plain FTP still uses them). The VPS's curl
+  checks it too, so an FTPS server without a valid certificate never worked for starts.
+  `FtpsIntegrationTest` needs `tests/ftps/server.sh <dir>` (vsftpd in Docker, its own CA) and
+  `MVM_FTPS_TEST_CA=<dir>/ca.pem`; CI runs it. Checked for real (Dec 28) against vsftpd (LIST) and
+  ProFTPD, which Hetzner uses (MLSD, TLS session reuse required).
+  A saved password or key is only used for the host, port and user it was saved for, and not with
+  less encryption (`StorageSettings::sameLogin()`, mirrored in `Edit.vue`). S3 endpoints must be
+  https in production; one saved with http keeps working and `WorldStorage::warning()` says so on
+  the page.
 - S3-compatible world storage (#5347): driver `s3` in the same `WorldStorageSetting` row.
   The access key is `username`, the secret key `password` (so keep/remove/hidden work as for
   SFTP), `root` is the key prefix (may be `''`), and `host`/`port` are derived from the
@@ -900,11 +909,16 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   for a day, failures for an hour; needs GD: local PHP here lacks it, load it with
   `-d extension=<php dir>/ext/php_gd.dll` and run `vendor/bin/phpunit` directly, since
   `artisan test` drops `-d`; CI installs gd). Join = `ServerLauncher::start($server,
-  null, $ip, byJoin: true)`: **no guest rules** (Shay, #5818: a join was refused with "the last
-  free slot is kept for signed-in players"), the cap still applies; the run gets
-  `server_runs.started_by_join`, which `GuestStarts::usedToday()` leaves out, so joins don't
-  use up the website's guest budget either. `waker-start:<ip>` limiter 5/min, logs "Server started by a
-  join" with the unverified player name; no Mojang check (whitelists aren't consulted).
+  null, $ip, byJoin: true)`, with its own limits in `App\Servers\JoinStarts` (Shay, #7200, changing
+  #5818's "no guest rules"): `minecraft.join_starts_per_day` (10) per server per UTC day and
+  `guest_free_slots` left free. The run gets `server_runs.started_by_join`, which
+  `GuestStarts::usedToday()` leaves out, so joins don't use up the website's guest budget.
+  `waker-start:<ip>` limiter 5/min, logs "Server started by a join" with the unverified player
+  name; no Mojang check. With the whitelist on, `Whitelists::lets()` wants the name on it or among
+  the ops (unknown list = let in). Only servers with `wake_on_join` are found. One that isn't public
+  gets a fixed "Private server" entry, and no answer names it or gives its IP (#7200): keep it that
+  way in new texts, `StartRefused` ones included. `RequestLimit`: 60 answers a minute per IP, in
+  memory, then hung up on.
   `WakerLoopTest` runs it over real sockets on 127.0.0.1. Checked for real (Nov 23)
   with PrismarineJS `minecraft-protocol` 1.68 clients (1.21.4, 1.20.1, 1.8.9) against
   `servers:waker` on a throwaway SQLite database: ping (name, line, icon), join started

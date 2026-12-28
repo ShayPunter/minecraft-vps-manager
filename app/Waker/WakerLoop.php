@@ -13,7 +13,7 @@ use Throwable;
  *
  * Limits, since port 25565 is scanned all day: at most $maxConnections at once and
  * $maxPerIp from one address, $timeoutSeconds per connection, at most MAX_OUT_BYTES waiting
- * to be sent to one, and Session's packet limits.
+ * to be sent to one, RequestLimit's answers a minute to one address, and Session's packet limits.
  * After the last answer the write side is shut and the rest is read away for up to
  * CLOSE_SECONDS, so the message isn't lost to a reset.
  */
@@ -39,6 +39,7 @@ final class WakerLoop
         private readonly int $maxConnections = 256,
         private readonly int $maxPerIp = 8,
         private readonly float $timeoutSeconds = 10.0,
+        private readonly RequestLimit $limit = new RequestLimit,
     ) {}
 
     /**
@@ -146,7 +147,7 @@ final class WakerLoop
         stream_set_blocking($socket, false);
         $this->connections[$this->nextId++] = [
             'socket' => $socket,
-            'session' => new Session($this->replies, $ip),
+            'session' => new Session($this->replies, $ip, $this->limit),
             'ip' => $ip,
             'out' => '',
             'deadline' => microtime(true) + $this->timeoutSeconds,
