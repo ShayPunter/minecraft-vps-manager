@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Actions\Fortify\ResetUserPassword;
 use App\Http\ClientIp;
+use App\Http\Responses\LogoutResponse;
 use App\Http\Responses\NeutralPasswordResetLinkResponse;
 use App\Http\Responses\NeutralPasswordResetResponse;
 use App\Http\TooManyTries;
@@ -17,6 +18,7 @@ use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Laravel\Fortify\Contracts\FailedPasswordResetLinkRequestResponse;
 use Laravel\Fortify\Contracts\FailedPasswordResetResponse;
+use Laravel\Fortify\Contracts\LogoutResponse as LogoutResponseContract;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
 use Symfony\Component\HttpFoundation\Response;
@@ -31,6 +33,7 @@ class FortifyServiceProvider extends ServiceProvider
         // Card 7182: nothing on these pages says whether an address has an account.
         $this->app->bind(FailedPasswordResetLinkRequestResponse::class, NeutralPasswordResetLinkResponse::class);
         $this->app->bind(FailedPasswordResetResponse::class, NeutralPasswordResetResponse::class);
+        $this->app->singleton(LogoutResponseContract::class, LogoutResponse::class);
     }
 
     /**
