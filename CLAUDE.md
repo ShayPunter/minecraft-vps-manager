@@ -444,7 +444,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   exit 75 (another script holds the `flock`) → `prepare_queued_at` cleared, tried on the
   next check; any other failure → `abandon()` (VPS deleted, run failed). **save.sh** (in
   `stop()`, after the clean `systemctl stop`, for runs with `prepared_at` or `online_at`):
-  refuses while the unit is active, removes symbolic links (each named in the output, #5527)
+  refuses while the unit is active, ends whatever the `minecraft` user still runs (exit 36 if that
+  fails: VPS kept), then reads, changes and zips the folder **as that user** (`$AS`, #7205; `cd /`
+  first, `find` can't start from /root as another user). It removes symbolic links (each named in the output, #5527)
   and zips the folder (`-y`, so zip never follows one),
   uploads `<path>.part`, downloads it again and compares the SHA-256, renames, prints
   `size=… sha256=…` (or `empty=1` for an empty or missing folder: on a run that was online that's a failed

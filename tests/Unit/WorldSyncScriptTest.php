@@ -2,6 +2,9 @@
 
 namespace Tests\Unit;
 
+use App\Minecraft\Download;
+use App\Minecraft\InstallPlan;
+use App\Minecraft\Software;
 use App\Models\Server;
 use App\Models\WorldArchive;
 use App\Servers\WorldSync;
@@ -200,8 +203,33 @@ class WorldSyncScriptTest extends TestCase
 
             $this->assertNotFalse($unlink);
             $this->assertStringContainsString('Not saving the symbolic link', $script);
-            $this->assertLessThan(strpos($script, 'zip -q -r -y "$M/work/save.zip" .'), $unlink);
+            $zip = strpos($script, 'zip -q -r -y');
+            $this->assertNotFalse($zip);
+            $this->assertLessThan($zip, $unlink);
+
+            // #7205: nothing of the minecraft user runs any more, and it does the reading itself.
+            $ended = strpos($script, 'pkill -KILL -u minecraft');
+            $this->assertNotFalse($ended);
+            $this->assertLessThan($unlink, $ended);
+            $this->assertLessThan($unlink, strpos($script, "AS='runuser -u minecraft --'"));
+            $this->assertStringContainsString('${AS-} sh -c \'cd "$1" && exec zip', $script);
+            $this->assertStringContainsString('$(${AS-} base64 -w 0 "$DIR/$name")', $script);
         }
+    }
+
+    public function test_the_clouds_own_data_is_closed_before_anything_runs_as_the_minecraft_user(): void
+    {
+        $fabric = new InstallPlan(Software::Fabric, '26.3', 'Fabric 26.3', [
+            new Download('https://piston-data.mojang.com/server.jar', 'server.jar', 'sha1', str_repeat('a', 40)),
+            new Download('https://maven.fabricmc.net/x/fabric-installer.jar', 'fabric-installer.jar', 'sha256', str_repeat('a', 64), intoServerFolder: false),
+        ], fabricLoader: '0.20.1');
+        $script = WorldSync::prepareFiles($this->server(), null, null, null, $fabric)['/root/.mvm/prepare.sh'][0];
+
+        $rule = strpos($script, 'if ! cloud_data -C');
+        $this->assertNotFalse($rule);
+        $this->assertLessThan($rule, strpos($script, 'cloud-init status --wait'));
+        $this->assertLessThan(strpos($script, 'runuser -u minecraft'), $rule);
+        $this->assertLessThan(strpos($script, 'systemctl start "$UNIT"'), $rule);
     }
 
     public function test_prepare_without_a_world_needs_no_login(): void
