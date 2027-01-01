@@ -167,7 +167,7 @@ const sections: {
         title: 'Machine',
         description: 'Where the VPS runs, its size, and when it stops.',
         applies:
-            'Both time limits apply at once, also to a server that is running now. The location and the server type apply from the next start.',
+            'The time limits apply at once, also to a server that is running now. The location and the server type apply from the next start.',
     },
     {
         key: 'software',
@@ -225,6 +225,7 @@ const fieldSections: Record<string, SectionKey> = {
     server_type: 'machine',
     idle_minutes: 'machine',
     boot_timeout_minutes: 'machine',
+    max_uptime_hours: 'machine',
     software: 'software',
     minecraft_version: 'software',
     pack_url: 'software',

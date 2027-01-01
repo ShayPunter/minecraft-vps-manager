@@ -18,9 +18,9 @@ final readonly class Download
     ];
 
     // `%` for Modrinth's links (#5352: "Vanilla%20Perfected%201.0.0%2B26.3.mrpack").
-    private const URL_PATTERN = '#^https://([a-z0-9.-]+)/[A-Za-z0-9._/+%-]+$#';
+    private const URL_PATTERN = '#^https://([a-z0-9.-]+)/[A-Za-z0-9._/+%-]+$#D';
 
-    private const FILE_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._-]*\.(jar|mrpack)$/';
+    private const FILE_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._-]*\.(jar|mrpack)$/D';
 
     /**
      * @param  'sha1'|'sha256'|'sha512'  $algorithm
@@ -47,7 +47,7 @@ final readonly class Download
             'sha512' => 128,
         };
 
-        if (preg_match('/^[0-9a-f]{'.$length.'}$/', $hash) !== 1) {
+        if (preg_match('/^[0-9a-f]{'.$length.'}$/D', $hash) !== 1) {
             throw new InvalidArgumentException("The {$algorithm} for {$file} isn't a valid hash.");
         }
     }

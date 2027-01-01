@@ -32,6 +32,10 @@ return [
     's3_part_mb' => max(5, (int) (env('MVM_S3_PART_MB') ?: 128)),
     's3_max_world_gb' => max(1, (int) (env('MVM_S3_MAX_WORLD_GB') ?: 50)),
 
+    // What a world or modpack may unpack to, all files together (#7221): uploads, imports and
+    // links over it are refused. Far above any real world: a VPS's whole disk is smaller.
+    'unpacked_max_gb' => max(1, (int) (env('MVM_WORLD_UNPACKED_MAX_GB') ?: 500)),
+
     // A local folder in place of the storage server (always in the testing and e2e environments).
     'fake' => (bool) env('WORLD_STORAGE_FAKE', false),
     'fake_root' => env('WORLD_STORAGE_FAKE_ROOT') ?: storage_path('app/private/world-storage-fake'),

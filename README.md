@@ -220,6 +220,10 @@ then does it become the server's current world (the newest 3 are kept) and the V
 Admin → Servers shows the error, with Retry stop or Delete without saving. Admins and the
 person who started a server can also stop it by hand.
 
+A server can have a maximum uptime too (empty by default). That many hours after it came
+online it's saved and stopped the same way, also with players on. Its card shows the time, and
+admins get an alert an hour before.
+
 ## Development
 
 Requires PHP 8.3+, Composer and Node 24.

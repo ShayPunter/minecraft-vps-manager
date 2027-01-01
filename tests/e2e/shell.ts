@@ -34,6 +34,7 @@ export function server(values: Partial<ServerSummary> = {}): ServerSummary {
         idle_minutes: 15,
         stops_at: null,
         stops_in_seconds: null,
+        max_uptime_ends_at: null,
         typical_boot_seconds: null,
         boot_elapsed_seconds: null,
         installs_pack: false,

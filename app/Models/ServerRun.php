@@ -31,8 +31,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable|null $ended_at
  * @property int|null $players_online what the last server-list ping said (null: no answer)
  * @property CarbonImmutable|null $last_players_at the last ping that counted a player
- * @property string|null $stop_reason idle, admin, starter, boot_timeout, crash_loop (#5376), vps_gone (#6539)
+ * @property string|null $stop_reason idle, max_uptime (#7837), admin, starter, boot_timeout, crash_loop (#5376), vps_gone (#6539)
  * @property CarbonImmutable|null $long_run_alerted_at
+ * @property int|null $max_uptime_alerted_hours the maximum uptime admins were warned about (#7837)
  * @property CarbonImmutable|null $unresponsive_since the first ping in a row with no answer (CrashGuard); null while it answers
  * @property CarbonImmutable|null $restarting_since systemd or the app is bringing Minecraft back during this outage
  * @property CarbonImmutable|null $recovered_at it answered again after a restart: the idle countdown starts over
@@ -146,6 +147,15 @@ class ServerRun extends Model
     }
 
     /**
+     * When the watchdog stops this run whoever is on (#7837): the server's maximum uptime
+     * after it came online. Null without a limit, or before it's online.
+     */
+    public function maxUptimeEndsAt(?int $hours): ?CarbonImmutable
+    {
+        return $hours === null ? null : $this->online_at?->addHours($hours);
+    }
+
+    /**
      * @param  Builder<ServerRun>  $query
      * @return Builder<ServerRun>
      */
@@ -168,6 +178,7 @@ class ServerRun extends Model
             'players_online' => 'integer',
             'last_players_at' => 'datetime',
             'long_run_alerted_at' => 'datetime',
+            'max_uptime_alerted_hours' => 'integer',
             'unresponsive_since' => 'datetime',
             'restarting_since' => 'datetime',
             'recovered_at' => 'datetime',

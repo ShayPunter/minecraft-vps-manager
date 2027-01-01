@@ -19,7 +19,7 @@ final class FileChanges
     /** prepare.sh's exit code when a change can't be applied: nothing is started. */
     public const EXIT_REFUSED = 29;
 
-    private const UPLOAD_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/pending\/[A-Za-z0-9-]+\.bin$/';
+    private const UPLOAD_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/pending\/[A-Za-z0-9-]+\.bin$/D';
 
     /**
      * @param  list<ServerFileChange>  $changes
@@ -118,7 +118,7 @@ final class FileChanges
     private static function upload(ServerFileChange $change): string
     {
         if (preg_match(self::UPLOAD_PATTERN, (string) $change->storage_path) !== 1
-            || preg_match('/^[0-9a-f]{64}$/', (string) $change->sha256) !== 1) {
+            || preg_match('/^[0-9a-f]{64}$/D', (string) $change->sha256) !== 1) {
             throw new InvalidArgumentException("Refusing the upload of change {$change->id}.");
         }
 

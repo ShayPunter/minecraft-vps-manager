@@ -12,9 +12,11 @@ use App\WorldStorage\Links\FakeLinkFetcher;
 use App\WorldStorage\StorageSettings;
 use App\WorldStorage\TarGz;
 use App\WorldStorage\UnsafeArchive;
+use App\WorldStorage\ZipInspector;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ZipArchive;
 
 /**
  * tar.gz worlds: accepted by every way in (upload, direct S3 upload, import folder, link),
@@ -123,6 +125,83 @@ class TarGzWorldTest extends WorldStorageTestCase
         $this->expectExceptionMessage($message);
 
         TarGz::assertSafe($this->file(self::tarGz($entries)));
+    }
+
+    /** An entry whose header says another size than its data has. */
+    private static function claims(string $entry, string $sizeField): string
+    {
+        $entry = substr_replace($entry, $sizeField, 124, 12);
+        $entry = substr_replace($entry, '        ', 148, 8);
+        $sum = array_sum(array_map(ord(...), str_split(substr($entry, 0, 512))));
+
+        return substr_replace($entry, sprintf('%06o', $sum)."\0 ", 148, 8);
+    }
+
+    public function test_a_tar_that_unpacks_to_too_much_is_refused_from_its_headers(): void
+    {
+        config(['world_storage.unpacked_max_gb' => 20]);
+
+        $base256 = fn (int $bytes): string => "\x80".str_pad(substr(pack('J', $bytes), 0), 11, "\0", STR_PAD_LEFT);
+        $cases = [
+            'one file' => [self::claims(self::entry('world/a'), $base256(20 * 1024 ** 3 + 1))],
+            'a size too big for a number' => [self::claims(self::entry('world/a'), "\x80".str_repeat("\xFF", 11))],
+            'the biggest number there is' => [self::entry('world/a', 'x'), self::claims(self::entry('world/b'), $base256(PHP_INT_MAX))],
+        ];
+
+        foreach ($cases as $name => $entries) {
+            try {
+                TarGz::assertSafe($this->file(self::tarGz($entries)));
+                $this->fail("{$name}: should be refused.");
+            } catch (UnsafeArchive $e) {
+                $this->assertSame('The tar.gz unpacks to more than 20 GB.', $e->getMessage(), $name);
+            }
+        }
+
+        // All entries together count, not each on its own.
+        config(['world_storage.unpacked_max_gb' => 1]);
+        $this->expectExceptionMessage('The tar.gz unpacks to more than 1 GB.');
+        UnsafeArchive::addSize(UnsafeArchive::addSize(0, 600 * 1024 ** 2, 'tar.gz'), 600 * 1024 ** 2, 'tar.gz');
+    }
+
+    public function test_long_metadata_is_refused_before_it_is_read(): void
+    {
+        foreach (['L', 'K', 'x', 'g'] as $type) {
+            $entry = self::claims(self::entry('././@LongLink', '', $type), sprintf('%011o', 1024 ** 2 + 1)."\0");
+
+            try {
+                TarGz::assertSafe($this->file(self::tarGz([$entry, self::entry('a.txt', 'x')])));
+                $this->fail("{$type}: should be refused.");
+            } catch (UnsafeArchive $e) {
+                $this->assertSame('The tar.gz has a file name or header that is far too long.', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_a_zip_that_unpacks_to_too_much_is_refused(): void
+    {
+        config(['world_storage.unpacked_max_gb' => 3]);
+        $path = $this->file('');
+        $zip = new ZipArchive;
+        $zip->open($path, ZipArchive::OVERWRITE);
+        $zip->addFromString('world/a', 'aaaa');
+        $zip->addFromString('world/b', 'bbbb');
+        $zip->setCompressionIndex(0, ZipArchive::CM_STORE);
+        $zip->setCompressionIndex(1, ZipArchive::CM_STORE);
+        $zip->close();
+        $this->assertSame(2, ZipInspector::assertSafe($path));
+
+        // Each entry's own line in the zip's index now says 2 GB.
+        $bytes = (string) file_get_contents($path);
+        $offset = 0;
+
+        while (($offset = strpos($bytes, "PK\x01\x02", $offset)) !== false) {
+            $bytes = substr_replace($bytes, pack('V', 2 * 1024 ** 3), $offset + 24, 4);
+            $offset += 46;
+        }
+
+        $this->expectException(UnsafeArchive::class);
+        $this->expectExceptionMessage('The zip unpacks to more than 3 GB.');
+        ZipInspector::assertSafe($this->file($bytes));
     }
 
     public function test_damaged_or_not_tar_at_all_is_refused(): void

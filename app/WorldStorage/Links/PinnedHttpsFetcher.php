@@ -32,6 +32,7 @@ class PinnedHttpsFetcher implements LinkFetcher
         ?Closure $resolve = null,
         private readonly int $timeoutSeconds = 60,
         private readonly bool $allowPlainLoopback = false,
+        private readonly string $purpose = 'world import',
     ) {
         $this->resolve = $resolve ?? self::systemResolver(...);
     }
@@ -50,7 +51,7 @@ class PinnedHttpsFetcher implements LinkFetcher
                 'http' => [
                     'method' => 'GET',
                     'header' => "Host: {$host}".($port !== null ? ":{$port}" : '')."\r\n"
-                        ."User-Agent: MinecraftVPSManager (world import)\r\n"
+                        ."User-Agent: MinecraftVPSManager ({$this->purpose})\r\n"
                         ."Accept: */*\r\n",
                     'follow_location' => 0,
                     'ignore_errors' => true,

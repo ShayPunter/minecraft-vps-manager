@@ -2,13 +2,17 @@
 
 namespace App\Http\Controllers\Settings;
 
+use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
+use App\Models\User;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -44,15 +48,27 @@ class ProfileController extends Controller
     }
 
     /**
-     * Delete the user's profile.
+     * Delete the user's profile. The last admin stays (#7199): nobody could manage servers, or
+     * make an admin, without the command line.
      */
     public function destroy(ProfileDeleteRequest $request): RedirectResponse
     {
         $user = $request->user();
 
-        Auth::logout();
+        DB::transaction(function () use ($user): void {
+            // Locked, so two admins who leave at the same moment can't both be "not the last".
+            $admins = User::query()->where('role', Role::Admin)->orderBy('id')->lockForUpdate()->pluck('id');
 
-        $user->delete();
+            if ($user->isAdmin() && $admins->count() <= 1) {
+                throw ValidationException::withMessages([
+                    'password' => 'You\'re the only admin. Make someone else an admin first, under Admin → Users.',
+                ]);
+            }
+
+            Auth::logout();
+
+            $user->delete();
+        });
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();

@@ -44,7 +44,7 @@ class MojangPlayers implements PlayerLookup
 
             foreach (is_array($answer) ? $answer : [] as $profile) {
                 if (! is_array($profile) || ! is_string($profile['id'] ?? null) || ! is_string($profile['name'] ?? null)
-                    || preg_match('/^[0-9a-f]{32}$/', $profile['id']) !== 1) {
+                    || preg_match('/^[0-9a-f]{32}$/D', $profile['id']) !== 1) {
                     continue;
                 }
 

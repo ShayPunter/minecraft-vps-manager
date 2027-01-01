@@ -66,6 +66,14 @@ class TcpMinecraftProbeTest extends TestCase
         TcpMinecraftProbe::readPlayers($this->stream($this->response('{"version":{}}')));
     }
 
+    public function test_an_impossible_player_count_is_refused(): void
+    {
+        $this->assertSame(65535, TcpMinecraftProbe::readPlayers($this->stream($this->response('{"players":{"online":65535}}'))));
+        $this->expectException(RuntimeException::class);
+
+        TcpMinecraftProbe::readPlayers($this->stream($this->response('{"players":{"online":65536}}')));
+    }
+
     public function test_a_cut_off_answer_is_refused(): void
     {
         $this->expectException(RuntimeException::class);

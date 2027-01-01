@@ -91,7 +91,7 @@ class LogPuller
     {
         $from = '';
 
-        if (preg_match('/^[A-Za-z0-9=;]+$/', $cursor) === 1) {
+        if (preg_match('/^[A-Za-z0-9=;]+$/D', $cursor) === 1) {
             $from = " --after-cursor '{$cursor}' -n 2000";
         } else {
             $last = ServerRunLog::query()->where('server_run_id', $run->id)->where('source', 'minecraft')->orderByDesc('id')->first();

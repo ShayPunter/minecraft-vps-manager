@@ -20,6 +20,7 @@ class SavedSettings
         'icon_url' => 'icon',
         'idle_minutes' => 'idle time',
         'boot_timeout_minutes' => 'start limit',
+        'max_uptime_hours' => 'maximum uptime',
     ];
 
     /** Read by the next start. (The slug can't change while it runs, #6730.) */

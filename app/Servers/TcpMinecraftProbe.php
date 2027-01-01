@@ -17,6 +17,9 @@ class TcpMinecraftProbe implements MinecraftProbe
     /** Status JSON with a server icon is a few tens of KB; anything this big is not Minecraft. */
     private const MAX_RESPONSE_BYTES = 1_048_576;
 
+    /** More than any server holds: a count above it is not a count. */
+    private const MAX_PLAYERS = 65535;
+
     public function __construct(private readonly float $timeoutSeconds = 2.0) {}
 
     public function acceptsConnections(string $host, int $port): bool
@@ -93,7 +96,7 @@ class TcpMinecraftProbe implements MinecraftProbe
         $status = json_decode($json, true);
         $online = is_array($status) && is_array($status['players'] ?? null) ? ($status['players']['online'] ?? null) : null;
 
-        if (! is_int($online) || $online < 0) {
+        if (! is_int($online) || $online < 0 || $online > self::MAX_PLAYERS) {
             throw new RuntimeException('No player count in the status.');
         }
 

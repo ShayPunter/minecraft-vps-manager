@@ -10,7 +10,7 @@ use App\Minecraft\Packs\LoaderInstall;
  */
 final readonly class ModrinthVersion
 {
-    public const ID_PATTERN = '/^[A-Za-z0-9]{8}$/';
+    public const ID_PATTERN = '/^[A-Za-z0-9]{8}$/D';
 
     public function __construct(
         public string $id,

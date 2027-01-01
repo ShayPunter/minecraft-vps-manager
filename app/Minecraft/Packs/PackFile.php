@@ -19,9 +19,9 @@ final readonly class PackFile
     // The path is only ever data (read with `read -r`, used as "$DIR/$path"), never part of
     // the script, so any printable character works ("qrafty's-capitalized-font-3.5.zip" in
     // a real pack); no control characters or backslashes, and ZipInspector's rules on top.
-    public const PATH_PATTERN = '#^[^\x00-\x1F\x7F\\\\/]+(/[^\x00-\x1F\x7F\\\\/]+)*$#u';
+    public const PATH_PATTERN = '#^[^\x00-\x1F\x7F\\\\/]+(/[^\x00-\x1F\x7F\\\\/]+)*$#uD';
 
-    private const URL_PATTERN = '#^https://([a-z0-9.-]+)/[A-Za-z0-9._~/+%!&=,;:@()-]+$#';
+    private const URL_PATTERN = '#^https://([a-z0-9.-]+)/[A-Za-z0-9._~/+%!&=,;:@()-]+$#D';
 
     public function __construct(
         public string $path,
@@ -36,7 +36,7 @@ final readonly class PackFile
             throw new InvalidArgumentException("Refusing to download {$path} from [{$url}].");
         }
 
-        if (preg_match('/^[0-9a-f]{128}$/', $sha512) !== 1) {
+        if (preg_match('/^[0-9a-f]{128}$/D', $sha512) !== 1) {
             throw new InvalidArgumentException("The SHA-512 for {$path} isn't a valid hash.");
         }
     }

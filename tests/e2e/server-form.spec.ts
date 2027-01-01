@@ -161,7 +161,17 @@ test('the form keeps what was picked and says what it changes by itself', async 
     const applies = page.locator('[data-test="section-applies"]');
     await expect(applies).toContainText('at once');
     await openSection(page, 'machine');
-    await expect(applies).toContainText('Both time limits apply at once');
+    await expect(applies).toContainText('The time limits apply at once');
+    // A maximum uptime is empty until someone sets it (#7837).
+    const maxUptime = page.getByLabel('Stop after a maximum uptime (hours)');
+    await expect(maxUptime).toHaveValue('');
+    await maxUptime.fill('12');
+    await page.locator('[data-test="save-server"]').click();
+    await expect(page.getByText('Saved Kept Choices.')).toBeVisible();
+    // Saving goes back to the list.
+    await page.goto('/admin/servers/kept-choices/edit');
+    await openSection(page, 'machine');
+    await expect(maxUptime).toHaveValue('12');
     const price = page.locator('[data-test="type-price"]');
     await expect(price).toContainText('€11.99/month, including VAT.');
     expect((await price.boundingBox())!.width).toBeLessThan(390);

@@ -671,6 +671,29 @@ function toggleFallback(name: string, on: boolean): void {
         </div>
 
         <div class="grid gap-2">
+            <Label for="max_uptime_hours"
+                >Stop after a maximum uptime (hours)</Label
+            >
+            <Input
+                id="max_uptime_hours"
+                name="max_uptime_hours"
+                type="number"
+                min="1"
+                max="720"
+                :default-value="server?.max_uptime_hours ?? ''"
+                placeholder="No limit"
+                aria-describedby="max-uptime-help"
+                data-test="max-uptime"
+            />
+            <p id="max-uptime-help" class="text-sm text-muted-foreground">
+                It's saved and stopped this long after it came online, also with
+                players on. Admins get an alert an hour before. Leave it empty
+                for no limit.
+            </p>
+            <InputError :message="errors.max_uptime_hours" />
+        </div>
+
+        <div class="grid gap-2">
             <Label for="boot_timeout_minutes"
                 >Give up on a start after (minutes)</Label
             >

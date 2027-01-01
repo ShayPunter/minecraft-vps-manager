@@ -14,9 +14,12 @@ use App\Servers\ServerLauncher;
 use App\Servers\Whitelists;
 use App\Waker\Favicons;
 use App\Waker\WakerReplies;
+use App\WorldStorage\Links\FakeLinkFetcher;
+use App\WorldStorage\Links\LinkDownload;
+use App\WorldStorage\Links\LinkFetcher;
+use App\WorldStorage\WorldStorage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Tests\Concerns\UsesFakeWorldStorage;
 use Tests\TestCase;
@@ -373,6 +376,24 @@ class WakerRepliesTest extends TestCase
         $this->assertSame(1, ServerRun::query()->count());
     }
 
+    /** Serves a picture the way a link import's file is served in tests. */
+    private function iconLink(string $name, string $bytes): string
+    {
+        app(WorldStorage::class)->disk()->put(FakeLinkFetcher::FOLDER.'/'.$name, $bytes);
+
+        return 'https://'.FakeLinkFetcher::HOST.'/'.$name;
+    }
+
+    private static function png(int $width, int $height): string
+    {
+        $image = imagecreatetruecolor($width, $height);
+        imagefill($image, 0, 0, (int) imagecolorallocate($image, 200, 30, 30));
+        ob_start();
+        imagepng($image);
+
+        return (string) ob_get_clean();
+    }
+
     public function test_the_icon_comes_from_the_cache_the_sweep_fills(): void
     {
         if (! Favicons::supported()) {
@@ -380,12 +401,7 @@ class WakerRepliesTest extends TestCase
         }
 
         $server = $this->server();
-        $server->update(['icon_url' => 'https://images.example.com/atm9.png']);
-        $image = imagecreatetruecolor(200, 100);
-        imagefill($image, 0, 0, (int) imagecolorallocate($image, 200, 30, 30));
-        ob_start();
-        imagepng($image);
-        Http::fake(['images.example.com/*' => Http::response((string) ob_get_clean(), 200, ['Content-Type' => 'image/png'])]);
+        $server->update(['icon_url' => $this->iconLink('atm9.png', self::png(200, 100))]);
 
         $this->assertArrayNotHasKey('favicon', $this->replies()->status('atm9.example.com'));
 
@@ -397,8 +413,12 @@ class WakerRepliesTest extends TestCase
         $this->assertSame([64, 64], array_slice((array) getimagesizefromstring($png), 0, 2));
 
         // Cached: the next sweep doesn't fetch again; a new URL is fetched; no URL, no icon.
+        $this->iconLink('atm9.png', 'changed');
         $this->artisan('servers:sweep')->assertSuccessful();
-        Http::assertSentCount(1);
+        $this->assertSame($favicon, $this->replies()->status('atm9.example.com')['favicon']);
+        $server->update(['icon_url' => $this->iconLink('new.png', self::png(64, 64))]);
+        $this->artisan('servers:sweep')->assertSuccessful();
+        $this->assertNotSame($favicon, $this->replies()->status('atm9.example.com')['favicon']);
         $server->update(['icon_url' => null]);
         $this->artisan('servers:sweep')->assertSuccessful();
         $this->assertArrayNotHasKey('favicon', $this->replies()->status('atm9.example.com'));
@@ -407,12 +427,64 @@ class WakerRepliesTest extends TestCase
     public function test_an_icon_that_cant_be_fetched_or_read_is_left_out_and_tried_later(): void
     {
         $server = $this->server();
-        $server->update(['icon_url' => 'https://images.example.com/broken.png']);
-        Http::fake(['images.example.com/*' => Http::response('not an image')]);
 
-        app(Favicons::class)->warm($server);
-        $this->assertNull(app(Favicons::class)->get($server));
-        $this->assertTrue(Cache::has("mvm:waker:favicon:{$server->id}"));
+        foreach ([
+            $this->iconLink('broken.png', 'not an image'),
+            $this->iconLink('big.png', str_repeat('x', 2 * 1024 * 1024 + 1)),
+            $this->iconLink('nolength-big.png', str_repeat('x', 2 * 1024 * 1024 + 1)),
+            'https://'.FakeLinkFetcher::HOST.'/missing.png',
+            'https://elsewhere.invalid/a.png',
+        ] as $url) {
+            $server->update(['icon_url' => $url]);
+            app(Favicons::class)->warm($server);
+            $this->assertNull(app(Favicons::class)->get($server), $url);
+            $this->assertSame(['url' => $url, 'data' => null], Cache::get("mvm:waker:favicon:{$server->id}"));
+        }
+
         $this->assertNull(Favicons::toFavicon('not an image'));
+    }
+
+    public function test_a_picture_with_huge_dimensions_is_refused_from_its_header(): void
+    {
+        if (! Favicons::supported()) {
+            $this->markTestSkipped('GD is not loaded (run with -d extension=gd).');
+        }
+
+        // Only the header says 20000 × 20000: a real one would need over a gigabyte.
+        $huge = substr_replace(self::png(10, 10), pack('NN', 20_000, 20_000), 16, 8);
+        $this->assertSame([20_000, 20_000], array_slice((array) getimagesizefromstring($huge), 0, 2));
+
+        $this->assertNull(Favicons::toFavicon($huge));
+        $this->assertNull(Favicons::toFavicon(self::png(2049, 1)));
+        $this->assertNotNull(Favicons::toFavicon(self::png(2048, 1)));
+    }
+
+    public function test_an_icon_is_noted_as_failed_before_it_is_fetched(): void
+    {
+        $server = $this->server();
+        $url = 'https://images.example.com/a.png';
+        $server->update(['icon_url' => $url]);
+        $key = "mvm:waker:favicon:{$server->id}";
+
+        $links = new class($key) implements LinkFetcher
+        {
+            public mixed $cached = null;
+
+            public function __construct(private readonly string $key) {}
+
+            public function open(string $url): LinkDownload
+            {
+                $this->cached = Cache::get($this->key);
+
+                throw new \RuntimeException('Stopped here.');
+            }
+        };
+
+        if (! Favicons::supported()) {
+            $this->markTestSkipped('GD is not loaded (run with -d extension=gd).');
+        }
+
+        (new Favicons($links))->warm($server);
+        $this->assertSame(['url' => $url, 'data' => null], $links->cached);
     }
 }

@@ -294,6 +294,25 @@ class AdminServerTest extends TestCase
         $this->assertSame(20, $server->bootTimeoutMinutes());
     }
 
+    public function test_the_maximum_uptime_is_optional_and_kept_within_limits(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $server = Server::factory()->create(['slug' => 'atm9']);
+
+        $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['max_uptime_hours' => '12']))->assertRedirect('/admin/servers');
+        $this->assertSame(12, $server->refresh()->max_uptime_hours);
+        $this->actingAs($admin)->get('/admin/servers/atm9/edit')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('server.max_uptime_hours', 12));
+
+        foreach (['0', '721', '1.5', 'soon'] as $bad) {
+            $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['max_uptime_hours' => $bad]))
+                ->assertSessionHasErrors('max_uptime_hours');
+        }
+
+        $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['max_uptime_hours' => '']))->assertRedirect('/admin/servers');
+        $this->assertNull($server->refresh()->max_uptime_hours);
+    }
+
     public function test_a_running_server_cant_be_deleted_until_stopped(): void
     {
         $admin = User::factory()->admin()->create();

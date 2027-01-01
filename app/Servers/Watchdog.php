@@ -10,22 +10,32 @@ use App\Enums\UpdateState;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Waker\Favicons;
+use Closure;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
  * Keeps the bill down without losing a world (#5283).
  *
  *   watch() every minute: moves starting runs on, gives up on runs that never come online,
- *           and stops online servers nobody has played on for the server's idle minutes.
+ *           stops online servers at their maximum uptime (#7837), and those nobody has
+ *           played on for the server's idle minutes.
  *   sweep() every 10 minutes: deletes VPSes with the app's label that no active run knows,
  *           retries failed stops, deletes the app's DNS records no active run owns (#5338),
  *           fixes the waker's records and icons (#5620), checks versions against the saved
  *           worlds (#6553), and alerts once on runs older than
  *           max_run_hours.
+ *
+ * Every step and every run is tried on its own (#7215): an error with one is logged, and the
+ * rest still gets its turn. Both say false when something went wrong, which fails the command
+ * and alerts (SchedulerAlerts).
  */
 class Watchdog
 {
+    /** Unexpected errors in this pass. */
+    private int $errors = 0;
+
     public function __construct(
         private readonly ServerLauncher $launcher,
         private readonly MinecraftProbe $probe,
@@ -38,25 +48,71 @@ class Watchdog
         private readonly LogPuller $logPuller,
     ) {}
 
-    public function watch(): void
+    public function watch(): bool
     {
-        $this->launcher->advanceActive(force: true);
-        $this->abandonSlowStarts();
-        $this->stopIdleServers();
-        $this->logPuller->pullSilent();
+        return $this->steps([
+            'advance starting runs' => function (): void {
+                $this->errors += $this->launcher->advanceActive(force: true);
+            },
+            'give up on slow starts' => $this->abandonSlowStarts(...),
+            'maximum uptime' => $this->stopAtMaxUptime(...),
+            'idle servers' => $this->stopIdleServers(...),
+            'read silent logs' => $this->logPuller->pullSilent(...),
+        ]);
     }
 
-    public function sweep(): void
+    public function sweep(): bool
     {
-        $this->failStuckStops();
-        $this->retryFailedStops();
-        $this->deleteOrphans();
-        $this->deleteOrphanKeys();
-        $this->dns->deleteOrphans();
-        $this->dns->syncParked();
-        $this->warmWakerIcons();
-        $this->worldVersion->checkSaved();
-        $this->alertLongRuns();
+        return $this->steps([
+            'stuck stops' => $this->failStuckStops(...),
+            'failed stops' => $this->retryFailedStops(...),
+            'long runs' => $this->alertLongRuns(...),
+            'orphan VPSes' => $this->deleteOrphans(...),
+            'orphan SSH keys' => $this->deleteOrphanKeys(...),
+            'orphan DNS records' => $this->dns->deleteOrphans(...),
+            'waker DNS records' => fn () => $this->dns->syncParked(),
+            'versions of saved worlds' => $this->worldVersion->checkSaved(...),
+            'waker icons' => $this->warmWakerIcons(...),
+        ]);
+    }
+
+    /**
+     * @param  array<string, Closure(): mixed>  $steps
+     */
+    private function steps(array $steps): bool
+    {
+        $this->errors = 0;
+
+        foreach ($steps as $what => $step) {
+            $this->attempt($what, $step);
+        }
+
+        return $this->errors === 0;
+    }
+
+    /**
+     * @param  Closure(): mixed  $work
+     */
+    private function attempt(string $what, Closure $work): void
+    {
+        try {
+            $work();
+        } catch (Throwable $e) {
+            $this->errors++;
+            Log::error("Watchdog, {$what}: ".$e::class.': '.Str::limit($e->getMessage(), 500));
+        }
+    }
+
+    /**
+     * @param  Closure(ServerRun): mixed  $work
+     * @return Closure(ServerRun): void
+     */
+    private function forEachRun(string $what, Closure $work): Closure
+    {
+        // Returns nothing: a false would end each().
+        return function (ServerRun $run) use ($what, $work): void {
+            $this->attempt("{$what}, run {$run->id}", fn () => $work($run));
+        };
     }
 
     /**
@@ -115,7 +171,7 @@ class Watchdog
             ->whereIn('status', [RunStatus::Provisioning, RunStatus::Booting, RunStatus::Starting])
             ->with('server.currentWorldArchive')
             ->get()
-            ->each(function (ServerRun $run): void {
+            ->each($this->forEachRun('give up on a slow start', function (ServerRun $run): void {
                 $minutes = $run->server->bootTimeoutMinutes($run->update_pack !== null);
                 // No running VPS yet: that part gets minecraft.vps_timeout_minutes, not the
                 // whole start's time (which grows with the world, #54).
@@ -150,7 +206,52 @@ class Watchdog
                 if ($run->update_state !== UpdateState::Failed) {
                     $this->alerter->send("{$run->server->name} didn't start", $error, $run->server->name);
                 }
-            });
+            }));
+    }
+
+    /**
+     * The server's maximum uptime (#7837), counted from when it came online: a normal stop,
+     * whoever is on and whether or not Minecraft answers. Admins hear about it an hour before.
+     */
+    private function stopAtMaxUptime(): void
+    {
+        ServerRun::query()
+            ->active()
+            ->where('status', RunStatus::Online)
+            ->whereHas('server', fn ($query) => $query->whereNotNull('max_uptime_hours'))
+            ->with('server')
+            ->get()
+            ->each($this->forEachRun('maximum uptime', function (ServerRun $run): void {
+                $hours = $run->server->max_uptime_hours;
+                $endsAt = $run->maxUptimeEndsAt($hours);
+
+                if ($endsAt === null) {
+                    return;
+                }
+
+                if ($endsAt->lessThanOrEqualTo(now())) {
+                    $this->launcher->requestStop($run, 'max_uptime');
+
+                    return;
+                }
+
+                // With a limit of one hour the warning would come with the start itself.
+                if ($hours === 1 || $run->max_uptime_alerted_hours === $hours || $endsAt->greaterThan(now()->addHour())) {
+                    return;
+                }
+
+                $run->max_uptime_alerted_hours = $hours;
+                $run->save();
+
+                $minutes = (int) ceil(now()->diffInSeconds($endsAt) / 60);
+
+                $this->alerter->send(
+                    "{$run->server->name} stops in {$minutes} ".($minutes === 1 ? 'minute' : 'minutes'),
+                    "It reaches its maximum uptime of {$hours} hours then. The world is saved and the server stops, also with players on. "
+                    .'To keep it online longer, raise "Stop after a maximum uptime" under Machine on the server page.',
+                    $run->server->name,
+                );
+            }));
     }
 
     private function stopIdleServers(): void
@@ -163,7 +264,7 @@ class Watchdog
             ->whereNotNull('ipv4')
             ->with('server')
             ->get()
-            ->each(function (ServerRun $run) use ($port): void {
+            ->each($this->forEachRun('idle check', function (ServerRun $run) use ($port): void {
                 $players = $this->probe->playersOnline((string) $run->ipv4, $port);
 
                 $run->players_online = $players;
@@ -190,7 +291,7 @@ class Watchdog
                 if ($stopsAt !== null && $stopsAt->lessThanOrEqualTo(now())) {
                     $this->launcher->requestStop($run, 'idle');
                 }
-            });
+            }));
     }
 
     /**
@@ -206,7 +307,7 @@ class Watchdog
             ->get()
             ->filter(fn (ServerRun $run): bool => $run->updated_at !== null
                 && $run->updated_at->lessThanOrEqualTo(now()->subMinutes($run->server->stuckStopMinutes())))
-            ->each(fn (ServerRun $run) => $this->launcher->stopFailed($run, "The stop didn't finish (is the queue worker running?)."));
+            ->each($this->forEachRun('stuck stop', fn (ServerRun $run) => $this->launcher->stopFailed($run, "The stop didn't finish (is the queue worker running?).")));
     }
 
     private function retryFailedStops(): void
@@ -215,7 +316,7 @@ class Watchdog
             ->active()
             ->where('status', RunStatus::StopFailed)
             ->get()
-            ->each(fn (ServerRun $run) => $this->launcher->requestStop($run, $run->stop_reason ?? 'retry'));
+            ->each($this->forEachRun('failed stop', fn (ServerRun $run) => $this->launcher->requestStop($run, $run->stop_reason ?? 'retry')));
     }
 
     private function deleteOrphans(): void
@@ -268,7 +369,7 @@ class Watchdog
             ->where('created_at', '<=', now()->subHours($hours))
             ->with('server')
             ->get()
-            ->each(function (ServerRun $run) use ($hours): void {
+            ->each($this->forEachRun('long run', function (ServerRun $run) use ($hours): void {
                 $run->long_run_alerted_at = now();
                 $run->save();
 
@@ -278,6 +379,6 @@ class Watchdog
                     .'If nobody is playing, stop it in Admin → Servers.',
                     $run->server->name,
                 );
-            });
+            }));
     }
 }
