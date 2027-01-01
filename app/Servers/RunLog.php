@@ -344,7 +344,7 @@ class RunLog
             throw new InvalidArgumentException("Refusing a log shipper for slug [{$server->slug}].");
         }
 
-        if (preg_match('/^[A-Za-z0-9]{32,128}$/', $token) !== 1) {
+        if (preg_match('/^[A-Za-z0-9]{32,128}$/D', $token) !== 1) {
             throw new InvalidArgumentException('Refusing an odd log token.');
         }
 
@@ -356,7 +356,7 @@ class RunLog
             $url = (string) preg_replace('/^http:/', 'https:', $url);
         }
 
-        if (preg_match('/^https?:\/\/[A-Za-z0-9.:\[\]-]+\/runs\/\d+\/log$/', $url) !== 1) {
+        if (preg_match('/^https?:\/\/[A-Za-z0-9.:\[\]-]+\/runs\/\d+\/log$/D', $url) !== 1) {
             throw new InvalidArgumentException('APP_URL must be a plain http(s) address for the log shipper.');
         }
 

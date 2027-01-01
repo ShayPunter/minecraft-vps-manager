@@ -79,13 +79,13 @@ class Server extends Model
     /** @var list<string> */
     protected $hidden = ['share_token', 'share_token_hash'];
 
-    public const SLUG_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/';
+    public const SLUG_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/D';
 
     // One or more DNS labels: "atm9", "mc.atm9" (#5338).
     /** A GB as people read file sizes (worldMinutes()). */
     public const GB = 1_000_000_000;
 
-    public const SUBDOMAIN_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/';
+    public const SUBDOMAIN_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/D';
 
     /**
      * @return HasMany<ServerRun, $this>

@@ -7,7 +7,8 @@ use ZipArchive;
 /**
  * Checks an uploaded world or modpack zip before it goes to storage: every entry has to
  * unpack inside the server folder (no absolute paths, no "..", no drive letters or
- * backslashes) and none may be a symlink, which could point anywhere on the VPS.
+ * backslashes), none may be a symlink, which could point anywhere on the VPS, and together
+ * they have to stay under world_storage.unpacked_max_gb (#7221).
  */
 class ZipInspector
 {
@@ -29,8 +30,11 @@ class ZipInspector
                 throw new UnsafeArchive('The zip is empty.');
             }
 
+            $total = 0;
+
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = $zip->getNameIndex($i);
+                $total = UnsafeArchive::addSize($total, (int) ($zip->statIndex($i)['size'] ?? 0), 'zip');
 
                 if (! is_string($name) || ! self::isSafeName($name)) {
                     throw new UnsafeArchive('The zip has an entry that would unpack outside the server folder ('

@@ -19,22 +19,22 @@ final readonly class StorageSettings
     public const DRIVERS = ['sftp', 'ftp', 's3'];
 
     // Checked on save, and again wherever these end up in a shell script on a VPS.
-    public const HOST_PATTERN = '/^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/';
+    public const HOST_PATTERN = '/^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/D';
 
-    public const USERNAME_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/';
+    public const USERNAME_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/D';
 
-    public const ROOT_PATTERN = '/^\/?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/';
+    public const ROOT_PATTERN = '/^\/?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/D';
 
     // S3: scheme + host (+ port), nothing after it. Bucket names as S3 allows them (no dots
     // at either end), regions like eu-central-1, fsn1 or auto (R2).
-    public const ENDPOINT_PATTERN = '/^https?:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?\/?$/';
+    public const ENDPOINT_PATTERN = '/^https?:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?\/?$/D';
 
     // In production the worlds only go over https (#7198): archives hold player names and IPs.
-    public const HTTPS_ENDPOINT_PATTERN = '/^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?\/?$/';
+    public const HTTPS_ENDPOINT_PATTERN = '/^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?\/?$/D';
 
-    public const BUCKET_PATTERN = '/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/';
+    public const BUCKET_PATTERN = '/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/D';
 
-    public const REGION_PATTERN = '/^[a-z0-9-]{1,40}$/';
+    public const REGION_PATTERN = '/^[a-z0-9-]{1,40}$/D';
 
     public function __construct(
         public string $driver,

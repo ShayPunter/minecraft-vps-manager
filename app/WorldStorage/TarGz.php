@@ -15,6 +15,9 @@ final class TarGz
 {
     private const BLOCK = 512;
 
+    /** A long name or a pax record (#7221): read into memory, and a few hundred bytes in practice. */
+    private const MAX_METADATA_BYTES = 1024 * 1024;
+
     /** The gzip magic bytes, how a .tar.gz starts. */
     public const MAGIC = "\x1f\x8b";
 
@@ -182,6 +185,7 @@ final class TarGz
             $longName = null;
             $paxPath = null;
             $first = true;
+            $total = 0;
 
             while (true) {
                 $header = self::read($gz, self::BLOCK);
@@ -200,6 +204,7 @@ final class TarGz
 
                 $first = false;
                 $size = self::size(substr($header, 124, 12));
+                $total = UnsafeArchive::addSize($total, $size, 'tar.gz');
                 $flag = $header[156];
                 $name = rtrim(substr($header, 0, 100), "\0");
 
@@ -212,6 +217,10 @@ final class TarGz
 
                 // Metadata for the next entry: a GNU long name, a pax record, a global pax header.
                 if (in_array($flag, ['L', 'K', 'x', 'g'], true)) {
+                    if ($size > self::MAX_METADATA_BYTES) {
+                        throw new UnsafeArchive('The tar.gz has a file name or header that is far too long.');
+                    }
+
                     $data = self::read($gz, $padded);
 
                     if ($flag === 'L') {

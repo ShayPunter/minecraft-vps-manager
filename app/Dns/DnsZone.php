@@ -7,9 +7,9 @@ namespace App\Dns;
  */
 final readonly class DnsZone
 {
-    public const DOMAIN_PATTERN = '/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/';
+    public const DOMAIN_PATTERN = '/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/D';
 
-    public const ZONE_ID_PATTERN = '/^[a-f0-9]{32}$/';
+    public const ZONE_ID_PATTERN = '/^[a-f0-9]{32}$/D';
 
     public function __construct(
         public string $domain,

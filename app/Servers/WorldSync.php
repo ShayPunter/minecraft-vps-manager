@@ -46,7 +46,7 @@ class WorldSync
 
     // An archive path: `<slug>/<file>.zip`, as Archives::newPath() makes them, or
     // `<slug>/import/<file>.zip` for an import (#6092, Archives::IMPORT_NAME_PATTERN).
-    public const ARCHIVE_PATH_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/(?:import\/)?[A-Za-z0-9._-]+\.(?:zip|tar\.gz|tgz)$/';
+    public const ARCHIVE_PATH_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*\/(?:import\/)?[A-Za-z0-9._-]+\.(?:zip|tar\.gz|tgz)$/D';
 
     /**
      * The files PrepareServerRun puts on the VPS: the script, and the storage login when a
@@ -714,7 +714,7 @@ class WorldSync
                 throw new InvalidArgumentException("Refusing archive path [{$archive->path}].");
             }
 
-            if ($archive->sha256 !== null && preg_match('/^[0-9a-f]{64}$/', $archive->sha256) !== 1) {
+            if ($archive->sha256 !== null && preg_match('/^[0-9a-f]{64}$/D', $archive->sha256) !== 1) {
                 throw new InvalidArgumentException('The archive has no valid SHA-256.');
             }
 
@@ -1146,7 +1146,7 @@ class WorldSync
 
         [$type] = explode(' ', trim((string) $storage->hostKey));
 
-        if (preg_match('/^[a-z0-9@.-]+$/', $type) !== 1) {
+        if (preg_match('/^[a-z0-9@.-]+$/D', $type) !== 1) {
             throw new InvalidArgumentException('The pinned host key has an unknown type.');
         }
 
@@ -1275,7 +1275,7 @@ class WorldSync
      */
     public static function curlUrl(string $url): string
     {
-        if (preg_match('/^https?:\/\/[^\s"\\\\]+$/', $url) !== 1) {
+        if (preg_match('/^https?:\/\/[^\s"\\\\]+$/D', $url) !== 1) {
             throw new InvalidArgumentException('Refusing a pre-signed link with spaces, quotes or backslashes.');
         }
 

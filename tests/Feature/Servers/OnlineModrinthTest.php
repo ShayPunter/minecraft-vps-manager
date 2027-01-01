@@ -8,11 +8,13 @@ use App\Minecraft\Modrinth\ModrinthException;
 use App\Minecraft\Modrinth\OnlineModrinth;
 use App\Minecraft\Software;
 use App\Minecraft\VersionSource;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
+use Throwable;
 use ZipArchive;
 
 /**
@@ -212,6 +214,8 @@ class OnlineModrinthTest extends TestCase
             $this->file('/root/.ssh/authorized_keys', 'https://cdn.modrinth.com/a/x.jar'),
             $this->file('mods\\a.jar', 'https://cdn.modrinth.com/a/x.jar'),
             $this->file("mods/a\nb.jar", 'https://cdn.modrinth.com/a/x.jar'),
+            $this->file("mods/a.jar\n", 'https://cdn.modrinth.com/a/x.jar'),
+            $this->file('mods/a.jar', "https://cdn.modrinth.com/a/x.jar\n"),
             $this->file('mods/./../a.jar', 'https://cdn.modrinth.com/a/x.jar'),
             $this->file('mods/a.jar', 'https://evil.example/x.jar'),
             $this->file('mods/a.jar', 'http://cdn.modrinth.com/x.jar'),
@@ -225,6 +229,57 @@ class OnlineModrinthTest extends TestCase
             } catch (ModrinthException $e) {
                 $this->assertTrue($e->permanent);
                 $this->assertStringStartsWith("The pack can't be installed:", $e->getMessage());
+            }
+        }
+    }
+
+    public function test_a_pack_or_an_index_over_the_size_limit_is_refused(): void
+    {
+        $bytes = $this->buildMrpack(['padding' => str_repeat('x', OnlineModrinth::MAX_INDEX_BYTES)]);
+        $this->assertLessThan(100_000, strlen($bytes), 'Small to download.');
+
+        try {
+            OnlineModrinth::readIndex($this->mrpack);
+            $this->fail('The index should be refused.');
+        } catch (ModrinthException $e) {
+            $this->assertTrue($e->permanent);
+            $this->assertSame("The .mrpack's modrinth.index.json is over 10 MB, more than this app reads.", $e->getMessage());
+        }
+
+        // What curl would report, and how Guzzle and Laravel pass on what's thrown there.
+        $sizes = [];
+        Http::fake(function (Request $request, array $options) use (&$sizes) {
+            if (str_starts_with($request->url(), 'https://cdn.modrinth.com/')) {
+                try {
+                    ($options['progress'])($sizes[0], $sizes[1], 0, 0);
+                } catch (Throwable $e) {
+                    throw new ConnectionException('An error was encountered during the progress event', previous: $e);
+                }
+
+                return Http::response('not the pack');
+            }
+
+            return Http::response([
+                'id' => 'Vv1Vv1Vv', 'project_id' => 'Pp1Pp1Pp', 'name' => 'Test Pack', 'version_number' => '1.0.0',
+                'game_versions' => ['1.21.11'], 'loaders' => ['fabric'], 'version_type' => 'release',
+                'files' => [['url' => 'https://cdn.modrinth.com/data/x/pack.mrpack', 'primary' => true, 'hashes' => ['sha512' => str_repeat('1', 128)], 'size' => 1]],
+            ]);
+        });
+
+        $max = OnlineModrinth::MAX_MRPACK_BYTES;
+        $tooBig = 'The .mrpack is over 512 MB, more than this app reads.';
+
+        foreach ([
+            [[$max, $max], "The downloaded .mrpack doesn't match the SHA-512 Modrinth lists.", false],
+            [[$max + 1, 0], $tooBig, true],
+            [[0, $max + 1], $tooBig, true],
+        ] as [$sizes, $message, $permanent]) {
+            try {
+                $this->client()->plan('Vv1Vv1Vv', 'Test Pack');
+                $this->fail('Should be refused.');
+            } catch (ModrinthException $e) {
+                $this->assertSame($message, $e->getMessage());
+                $this->assertSame($permanent, $e->permanent);
             }
         }
     }

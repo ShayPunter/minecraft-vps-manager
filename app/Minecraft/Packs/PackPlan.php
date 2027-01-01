@@ -24,7 +24,7 @@ use InvalidArgumentException;
 final readonly class PackPlan
 {
     // An https URL a shell may see single-quoted: no quotes, spaces, backslashes or `$`.
-    public const URL_PATTERN = '#^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~:/?\#@!&+,;=%()*-]*)?$#';
+    public const URL_PATTERN = '#^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~:/?\#@!&+,;=%()*-]*)?$#D';
 
     public const SHA256_PATTERN = '/^[0-9a-f]{64}$/D';
 
@@ -41,7 +41,7 @@ final readonly class PackPlan
         public ?LoaderInstall $loader = null,
         public ?string $packSha256 = null,
     ) {
-        if (preg_match('/^[A-Za-z0-9 .,()+_:\/-]{1,120}$/', $description) !== 1) {
+        if (preg_match('/^[A-Za-z0-9 .,()+_:\/-]{1,120}$/D', $description) !== 1) {
             throw new InvalidArgumentException('Refusing the pack description.');
         }
 
