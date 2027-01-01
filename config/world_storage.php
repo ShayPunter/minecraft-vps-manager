@@ -38,6 +38,8 @@ return [
 
     // A local folder in place of the storage server (always in the testing and e2e environments).
     'fake' => (bool) env('WORLD_STORAGE_FAKE', false),
+    // The e2e environment only: use the settings above after all, for world-s3-upload.spec.
+    'real_in_e2e' => (bool) env('MVM_E2E_REAL_STORAGE', false),
     'fake_root' => env('WORLD_STORAGE_FAKE_ROOT') ?: storage_path('app/private/world-storage-fake'),
 
     // How many archives each server keeps (the current one is always among them).

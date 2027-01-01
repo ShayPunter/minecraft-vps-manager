@@ -12,8 +12,7 @@ export const test = base.extend<{ consoleErrors: string[] }>({
                 }
             });
             page.on('pageerror', (err) => errors.push(err.message));
-            // What the full Content-Security-Policy would block (#7185): browsers don't log a
-            // report-only policy as an error.
+            // What the page's Content-Security-Policy blocked (#7185), and where.
             await page.addInitScript(() =>
                 document.addEventListener('securitypolicyviolation', (event) =>
                     console.error(

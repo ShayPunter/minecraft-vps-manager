@@ -16,7 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * - frame-ancestors 'none': nothing frames this app, its own pages included. No
  *   X-Frame-Options here: nginx already sends SAMEORIGIN and frame-ancestors wins over it.
- * - The full policy (#7185) is report-only for now: browsers log what it would block. Scripts
+ * - HTML pages carry the full policy (#7185), everything else the short one. Scripts
  *   need the page's own nonce, which Vite's tags and the layout's inline script carry.
  *   Style attributes and icons on any https address (Modrinth's, a server's own) stay allowed.
  * - A page that sets its own Referrer-Policy keeps it (the share page sends no-referrer, so
@@ -50,7 +50,7 @@ class SecurityHeaders
         if (str_starts_with((string) $response->headers->get('Content-Type'), 'text/html') && ! Vite::isRunningHot()) {
             /** @var list<string> $connectTo */
             $connectTo = $request->attributes->get(self::CONNECT_TO, []);
-            $response->headers->set('Content-Security-Policy-Report-Only', self::fullPolicy($nonce, $connectTo));
+            $response->headers->set('Content-Security-Policy', self::fullPolicy($nonce, $connectTo));
         }
 
         $response->headers->set('X-Content-Type-Options', 'nosniff');

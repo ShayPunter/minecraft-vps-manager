@@ -10,8 +10,10 @@ use App\Models\WorldArchive;
 use App\Models\WorldStorageSetting;
 use App\WorldStorage\DirectUploads;
 use App\WorldStorage\S3Transfers;
+use App\WorldStorage\WorldStorage;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Direct uploads to an S3 bucket (#6093): the browser PUTs the parts to pre-signed links and
@@ -219,6 +221,43 @@ class DirectUploadTest extends WorldStorageTestCase
 
         $this->actingAs($player)->postJson('/admin/servers/atm9/world/direct', ['name' => 'w.zip', 'size' => 10])->assertNotFound();
         $this->actingAs($player)->post('/admin/servers/atm9/world/direct/complete', ['token' => $started['token'], 'etags' => [1 => '"a"']])->assertNotFound();
+    }
+
+    /**
+     * @return array<string, array{string|null, bool, string}>
+     */
+    public static function buckets(): array
+    {
+        return [
+            'the bucket in the path' => ['https://s3.example.com', true, 'https://s3.example.com'],
+            'the bucket in the host name' => ['https://s3.example.com', false, 'https://mvm-worlds.s3.example.com'],
+            'a port, in the path' => ['https://s3.example.com:9443', true, 'https://s3.example.com:9443'],
+            'a port, in the host name' => ['https://s3.example.com:9443', false, 'https://mvm-worlds.s3.example.com:9443'],
+            'AWS without an endpoint' => [null, false, 'https://mvm-worlds.s3.eu-central-1.amazonaws.com'],
+        ];
+    }
+
+    #[DataProvider('buckets')]
+    public function test_the_pages_policy_names_the_address_the_part_links_go_to(?string $endpoint, bool $pathStyle, string $origin): void
+    {
+        // Real signing (#7185), which asks nobody: the fake links all go to one made-up host.
+        $storage = new WorldStorage(fake: false, fakeRoot: '');
+        $this->app->instance(WorldStorage::class, $storage);
+        $this->saveSettings(['driver' => 's3', 'bucket' => 'mvm-worlds', 'endpoint' => $endpoint, 'region' => 'eu-central-1', 'path_style' => $pathStyle, 'host_key' => null]);
+
+        $links = $this->app->make(S3Transfers::class)->partUrls($storage->settings(), 'vanilla/world.zip', 'upload-1', 900, 2);
+
+        $this->assertSame($origin, $this->app->make(DirectUploads::class)->origin());
+        $this->assertCount(2, $links);
+
+        foreach ($links as $link) {
+            $this->assertStringStartsWith($origin.'/', $link);
+        }
+
+        $server = Server::factory()->create();
+        $policy = (string) $this->actingAs(User::factory()->admin()->create())
+            ->get("/admin/servers/{$server->slug}/edit")->assertOk()->headers->get('Content-Security-Policy');
+        $this->assertStringContainsString("connect-src 'self' {$origin};", $policy);
     }
 
     public function test_the_pages_offer_it_only_for_s3_and_show_the_cors_rule(): void
