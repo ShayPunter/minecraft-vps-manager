@@ -202,6 +202,10 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   where alerts go. `App\Support\Heartbeat` keeps the
   beats in the cache as ISO strings; `servers:sweep` also queues a `QueueHeartbeat`. FAIL =
   exit 1, WARN doesn't fail. Never prints a secret (tested). The Forge setup steps are in the README.
+- Security log (#7207, `App\Support\SecurityLog`): logins, wrong tries, password, 2FA and address changes, and what admins do with
+  accounts and servers, in `storage/logs/security-<day>.log` for 14 days (it has IP addresses). Only ids: never a name, an email
+  address, a link, a file path or anything typed. Many wrong tries (10 an hour for an account, 50 on the site) and every new
+  admin send an alert. A new admin action gets a line here. `SecurityLogTest`.
 - Security headers (#5533, `App\Http\Middleware\SecurityHeaders`, appended globally): HSTS
   one year (no includeSubDomains/preload), CSP `base-uri 'self'; object-src 'none';
   frame-ancestors 'none'`, nosniff, Permissions-Policy, and Referrer-Policy strict-origin-when-cross-origin

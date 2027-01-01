@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use App\Models\EmailChange;
 use App\Models\User;
+use App\Support\SecurityLog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -21,6 +22,10 @@ class EmailChangeController extends Controller
         $user = $request->user();
 
         $confirmed = EmailChange::findUsable($user, $token)?->confirm() ?? false;
+
+        if ($confirmed) {
+            SecurityLog::write('email.changed', ['account' => $user->id]);
+        }
 
         Inertia::flash('toast', $confirmed
             ? ['type' => 'success', 'message' => 'Your new email address is in use now. Log in with it from now on.']

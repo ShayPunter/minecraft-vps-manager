@@ -10,6 +10,7 @@ use App\Models\ServerRunLog;
 use App\Servers\LogPuller;
 use App\Servers\RunLog;
 use App\Servers\ServerPresenter;
+use App\Support\SecurityLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -100,6 +101,7 @@ class ServerLogController extends Controller
     public function download(Request $request, Server $server): StreamedResponse
     {
         $run = $this->pickRun($request, $server, null) ?? abort(404);
+        SecurityLog::write('server.log-download', ['server' => $server->id, 'run' => $run->id]);
 
         return response()->streamDownload(function () use ($run): void {
             ServerRunLog::query()

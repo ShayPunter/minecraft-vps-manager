@@ -73,6 +73,15 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // Logins and admin actions (#7207, App\Support\SecurityLog). Holds IP addresses, so it
+        // is kept as long as the server logs, whatever LOG_DAILY_DAYS and LOG_LEVEL say.
+        'security' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/security.log'),
+            'level' => 'info',
+            'max_files' => 14,
+        ],
+
         'monthly' => [
             'driver' => 'monthly',
             'path' => storage_path('logs/laravel.log'),

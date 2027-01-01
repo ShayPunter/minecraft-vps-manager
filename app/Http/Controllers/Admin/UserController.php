@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\PasswordLink;
 use App\Models\User;
+use App\Support\SecurityLog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -73,6 +74,12 @@ class UserController extends Controller
         $user->email_verified_at = now();
         $user->save();
 
+        SecurityLog::write('user.created', ['account' => $user->id, 'new_role' => $user->role->value]);
+
+        if ($user->isAdmin()) {
+            SecurityLog::newAdmin($user);
+        }
+
         Inertia::flash('toast', ['type' => 'success', 'message' => "Created {$user->name}."]);
 
         return $this->withNewLink($user);
@@ -101,10 +108,22 @@ class UserController extends Controller
         /** @var array{name: string, email: string, role: string} $data */
         $data = $request->validated();
 
+        $before = $user->role;
         $user->name = $data['name'];
         $user->email = $data['email'];
         $user->role = Role::from($data['role']);
         $user->save();
+
+        SecurityLog::write('user.changed', [
+            'account' => $user->id,
+            'old_role' => $before->value,
+            'new_role' => $user->role->value,
+            'new_email' => $user->wasChanged('email'),
+        ]);
+
+        if (SecurityLog::becameAdmin($before, $user)) {
+            SecurityLog::newAdmin($user);
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => "Saved {$user->name}."]);
 
@@ -117,6 +136,7 @@ class UserController extends Controller
     public function passwordLink(User $user): RedirectResponse
     {
         Gate::authorize('makePasswordLink', $user);
+        SecurityLog::write('user.password-link', ['account' => $user->id]);
 
         return $this->withNewLink($user);
     }
@@ -127,6 +147,7 @@ class UserController extends Controller
 
         $name = $user->name;
         $user->delete();
+        SecurityLog::write('user.deleted', ['account' => $user->id]);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => "Deleted {$name}."]);
 

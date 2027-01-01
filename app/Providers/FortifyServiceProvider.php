@@ -9,6 +9,7 @@ use App\Http\Responses\NeutralPasswordResetLinkResponse;
 use App\Http\Responses\NeutralPasswordResetResponse;
 use App\Http\TooManyTries;
 use App\Support\PasswordHint;
+use App\Support\SecurityLog;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -100,7 +101,11 @@ class FortifyServiceProvider extends ServiceProvider
                 // enough of them that a stranger can't easily keep the owner out.
                 Limit::perHour(TooManyTries::LOGIN_PER_HOUR)->by('account:'.$account)
                     ->after(fn (Response $response): bool => TooManyTries::wasRefused($response))
-                    ->response(fn () => back(303)->withErrors([Fortify::username() => TooManyTries::ACCOUNT_MESSAGE])),
+                    ->response(function () {
+                        SecurityLog::write('login.too-many-tries');
+
+                        return back(303)->withErrors([Fortify::username() => TooManyTries::ACCOUNT_MESSAGE]);
+                    }),
             ];
         });
     }

@@ -27,6 +27,7 @@ use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
 use App\Servers\SshRemoteShell;
 use App\Servers\TcpMinecraftProbe;
+use App\Support\SecurityLog;
 use App\Waker\Favicons;
 use App\WorldStorage\Links\FakeLinkFetcher;
 use App\WorldStorage\Links\LinkFetcher;
@@ -146,6 +147,7 @@ class AppServiceProvider extends ServiceProvider
             ->by($request->user()?->id !== null ? 'user:'.$request->user()->id : 'ip:'.$request->ip()));
 
         TooManyTries::register();
+        SecurityLog::register();
 
         // A run's log shipper posts every 2 seconds, or back to back while it catches up on a
         // big modpack's boot (up to 120 × 250 lines a minute; Shay, Nov 29). Counted per run **and**

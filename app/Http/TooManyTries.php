@@ -2,6 +2,7 @@
 
 namespace App\Http;
 
+use App\Support\SecurityLog;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
@@ -55,6 +56,8 @@ class TooManyTries
         'password-confirm' => 6,
     ];
 
+    private const LOGIN = ['login.store', 'two-factor.login.store'];
+
     /** Called with fetch(): like their own refusals, a 200 with `error`. */
     private const FETCHED = ['admin.servers.files.*', 'admin.servers.version.mods'];
 
@@ -99,6 +102,10 @@ class TooManyTries
      */
     public static function render(ThrottleRequestsException $e, Request $request): ?Response
     {
+        if ($request->routeIs(...self::LOGIN)) {
+            SecurityLog::write('login.too-many-tries');
+        }
+
         if ($request->routeIs(...self::FETCHED) && ! $request->header('X-Inertia')) {
             return response()->json(['error' => self::MESSAGE], 200, $e->getHeaders());
         }

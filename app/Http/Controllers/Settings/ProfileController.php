@@ -8,6 +8,7 @@ use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
 use App\Models\EmailChange;
 use App\Models\User;
+use App\Support\SecurityLog;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -42,6 +43,7 @@ class ProfileController extends Controller
 
         // The address only changes once its link is opened (#7179).
         if ($request->changesEmail()) {
+            SecurityLog::write('email.change-asked', ['account' => $user->id]);
             EmailChange::request($user, $request->validated('email'));
             Inertia::flash('toast', ['type' => 'success', 'message' => "Now open the link we're sending to {$request->validated('email')}."]);
         } else {
@@ -69,6 +71,7 @@ class ProfileController extends Controller
                 ]);
             }
 
+            SecurityLog::write('user.deleted', ['account' => $user->id]);
             Auth::logout();
 
             $user->delete();

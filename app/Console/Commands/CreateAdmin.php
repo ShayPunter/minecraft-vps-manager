@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\Role;
 use App\Models\User;
+use App\Support\SecurityLog;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -59,8 +60,14 @@ class CreateAdmin extends Command
                 return $this->nothingChanged();
             }
 
+            $before = $existing->role;
             $existing->role = Role::Admin;
             $existing->save();
+
+            if (SecurityLog::becameAdmin($before, $existing)) {
+                SecurityLog::write('user.made-admin', ['account' => $existing->id]);
+                SecurityLog::newAdmin($existing);
+            }
 
             return $this->reportSuccess($existing->id, 'Promoted');
         }
@@ -106,6 +113,9 @@ class CreateAdmin extends Command
         $user->role = Role::Admin;
         $user->email_verified_at = now();
         $user->save();
+
+        SecurityLog::write('user.created', ['account' => $user->id, 'new_role' => $user->role->value]);
+        SecurityLog::newAdmin($user);
 
         if ($generated) {
             $this->components->warn('Generated password (shown once, change it under Settings → Security):');

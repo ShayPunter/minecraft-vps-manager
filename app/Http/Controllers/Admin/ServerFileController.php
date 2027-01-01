@@ -10,6 +10,7 @@ use App\Servers\FileConflict;
 use App\Servers\FileManager;
 use App\Servers\FileRefused;
 use App\Servers\LiveFiles;
+use App\Support\SecurityLog;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -65,6 +66,8 @@ class ServerFileController extends Controller
                 'Content-Type' => 'application/octet-stream',
                 'Cache-Control' => 'no-store, private',
             ])->deleteFileAfterSend();
+            // Without the path: a player's own files have their id in the name.
+            SecurityLog::write('server.file-download', ['server' => $server->id]);
 
             return [];
         });
