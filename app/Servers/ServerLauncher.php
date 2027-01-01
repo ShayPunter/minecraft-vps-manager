@@ -100,6 +100,9 @@ class ServerLauncher
 
         try {
             $run = Cache::lock('mvm:start', 15)->block(5, fn (): ServerRun => DB::transaction(function () use ($server, $user, $ip, $byJoin, $maintenance): ServerRun {
+                // As it is now: an admin may have deleted it since the page was opened (#7196).
+                $current = Server::query()->find($server->id) ?? throw StartRefused::deleted($server->name);
+
                 if ($server->activeRun()->exists()) {
                     throw StartRefused::alreadyRunning($server->name);
                 }
@@ -130,13 +133,11 @@ class ServerLauncher
                 $run->status = RunStatus::Provisioning;
 
                 // The queued update (#6115) as it is now: queueing another one doesn't change this run.
-                $queued = Server::query()->find($server->id);
-
-                if ($queued?->updating_to !== null) {
-                    $run->update_to = $queued->updating_to;
-                    $run->update_software = $queued->updating_software;
-                    $run->update_pack = $queued->updating_pack;
-                    $run->update_java_version = $queued->update_java_version;
+                if ($current->updating_to !== null) {
+                    $run->update_to = $current->updating_to;
+                    $run->update_software = $current->updating_software;
+                    $run->update_pack = $current->updating_pack;
+                    $run->update_java_version = $current->update_java_version;
                     $run->update_state = UpdateState::Waiting;
                 }
 

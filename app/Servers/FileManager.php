@@ -459,11 +459,21 @@ class FileManager
     }
 
     /**
-     * The server is being deleted: its waiting uploads go from world storage too.
+     * None of its waiting changes count any more: their uploads go from world storage too.
      */
     public function forget(Server $server): void
     {
-        $this->drop($this->changes($server), fn (): bool => true);
+        $this->dropChanges($this->changes($server));
+    }
+
+    /**
+     * forget() for a server that was just deleted, with the changes() it had.
+     *
+     * @param  list<ServerFileChange>  $changes
+     */
+    public function dropChanges(array $changes): void
+    {
+        $this->drop($changes, fn (): bool => true);
     }
 
     /**

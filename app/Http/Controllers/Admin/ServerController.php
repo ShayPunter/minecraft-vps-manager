@@ -353,12 +353,10 @@ class ServerController extends Controller
 
         $name = $server->name;
         $message = "Deleted {$name}.";
-        $kept = $server->worldArchives()->orderByDesc('id')->get()->toBase();
         $untilAsked = true;
 
         if ($request->boolean('delete_archives') && $server->worldArchives()->exists()) {
-            $kept = $worlds->worthKeeping($server);
-            $failed = $archives->deleteAllBut($server, array_values($kept->pluck('id')->all()));
+            $failed = $archives->deleteAllBut($server, array_values($worlds->worthKeeping($server)->pluck('id')->all()));
 
             if ($failed !== []) {
                 Inertia::flash('toast', ['type' => 'error', 'message' => "{$name} wasn't deleted: ".count($failed).' saved world(s) couldn\'t be removed from storage. Try again, or delete the server without them.']);
@@ -368,13 +366,37 @@ class ServerController extends Controller
 
             $untilAsked = false;
             $message = "Deleted {$name}. Its newest world stays in Admin → World storage for ".DeletedWorlds::days().' days.';
-        } elseif ($kept->isNotEmpty()) {
+        } elseif ($server->worldArchives()->exists()) {
             $message = "Deleted {$name}. Its saved worlds stay in Admin → World storage until you delete them there.";
         }
 
+        // The last check and the delete under the lock every start takes (#7196), so none can
+        // begin in between. Every save still listed is kept, one made since the check above too.
+        try {
+            $changes = Cache::lock('mvm:start', 15)->block(5, function () use ($server, $worlds, $files, $untilAsked): ?array {
+                if ($server->refresh()->activeRun()->exists()) {
+                    return null;
+                }
+
+                $changes = $files->changes($server);
+                $worlds->deleteServer($server, $server->worldArchives()->orderByDesc('id')->get()->toBase(), $untilAsked);
+
+                return $changes;
+            });
+        } catch (LockTimeoutException) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => "{$name} wasn't deleted: another server is being started right now. Try again in a moment."]);
+
+            return back();
+        }
+
+        if ($changes === null) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => "Stop {$name} before deleting it."]);
+
+            return back();
+        }
+
         Log::info('Server deleted', ['server' => $server->slug, 'archives_deleted' => $request->boolean('delete_archives'), 'by' => $request->user()?->id]);
-        $files->forget($server);
-        $worlds->deleteServer($server, $kept, $untilAsked);
+        $files->dropChanges($changes);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 

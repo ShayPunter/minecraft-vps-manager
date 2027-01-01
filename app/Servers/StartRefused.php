@@ -15,6 +15,11 @@ class StartRefused extends RuntimeException
         return new self("{$name} is already running or starting.");
     }
 
+    public static function deleted(string $name): self
+    {
+        return new self("{$name} was just deleted, so it can't be started.");
+    }
+
     public static function capReached(int $cap): self
     {
         return new self("{$cap} servers are already running, the most allowed at once. Try again when one has stopped.");
