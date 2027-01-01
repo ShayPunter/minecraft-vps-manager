@@ -60,3 +60,18 @@ test('Back shows no page from before logging out', async ({ page }) => {
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByText('leaver@example.com')).toHaveCount(0);
 });
+
+// Card 7185: the check in fixtures.ts only says something when the browser reports a break.
+test('the browser reports what the full policy would block', async ({
+    page,
+    consoleErrors,
+}) => {
+    await page.goto('/login');
+    await page.evaluate(() => {
+        const script = document.createElement('script');
+        script.textContent = 'window.ranWithoutNonce = true';
+        document.head.append(script);
+    });
+    await expect.poll(() => consoleErrors.join()).toContain('script-src');
+    consoleErrors.length = 0;
+});

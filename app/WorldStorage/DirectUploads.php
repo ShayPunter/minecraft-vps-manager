@@ -53,6 +53,26 @@ class DirectUploads
     }
 
     /**
+     * Where the browser sends the parts, such as https://worlds.s3.eu-central-1.amazonaws.com.
+     * Null without S3 storage, or with settings no link can be made from.
+     */
+    public function origin(): ?string
+    {
+        if (! $this->available()) {
+            return null;
+        }
+
+        try {
+            // The links decide it: the bucket is in the host name or in the path. Signing one asks nobody.
+            $url = parse_url($this->s3->downloadUrl($this->storage->settings(), 'origin', 60));
+        } catch (Throwable) {
+            return null;
+        }
+
+        return ($url['scheme'] ?? 'https').'://'.($url['host'] ?? '').(isset($url['port']) ? ':'.$url['port'] : '');
+    }
+
+    /**
      * The bucket CORS rule the browser needs: PUT from the app's origin, with ETag readable.
      *
      * @return list<array<string, mixed>>

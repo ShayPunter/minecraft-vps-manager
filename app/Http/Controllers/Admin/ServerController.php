@@ -6,6 +6,7 @@ use App\Dns\Dns;
 use App\Enums\Visibility;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\ServerStopController;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Requests\Admin\ServerRequest;
 use App\Minecraft\Software;
 use App\Minecraft\VersionSource;
@@ -38,6 +39,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Throwable;
 
 /**
@@ -83,8 +85,21 @@ class ServerController extends Controller
         return to_route('admin.servers.index');
     }
 
-    public function edit(Request $request, Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct, LinkImports $links, VersionUpdates $updates, PackUpdates $packs, ServerLauncher $launcher): Response
+    public function edit(Request $request, Server $server, ServerCatalog $catalog, WorldStorage $storage, Archives $archives, DirectUploads $direct, LinkImports $links, VersionUpdates $updates, PackUpdates $packs, ServerLauncher $launcher): Response|SymfonyResponse
     {
+        // The page's security policy names the bucket the browser uploads to (#7185), and a policy
+        // is only read with a whole page. So that's how this page opens, except from itself: a
+        // save comes back to it with text still open in the file manager.
+        if (($bucket = $direct->origin()) !== null) {
+            if ($request->hasHeader('X-Inertia') && ! $this->isFromAnEditPage($request)) {
+                $request->session()->reflash();
+
+                return Inertia::location($request->fullUrl());
+            }
+
+            $request->attributes->set(SecurityHeaders::CONNECT_TO, [$bucket]);
+        }
+
         // While an update runs the page polls (#6115): move the run on, like the dashboard does.
         // (Only a partial reload: opening the page never waits on it.)
         if ($request->hasHeader('X-Inertia-Partial-Data')) {
@@ -259,6 +274,13 @@ class ServerController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'New link made. The old one no longer works.']);
 
         return back();
+    }
+
+    private function isFromAnEditPage(Request $request): bool
+    {
+        $path = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH);
+
+        return is_string($path) && preg_match('#^/admin/servers/[^/]+/edit$#', $path) === 1;
     }
 
     /** Why no server can start yet (#5288, #6749): shown before anyone presses Start. */

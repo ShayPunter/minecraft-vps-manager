@@ -5,8 +5,12 @@ namespace Tests\Feature;
 use App\Http\Middleware\SecurityHeaders;
 use App\Models\Server;
 use App\Models\User;
+use App\Models\WorldStorageSetting;
+use App\WorldStorage\S3Transfers;
+use App\WorldStorage\WorldStorage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Inertia\Inertia;
 use Tests\Concerns\UsesFakeWorldStorage;
 use Tests\TestCase;
 
@@ -51,6 +55,81 @@ class SecurityHeadersTest extends TestCase
     {
         $this->assertHeaders($this->actingAs(User::factory()->admin()->create())->get('/dashboard')->assertOk());
         $this->assertHeaders($this->get('/admin/servers')->assertOk());
+    }
+
+    public function test_scripts_need_the_pages_own_nonce(): void
+    {
+        $first = $this->get('/login')->assertOk();
+        $second = $this->get('/login')->assertOk();
+
+        $this->assertNotSame($this->nonceOf($first), $this->nonceOf($second));
+
+        // Every script that runs carries it. The page's data is JSON, which a browser never runs.
+        preg_match_all('/<script\b[^>]*>/', (string) $second->getContent(), $scripts);
+        $running = array_filter($scripts[0], fn (string $tag): bool => ! str_contains($tag, 'application/json'));
+        $this->assertNotEmpty($running);
+
+        foreach ($running as $tag) {
+            $this->assertStringContainsString('nonce="'.$this->nonceOf($second).'"', $tag);
+        }
+    }
+
+    public function test_error_pages_have_the_policy_and_other_answers_do_not(): void
+    {
+        $this->nonceOf($this->get('/no-such-page')->assertNotFound());
+        $this->get('/version')->assertOk()->assertHeaderMissing('Content-Security-Policy-Report-Only');
+    }
+
+    public function test_only_the_edit_page_may_send_to_the_bucket(): void
+    {
+        $server = Server::factory()->create();
+        $edit = "/admin/servers/{$server->slug}/edit";
+        $this->actingAs(User::factory()->admin()->create());
+
+        $this->assertSame("connect-src 'self'", $this->connectSrc($this->get($edit)->assertOk()));
+
+        $this->saveS3();
+
+        $this->assertSame("connect-src 'self' https://".S3Transfers::FAKE_HOST, $this->connectSrc($this->get($edit)->assertOk()));
+        $this->assertSame("connect-src 'self'", $this->connectSrc($this->get('/admin/servers')->assertOk()));
+    }
+
+    public function test_the_edit_page_opens_as_a_whole_page_with_s3_storage(): void
+    {
+        $server = Server::factory()->create();
+        $edit = "/admin/servers/{$server->slug}/edit";
+        $this->actingAs(User::factory()->admin()->create())->get('/admin/servers');
+        $inertia = ['X-Inertia' => 'true', 'X-Inertia-Version' => (string) Inertia::getVersion()];
+
+        $this->get($edit, [...$inertia, 'Referer' => url('/admin/servers')])->assertOk();
+
+        $this->saveS3();
+
+        $this->get($edit, [...$inertia, 'Referer' => url('/admin/servers')])
+            ->assertStatus(409)->assertHeader('X-Inertia-Location', url($edit));
+        // A save that comes back to it, with text still open in the file manager.
+        $this->get($edit, [...$inertia, 'Referer' => url($edit)])->assertOk();
+    }
+
+    private function saveS3(): void
+    {
+        $row = WorldStorageSetting::query()->sole();
+        $row->forceFill(['driver' => 's3', 'host' => 's3.example.com', 'port' => 443, 'bucket' => 'worlds', 'host_key' => null, 'endpoint' => 'https://s3.example.com', 'region' => 'eu-central-1'])->save();
+        $this->app->forgetInstance(WorldStorage::class);
+    }
+
+    private function nonceOf(TestResponse $response): string
+    {
+        $this->assertSame(1, preg_match("/script-src 'self' 'nonce-([A-Za-z0-9]{40})';/", (string) $response->headers->get('Content-Security-Policy-Report-Only'), $match));
+
+        return $match[1];
+    }
+
+    private function connectSrc(TestResponse $response): string
+    {
+        preg_match('/connect-src [^;]+/', (string) $response->headers->get('Content-Security-Policy-Report-Only'), $match);
+
+        return $match[0] ?? '';
     }
 
     public function test_the_share_page_keeps_its_own_referrer_policy(): void
