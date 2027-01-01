@@ -33,6 +33,36 @@ const appEnv = {
     MVM_BROWSER_UPLOAD_MAX_MB: '1',
 };
 
+// A real upload to an S3 test server, which is another origin (#7185): its own copy of the app
+// with that storage. Only where the test server runs (CI, see ci.yml).
+const s3Endpoint = process.env.MVM_S3_TEST_ENDPOINT;
+const s3Port = port + 1;
+const s3BaseURL = `http://127.0.0.1:${s3Port}`;
+const s3Folder = join(tmpdir(), 'mvm-e2e-s3');
+const s3Env = {
+    ...appEnv,
+    E2E_PORT: String(s3Port),
+    APP_URL: s3BaseURL,
+    DB_DATABASE: join(s3Folder, 'e2e.sqlite'),
+    WORLD_STORAGE_FAKE_ROOT: join(s3Folder, 'world-storage'),
+    MVM_E2E_REAL_STORAGE: 'true',
+    WORLD_STORAGE_DRIVER: 's3',
+    WORLD_STORAGE_ENDPOINT: s3Endpoint ?? '',
+    WORLD_STORAGE_REGION: 'us-east-1',
+    WORLD_STORAGE_BUCKET: process.env.MVM_S3_TEST_BUCKET ?? 'mvm-worlds',
+    WORLD_STORAGE_PATH_STYLE: 'true',
+    WORLD_STORAGE_USERNAME: 'mvm-test-key',
+    WORLD_STORAGE_PASSWORD: 'mvm-test-secret',
+};
+
+const server = (url: string, env: Record<string, string>) => ({
+    command: 'node tests/e2e/serve.mjs',
+    url: `${url}/up`,
+    timeout: 120_000,
+    reuseExistingServer: false,
+    env,
+});
+
 export default defineConfig({
     testDir: 'tests/e2e',
     fullyParallel: false,
@@ -44,12 +74,24 @@ export default defineConfig({
         trace: 'retain-on-failure',
         screenshot: 'only-on-failure',
     },
-    projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-    webServer: {
-        command: 'node tests/e2e/serve.mjs',
-        url: `${baseURL}/up`,
-        timeout: 120_000,
-        reuseExistingServer: false,
-        env: appEnv,
-    },
+    projects: [
+        {
+            name: 'chromium',
+            use: { ...devices['Desktop Chrome'] },
+            testIgnore: '**/world-s3-upload.spec.ts',
+        },
+        ...(s3Endpoint
+            ? [
+                  {
+                      name: 's3',
+                      use: { ...devices['Desktop Chrome'], baseURL: s3BaseURL },
+                      testMatch: '**/world-s3-upload.spec.ts',
+                  },
+              ]
+            : []),
+    ],
+    webServer: [
+        server(baseURL, appEnv),
+        ...(s3Endpoint ? [server(s3BaseURL, s3Env)] : []),
+    ],
 });

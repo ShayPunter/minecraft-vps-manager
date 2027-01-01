@@ -129,9 +129,11 @@ class AppServiceProvider extends ServiceProvider
             ? $app->make(LinkFetcher::class)
             : new PinnedHttpsFetcher(timeoutSeconds: 10, purpose: 'server icon'));
 
-        // Tests and E2E keep worlds in a local folder, whatever the settings say (#5288).
+        // Tests and E2E keep worlds in a local folder, whatever the settings say (#5288). Only
+        // world-s3-upload.spec has its own E2E server, with an S3 test server (#7185).
         $this->app->singleton(WorldStorage::class, fn ($app): WorldStorage => new WorldStorage(
-            fake: $app->environment('testing', 'e2e') || config('world_storage.fake') === true,
+            fake: $app->environment('testing') || config('world_storage.fake') === true
+                || ($app->environment('e2e') && config('world_storage.real_in_e2e') !== true),
             fakeRoot: (string) config('world_storage.fake_root'),
         ));
     }

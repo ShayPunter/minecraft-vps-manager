@@ -32,7 +32,8 @@ class SecurityHeadersTest extends TestCase
     private function assertHeaders(TestResponse $response, string $referrer = 'strict-origin-when-cross-origin'): void
     {
         $response->assertHeader('Strict-Transport-Security', 'max-age=31536000');
-        $response->assertHeader('Content-Security-Policy', SecurityHeaders::CONTENT_SECURITY_POLICY);
+        $response->assertHeaderMissing('Content-Security-Policy-Report-Only');
+        $this->assertStringEndsWith(SecurityHeaders::CONTENT_SECURITY_POLICY, (string) $response->headers->get('Content-Security-Policy'));
         $response->assertHeader('X-Content-Type-Options', 'nosniff');
         $response->assertHeader('Referrer-Policy', $referrer);
         $response->assertHeader('Permissions-Policy', SecurityHeaders::PERMISSIONS_POLICY);
@@ -77,7 +78,7 @@ class SecurityHeadersTest extends TestCase
     public function test_error_pages_have_the_policy_and_other_answers_do_not(): void
     {
         $this->nonceOf($this->get('/no-such-page')->assertNotFound());
-        $this->get('/version')->assertOk()->assertHeaderMissing('Content-Security-Policy-Report-Only');
+        $this->get('/version')->assertOk()->assertHeader('Content-Security-Policy', SecurityHeaders::CONTENT_SECURITY_POLICY);
     }
 
     public function test_only_the_edit_page_may_send_to_the_bucket(): void
@@ -120,14 +121,14 @@ class SecurityHeadersTest extends TestCase
 
     private function nonceOf(TestResponse $response): string
     {
-        $this->assertSame(1, preg_match("/script-src 'self' 'nonce-([A-Za-z0-9]{40})';/", (string) $response->headers->get('Content-Security-Policy-Report-Only'), $match));
+        $this->assertSame(1, preg_match("/script-src 'self' 'nonce-([A-Za-z0-9]{40})';/", (string) $response->headers->get('Content-Security-Policy'), $match));
 
         return $match[1];
     }
 
     private function connectSrc(TestResponse $response): string
     {
-        preg_match('/connect-src [^;]+/', (string) $response->headers->get('Content-Security-Policy-Report-Only'), $match);
+        preg_match('/connect-src [^;]+/', (string) $response->headers->get('Content-Security-Policy'), $match);
 
         return $match[0] ?? '';
     }

@@ -216,10 +216,11 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   frame-ancestors 'none'`, nosniff, Permissions-Policy, and Referrer-Policy strict-origin-when-cross-origin
   unless the response set its own (the share page keeps no-referrer). No X-Frame-Options:
   nginx sends SAMEORIGIN and frame-ancestors wins. `SecurityHeadersTest`.
-  The full policy (#7185) goes out report-only on HTML pages; enforcing it is a later step. Scripts need the response's
+  HTML pages carry the full policy (#7185), except with the Vite dev server running. Scripts need the response's
   nonce (`Vite::cspNonce()`), so a new inline script needs `nonce="..."`. A page that sends to another origin names it in
   the request attribute `SecurityHeaders::CONNECT_TO`; the policy belongs to the document, so such a page has to open as a
   whole page (`Inertia::location`, see `ServerController::edit` and the S3 bucket). Every E2E test fails on a break.
+  `world-s3-upload.spec.ts` uploads to a real S3 test server on another origin; it only runs with `MVM_S3_TEST_ENDPOINT` set (CI).
 - Logging out (#7184): `config/inertia.php` encrypts the browser's history, and logging out, deleting the account and opening a
   password link call `Inertia::clearHistory()`, so Back shows nothing. New form fields that hold a secret go in
   `dontFlash` in `bootstrap/app.php`. `LeftBehindTest`.
