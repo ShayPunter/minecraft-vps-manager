@@ -1031,8 +1031,7 @@ function toggleFallback(name: string, on: boolean): void {
                     target="_blank"
                     rel="noopener"
                     class="underline"
-                    >{{ eulaUrl }}</a
-                >.
+                    >{{ eulaUrl }}</a>.
                 <template v-if="server?.eula_accepted_at"
                     >Accepted by
                     {{ server.eula_accepted_by ?? 'a deleted user' }} on
