@@ -29,19 +29,14 @@ class ProfileUpdateTest extends TestCase
             ->actingAs($user)
             ->patch(route('profile.update'), [
                 'name' => 'Test User',
-                'email' => 'test@example.com',
-                'current_password' => 'password',
+                'email' => $user->email,
             ]);
 
         $response
             ->assertSessionHasNoErrors()
             ->assertRedirect(route('profile.edit'));
 
-        $user->refresh();
-
-        $this->assertSame('Test User', $user->name);
-        $this->assertSame('test@example.com', $user->email);
-        $this->assertNull($user->email_verified_at);
+        $this->assertSame('Test User', $user->refresh()->name);
     }
 
     public function test_email_is_stored_in_lowercase_so_the_user_can_still_log_in()
@@ -57,6 +52,8 @@ class ProfileUpdateTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
+        // The link in the mail (#7179).
+        $user->emailChange()->sole()->confirm();
         $this->assertSame('test@example.com', $user->refresh()->email);
 
         $this->post(route('logout'));

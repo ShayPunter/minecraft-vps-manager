@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Form, Head, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
+import EmailChangeController from '@/actions/App/Http/Controllers/Settings/EmailChangeController';
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
 import DeleteUser from '@/components/DeleteUser.vue';
 import Heading from '@/components/Heading.vue';
@@ -20,6 +21,10 @@ defineOptions({
         ],
     },
 });
+
+defineProps<{
+    newEmail: string | null;
+}>();
 
 const page = usePage();
 const user = computed(() => page.props.auth.user);
@@ -42,6 +47,7 @@ const changesEmail = computed(() => email.value !== user.value.email);
         <Form
             v-bind="ProfileController.update.form()"
             class="space-y-6"
+            @success="email = user.email"
             v-slot="{ errors, processing }"
         >
             <div class="grid gap-2">
@@ -85,7 +91,8 @@ const changesEmail = computed(() => email.value !== user.value.email);
                     placeholder="Current password"
                 />
                 <p class="text-sm text-muted-foreground">
-                    Changing your email address needs your current password.
+                    We'll send a link to the new address. Until you open it, you
+                    keep logging in with {{ user.email }}.
                 </p>
                 <InputError class="mt-2" :message="errors.current_password" />
             </div>
@@ -96,6 +103,30 @@ const changesEmail = computed(() => email.value !== user.value.email);
                 >
             </div>
         </Form>
+
+        <div
+            v-if="newEmail"
+            class="space-y-3 rounded-lg border p-4 text-sm"
+            data-test="new-email"
+        >
+            <p>
+                To switch to <strong class="break-all">{{ newEmail }}</strong
+                >, open the link we sent there. It works for 24 hours, in a
+                browser where you're logged in.
+            </p>
+            <Form
+                v-bind="EmailChangeController.destroy.form()"
+                v-slot="{ processing }"
+            >
+                <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    :disabled="processing"
+                    >Keep {{ user.email }}</Button
+                >
+            </Form>
+        </div>
     </div>
 
     <DeleteUser />

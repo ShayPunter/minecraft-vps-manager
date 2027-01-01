@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\EmailChange;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 
@@ -281,6 +282,18 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
+
+        // account-hardening.spec (#7179): the mail with this link was "sent" already.
+        $change = new EmailChange;
+        $change->user_id = User::factory()->create([
+            'name' => 'Mona Mover',
+            'email' => 'mover@example.com',
+            'created_at' => now()->subYear(),
+        ])->id;
+        $change->email = 'moved@example.com';
+        $change->token_hash = hash('sha256', str_repeat('e2e0', 10));
+        $change->expires_at = now()->addDay();
+        $change->save();
 
         // account-hardening.spec (#7184): logs out and presses Back.
         User::factory()->create([

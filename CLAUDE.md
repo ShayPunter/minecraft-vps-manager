@@ -38,7 +38,8 @@ vite-plus, so read its [advisories](https://github.com/voidzero-dev/vite-plus/se
   scripts). An existing email (any case; emails are trimmed and lowercased) is promoted to
   admin instead. Forge's Commands panel has no terminal, so prompts can't run there: the
   command then needs `--email` (and `--name` for a new account), and generates and prints a
-  password when `--password` is left out (#5299). Every failure ends "Nothing was changed."
+  password when `--password` is left out (#5299). An account whose address was never confirmed is only promoted after a yes,
+  or with `--yes` (#7179). Every failure ends "Nothing was changed."
   with exit 1. `php artisan app:users` lists id, email and role to check the result.
 - "Where did my world go?": `php artisan app:world-history [slug]` (reads only; no addresses, logins or error
   text, but server names and run times, private servers' too, so give a slug before pasting it somewhere) lists
@@ -82,6 +83,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   (admins can't delete themselves; `UpdateUserRequest` stops them demoting themselves).
   Vue pages in `resources/js/pages/admin/users`, shared fields in
   `components/admin/UserFields.vue` (native select with `:selected` on the options).
+- New email addresses (#7179, `EmailChange`): Settings → Profile keeps the old address until the link sent to the new one is
+  opened (24 hours, in a browser logged in to that account; the table only has the token's SHA-256). The old address gets a
+  notice. A new password, or an address an admin sets, stops the change (`User::booted()`).
 - Password links (#6768, `PasswordLink`): admins never type a password. "New user" makes the account with a random one
   (`users.awaiting_password`, badge "No password yet") and flashes a one-time link (`Inertia::flash('passwordLink')`, shown
   once on the edit page; the table only has its SHA-256). `GET/POST /password-link/{token}` (`PasswordLinkController`): 7 days,

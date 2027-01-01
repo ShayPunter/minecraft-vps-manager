@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
+use App\Models\EmailChange;
 use App\Models\User;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
@@ -26,6 +27,8 @@ class ProfileController extends Controller
         return Inertia::render('settings/Profile', [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
             'status' => $request->session()->get('status'),
+            // An address that waits for its link to be opened (#7179).
+            'newEmail' => $request->user()->emailChange()->where('expires_at', '>', now())->value('email'),
         ]);
     }
 
@@ -34,15 +37,16 @@ class ProfileController extends Controller
      */
     public function update(ProfileUpdateRequest $request): RedirectResponse
     {
-        $request->user()->fill($request->safe()->except('current_password'));
+        $user = $request->user();
+        $user->update($request->safe()->only('name'));
 
-        if ($request->user()->isDirty('email')) {
-            $request->user()->email_verified_at = null;
+        // The address only changes once its link is opened (#7179).
+        if ($request->changesEmail()) {
+            EmailChange::request($user, $request->validated('email'));
+            Inertia::flash('toast', ['type' => 'success', 'message' => "Now open the link we're sending to {$request->validated('email')}."]);
+        } else {
+            Inertia::flash('toast', ['type' => 'success', 'message' => __('Profile updated.')]);
         }
-
-        $request->user()->save();
-
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('Profile updated.')]);
 
         return to_route('profile.edit');
     }

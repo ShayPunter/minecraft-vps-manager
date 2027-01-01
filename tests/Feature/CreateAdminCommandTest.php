@@ -58,6 +58,37 @@ class CreateAdminCommandTest extends TestCase
         $this->assertSame(1, User::query()->count());
     }
 
+    public function test_an_unconfirmed_address_needs_a_yes(): void
+    {
+        $player = User::factory()->unverified()->create(['email' => 'friend@example.com']);
+
+        $this->artisan('app:create-admin', ['--email' => 'friend@example.com'])
+            ->expectsConfirmation('Make it an admin anyway?', 'no')
+            ->expectsOutputToContain('Nothing was changed.')
+            ->assertFailed();
+        $this->assertSame(Role::Player, $player->refresh()->role);
+
+        $this->artisan('app:create-admin', ['--email' => 'friend@example.com'])
+            ->expectsConfirmation('Make it an admin anyway?', 'yes')
+            ->assertSuccessful();
+        $this->assertSame(Role::Admin, $player->refresh()->role);
+    }
+
+    public function test_without_a_terminal_an_unconfirmed_address_needs_the_yes_option(): void
+    {
+        $player = User::factory()->unverified()->create(['email' => 'friend@example.com']);
+
+        $this->artisan('app:create-admin', ['--email' => 'friend@example.com', '--no-interaction' => true])
+            ->expectsOutputToContain('--yes')
+            ->expectsOutputToContain('Nothing was changed.')
+            ->assertFailed();
+        $this->assertSame(Role::Player, $player->refresh()->role);
+
+        $this->artisan('app:create-admin', ['--email' => 'friend@example.com', '--yes' => true, '--no-interaction' => true])
+            ->assertSuccessful();
+        $this->assertSame(Role::Admin, $player->refresh()->role);
+    }
+
     public function test_a_mixed_case_email_promotes_the_existing_account(): void
     {
         $player = User::factory()->create(['email' => 'shay@example.com']);

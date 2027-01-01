@@ -25,11 +25,43 @@ test('changing the email address asks for the current password', async ({
     await email.fill('hardening-moved@example.com');
     await current.fill('password');
     await page.locator('[data-test="update-profile-button"]').click();
-    await expect(page.getByText('Profile updated.')).toBeVisible();
+    await expect(
+        page.getByText(
+            "Now open the link we're sending to hardening-moved@example.com.",
+        ),
+    ).toBeVisible();
     await expect(current).toHaveCount(0);
 
+    // Card 7179: until the link is opened, the old address stays.
+    await expect(email).toHaveValue('hardening@example.com');
+    const waiting = page.locator('[data-test="new-email"]');
+    await expect(waiting).toContainText('hardening-moved@example.com');
+    await waiting
+        .getByRole('button', { name: 'Keep hardening@example.com' })
+        .click();
+    await expect(waiting).toHaveCount(0);
+});
+
+// Card 7179: the seeder made the change and knows its link, since E2E sends no mail.
+test('the link sent to a new email address switches to it after logging in', async ({
+    page,
+}) => {
+    await page.goto(`/settings/profile/new-email/${'e2e0'.repeat(10)}`);
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByLabel('Email address').fill('mover@example.com');
+    await page.getByLabel('Password', { exact: true }).fill('password');
+    await page.getByRole('button', { name: 'Log in' }).click();
+
+    await expect(page).toHaveURL(/\/settings\/profile$/);
+    await expect(
+        page.getByText('Your new email address is in use now.'),
+    ).toBeVisible();
+    await expect(
+        page.getByRole('textbox', { name: 'Email address' }),
+    ).toHaveValue('moved@example.com');
+
     await logOut(page);
-    await logIn(page, 'hardening-moved@example.com');
+    await logIn(page, 'moved@example.com');
 });
 
 // Card 7182: the page says the same for an address with and without an account.
