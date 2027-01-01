@@ -896,6 +896,7 @@ class WorldSync
             chown -R minecraft:minecraft /opt/minecraft
 
             SH
+            .Firewall::script(self::minecraftPort(), $server->extra_ports)
             .($closed ? self::closedPortScript(self::minecraftPort()) : '')
             .<<<'SH'
             systemctl start "$UNIT"

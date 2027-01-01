@@ -44,7 +44,8 @@ class CloudInit
             'package_update' => true,
             // zip/unzip pack and unpack worlds (#5288, WorldSync); curl (FTP storage) and
             // the OpenSSH sftp client are in Hetzner's Ubuntu image already.
-            'packages' => ["openjdk-{$java}-jre-headless", 'zip', 'unzip'],
+            // ufw is the firewall prepare.sh switches on (#7212).
+            'packages' => ["openjdk-{$java}-jre-headless", 'zip', 'unzip', 'ufw'],
             'write_files' => [
                 [
                     'path' => '/usr/local/bin/mvm-start',

@@ -47,6 +47,25 @@ class AdminServerTest extends TestCase
         ];
     }
 
+    public function test_extra_ports_are_checked_and_kept(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $server = Server::factory()->create(['slug' => 'atm9']);
+
+        $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['extra_ports' => '24454/udp, 8123']))->assertRedirect('/admin/servers');
+        $this->assertSame('24454/udp, 8123', $server->refresh()->extra_ports);
+        $this->actingAs($admin)->get('/admin/servers/atm9/edit')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('server.extra_ports', '24454/udp, 8123'));
+
+        foreach (['22', '22/tcp', '70000', '0', '80/icmp', '8123; reboot', "8123'", '1,2,3,4,5,6,7,8,9,10,11'] as $bad) {
+            $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['extra_ports' => $bad]))
+                ->assertSessionHasErrors('extra_ports');
+        }
+
+        $this->actingAs($admin)->put('/admin/servers/atm9', $this->valid(['extra_ports' => '']))->assertRedirect('/admin/servers');
+        $this->assertNull($server->refresh()->extra_ports);
+    }
+
     public function test_players_cant_see_the_servers_admin(): void
     {
         $player = User::factory()->create();

@@ -38,6 +38,7 @@ class SavedSettings
         'java_version' => 'Java version',
         'eula_accepted_at' => 'EULA',
         'subdomain' => 'subdomain',
+        'extra_ports' => 'extra ports',
         'properties' => 'server.properties',
         'whitelist' => 'whitelist',
         'ops' => 'operators',

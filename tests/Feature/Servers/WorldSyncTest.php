@@ -13,12 +13,16 @@ use App\Models\WorldStorageSetting;
 use App\Notifications\ServerAlert;
 use App\Servers\FakeMinecraftProbe;
 use App\Servers\FakeRemoteShell;
+use App\Servers\Firewall;
 use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
+use App\Servers\RemoteShellException;
 use App\Servers\ServerLauncher;
+use App\Servers\ShellResult;
 use App\Servers\WorldSync;
 use App\WorldStorage\Archives;
 use App\WorldStorage\WorldStorage;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Tests\Concerns\UsesFakeWorldStorage;
@@ -132,8 +136,9 @@ class WorldSyncTest extends TestCase
         $this->assertSame(RunStatus::Online, $run->status);
         $this->assertNotNull($run->prepared_at);
         $this->assertSame($archive->id, $run->world_archive_id);
-        $this->assertSame([WorldSync::PREPARE_COMMAND], array_column($this->shell()->commands(), 'command'));
-        $this->assertSame([$run->ssh_private_key], $this->shell()->keys(), 'Logged in with the run\'s own key.');
+        // The second login shows the app still gets in with the firewall on (#7212).
+        $this->assertSame([WorldSync::PREPARE_COMMAND, Firewall::CONFIRM], array_column($this->shell()->commands(), 'command'));
+        $this->assertSame([$run->ssh_private_key, $run->ssh_private_key], $this->shell()->keys(), 'Logged in with the run\'s own key.');
 
         $files = $this->filesByPath();
         // Plus the log shipper's files (#5367).
@@ -185,6 +190,40 @@ class WorldSyncTest extends TestCase
 
         $run->refresh();
         $this->assertSame(RunStatus::Online, $run->status);
+        $this->assertNotNull($run->prepared_at);
+    }
+
+    public function test_a_start_only_counts_once_the_app_got_in_again_with_the_firewall_on(): void
+    {
+        // #7212: the login after prepare.sh is refused until the firewall's timer switched it off.
+        $shell = new class($this->app->make(Repository::class)) extends FakeRemoteShell
+        {
+            public bool $shut = true;
+
+            public function run(string $host, string $command, int $timeoutSeconds, ?string $privateKey = null, ?string $hostKey = null): ShellResult
+            {
+                if ($command === Firewall::CONFIRM && $this->shut) {
+                    throw new RemoteShellException('Connection timed out');
+                }
+
+                return parent::run($host, $command, $timeoutSeconds, $privateKey, $hostKey);
+            }
+        };
+        $this->app->instance(RemoteShell::class, $shell);
+
+        $run = $this->startAndBoot();
+
+        $this->assertSame(RunStatus::Starting, $run->status);
+        $this->assertNull($run->prepared_at);
+        $this->assertNull($run->prepare_queued_at, 'Tried again on the next check.');
+        $this->assertNotNull($this->cloud()->findServer((int) $run->provider_server_id));
+        $this->assertDatabaseHas('server_run_logs', ['server_run_id' => $run->id, 'line' => 'The app couldn\'t log in again yet with the firewall on. Trying again; the firewall goes off by itself if that doesn\'t work.']);
+
+        $shell->shut = false;
+        $shell->failMatching(Firewall::CONFIRM, 0, "firewall=off\n");
+        $this->artisan('servers:watch')->assertSuccessful();
+
+        $this->assertSame(RunStatus::Online, $run->refresh()->status);
         $this->assertNotNull($run->prepared_at);
     }
 
@@ -405,10 +444,10 @@ class WorldSyncTest extends TestCase
 
         $this->assertSame(RunStatus::Starting, $run->status);
         $this->assertNotNull($run->prepared_at);
-        $this->assertCount(1, $this->shell()->commands());
+        $this->assertCount(2, $this->shell()->commands(), 'The setup, and the login with the firewall on.');
 
         // Later checks don't set it up again.
         $this->artisan('servers:watch')->assertSuccessful();
-        $this->assertCount(1, $this->shell()->commands());
+        $this->assertCount(2, $this->shell()->commands());
     }
 }

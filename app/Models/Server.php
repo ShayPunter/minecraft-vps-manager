@@ -55,6 +55,7 @@ use Illuminate\Support\Str;
  * @property list<string>|null $fallback_locations where to try, in order, when its own location has no room for the type (Shay, Nov 29)
  * @property int|null $boot_timeout_minutes minutes a start may take before it's given up, null = the defaults (bootTimeoutMinutes())
  * @property int|null $max_uptime_hours hours online after which the watchdog stops it, also with players on (#7837); null = no limit
+ * @property string|null $extra_ports ports the VPS's firewall opens next to Minecraft's, "24454/udp, 8123" (#7212)
  * @property int|null $current_world_archive_id the archive the next start downloads (#5288)
  * @property string|null $subdomain its name inside the DNS zone, e.g. "atm9" → atm9.<domain> (#5338)
  * @property bool $wake_on_join while stopped, its name points at the waker and a join starts it (#5620)
@@ -67,7 +68,7 @@ use Illuminate\Support\Str;
  * @property-read ServerRun|null $latestRun
  * @property-read WorldArchive|null $currentWorldArchive
  */
-#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'fallback_locations', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'max_uptime_hours', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'pack_sha256', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
+#[Fillable(['name', 'slug', 'description', 'visibility', 'icon_url', 'server_type', 'location', 'fallback_locations', 'start_command', 'java_version', 'idle_minutes', 'boot_timeout_minutes', 'max_uptime_hours', 'extra_ports', 'subdomain', 'wake_on_join', 'software', 'minecraft_version', 'pack_url', 'pack_sha256', 'modrinth_project_id', 'modrinth_version_id', 'modrinth_title', 'heap_mb', 'properties', 'whitelist', 'ops', 'run_sh', 'user_jvm_args'])]
 class Server extends Model
 {
     /** @use HasFactory<ServerFactory> */

@@ -166,12 +166,17 @@ test('the form keeps what was picked and says what it changes by itself', async 
     const maxUptime = page.getByLabel('Stop after a maximum uptime (hours)');
     await expect(maxUptime).toHaveValue('');
     await maxUptime.fill('12');
+    // A mod's own port, for the VPS's firewall (#7212).
+    const ports = page.getByLabel('Extra open ports');
+    await expect(ports).toHaveValue('');
+    await ports.fill('24454/udp');
     await page.locator('[data-test="save-server"]').click();
     await expect(page.getByText('Saved Kept Choices.')).toBeVisible();
     // Saving goes back to the list.
     await page.goto('/admin/servers/kept-choices/edit');
     await openSection(page, 'machine');
     await expect(maxUptime).toHaveValue('12');
+    await expect(ports).toHaveValue('24454/udp');
     const price = page.locator('[data-test="type-price"]');
     await expect(price).toContainText('€11.99/month, including VAT.');
     expect((await price.boundingBox())!.width).toBeLessThan(390);
