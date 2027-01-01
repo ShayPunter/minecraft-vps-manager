@@ -47,4 +47,6 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
         $exceptions->render(TooManyTries::render(...));
+        // Card 7184: with Laravel's own password fields, what a refused form never leaves in the session.
+        $exceptions->dontFlash(['api_token', 'private_key', 'webhook_url']);
     })->create();

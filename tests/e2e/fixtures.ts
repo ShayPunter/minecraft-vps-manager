@@ -1,7 +1,7 @@
 import { expect, test as base } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 
-/** Every test fails on a console error or an uncaught page error. */
+/** Every test fails on a console error, an uncaught page error or a break of the page's policy. */
 export const test = base.extend<{ consoleErrors: string[] }>({
     consoleErrors: [
         async ({ page }, use) => {
@@ -12,6 +12,15 @@ export const test = base.extend<{ consoleErrors: string[] }>({
                 }
             });
             page.on('pageerror', (err) => errors.push(err.message));
+            // What the full Content-Security-Policy would block (#7185): browsers don't log a
+            // report-only policy as an error.
+            await page.addInitScript(() =>
+                document.addEventListener('securitypolicyviolation', (event) =>
+                    console.error(
+                        `Policy: ${event.violatedDirective} ${event.blockedURI} ${event.sourceFile}:${event.lineNumber}`,
+                    ),
+                ),
+            );
             await use(errors);
             expect(errors, 'console errors').toEqual([]);
         },
