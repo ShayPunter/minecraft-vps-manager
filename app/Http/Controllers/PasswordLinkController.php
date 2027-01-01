@@ -6,6 +6,7 @@ use App\Concerns\PasswordValidationRules;
 use App\Models\PasswordLink;
 use App\Models\User;
 use App\Support\PasswordHint;
+use App\Support\SecurityLog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -72,6 +73,8 @@ class PasswordLinkController extends Controller
         if (! $saved) {
             return to_route('password-link.show', $token);
         }
+
+        SecurityLog::write('password.set-with-link', ['account' => $user->id]);
 
         // Whoever was logged in here (an admin trying the link) leaves first.
         Auth::guard('web')->logoutCurrentDevice();

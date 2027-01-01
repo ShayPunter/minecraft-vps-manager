@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Enums\Role;
 use App\Models\User;
+use App\Support\SecurityLog;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -12,6 +13,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Throwable;
 
+use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\password;
 use function Laravel\Prompts\text;
 
@@ -23,7 +25,7 @@ use function Laravel\Prompts\text;
  * `--name --email` and, optionally, `--password`. When the password is left out there, a
  * strong one is generated and printed once.
  */
-#[Signature('app:create-admin {--name= : Display name} {--email= : Email address} {--password= : Password (prompted, or generated when there is no terminal)}')]
+#[Signature('app:create-admin {--name= : Display name} {--email= : Email address} {--password= : Password (prompted, or generated when there is no terminal)} {--yes : Also promote an account whose email address was never confirmed}')]
 #[Description('Create an admin account, or make an existing account an admin')]
 class CreateAdmin extends Command
 {
@@ -54,8 +56,18 @@ class CreateAdmin extends Command
         $existing = User::query()->whereRaw('lower(email) = ?', [$email])->first();
 
         if ($existing !== null) {
+            if (! $this->mayPromote($existing)) {
+                return $this->nothingChanged();
+            }
+
+            $before = $existing->role;
             $existing->role = Role::Admin;
             $existing->save();
+
+            if (SecurityLog::becameAdmin($before, $existing)) {
+                SecurityLog::write('user.made-admin', ['account' => $existing->id]);
+                SecurityLog::newAdmin($existing);
+            }
 
             return $this->reportSuccess($existing->id, 'Promoted');
         }
@@ -102,12 +114,35 @@ class CreateAdmin extends Command
         $user->email_verified_at = now();
         $user->save();
 
+        SecurityLog::write('user.created', ['account' => $user->id, 'new_role' => $user->role->value]);
+        SecurityLog::newAdmin($user);
+
         if ($generated) {
             $this->components->warn('Generated password (shown once, change it under Settings → Security):');
             $this->line($plain);
         }
 
         return $this->reportSuccess($user->id, 'Created');
+    }
+
+    /**
+     * Nobody ever proved that an unconfirmed address belongs to the account's owner (#7179).
+     */
+    private function mayPromote(User $user): bool
+    {
+        if ($user->isAdmin() || $user->email_verified_at !== null || $this->option('yes') === true) {
+            return true;
+        }
+
+        $this->components->warn("Nobody confirmed that {$user->email} belongs to the owner of this account ({$user->name}).");
+
+        if ($this->canPrompt()) {
+            return confirm(label: 'Make it an admin anyway?', default: false);
+        }
+
+        $this->components->error('Check that it is the right account, then run the command again with --yes.');
+
+        return false;
     }
 
     /**

@@ -11,6 +11,36 @@ export function errorToast(message: string): void {
     });
 }
 
+/**
+ * The toaster comes with the layout, which loads on its own: after logging in, or when a link in
+ * a mail is opened, a message can be here first. It waits for the toaster then (#7179).
+ */
+let toasters = 0;
+let waiting: FlashToast | null = null;
+
+export function toasterMounted(): void {
+    toasters++;
+
+    if (waiting !== null) {
+        show(waiting);
+        waiting = null;
+    }
+}
+
+export function toasterUnmounted(): void {
+    toasters--;
+}
+
+function show(data: FlashToast): void {
+    if (data.type === 'error') {
+        errorToast(data.message);
+
+        return;
+    }
+
+    toast[data.type](data.message);
+}
+
 export function initializeFlashToast(): void {
     router.on('flash', (event) => {
         const flash = (event as CustomEvent).detail?.flash;
@@ -20,12 +50,12 @@ export function initializeFlashToast(): void {
             return;
         }
 
-        if (data.type === 'error') {
-            errorToast(data.message);
+        if (toasters === 0) {
+            waiting = data;
 
             return;
         }
 
-        toast[data.type](data.message);
+        show(data);
     });
 }

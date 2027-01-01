@@ -49,7 +49,8 @@ class User extends Authenticatable
 
     /**
      * A new password, wherever it was set (a link, a reset by email, Settings), ends the wait
-     * for one and any link that could still change it (#6768).
+     * for one and any link that could still change it (#6768). It also stops a change of the
+     * email address that still waits for its link, and so does any new address (#7179).
      */
     protected static function booted(): void
     {
@@ -62,6 +63,10 @@ class User extends Authenticatable
         static::updated(function (User $user): void {
             if ($user->wasChanged('password')) {
                 $user->passwordLink()->delete();
+            }
+
+            if ($user->wasChanged(['password', 'email'])) {
+                $user->emailChange()->delete();
             }
         });
     }
@@ -83,6 +88,14 @@ class User extends Authenticatable
     public function passwordLink(): HasOne
     {
         return $this->hasOne(PasswordLink::class);
+    }
+
+    /**
+     * @return HasOne<EmailChange, $this>
+     */
+    public function emailChange(): HasOne
+    {
+        return $this->hasOne(EmailChange::class);
     }
 
     public function isAdmin(): bool

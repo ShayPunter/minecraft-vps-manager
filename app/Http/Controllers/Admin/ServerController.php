@@ -25,6 +25,7 @@ use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
 use App\Servers\UpdateRefused;
 use App\Servers\VersionUpdates;
+use App\Support\SecurityLog;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DeletedWorlds;
 use App\WorldStorage\DirectUploads;
@@ -77,6 +78,7 @@ class ServerController extends Controller
     public function store(ServerRequest $request): RedirectResponse
     {
         $server = Server::query()->create($request->serverAttributes());
+        SecurityLog::write('server.created', ['server' => $server->id]);
         $this->recordEula($request, $server);
         $this->syncWakerRecord($server);
 
@@ -197,6 +199,8 @@ class ServerController extends Controller
             $server->isDirty('slug') ? $this->saveNewSlug($server) : $server->save();
         }
 
+        SecurityLog::write('server.changed', ['server' => $server->id, 'fields' => array_keys($server->getChanges())]);
+
         $this->recordEula($request, $server);
         $this->syncWakerRecord($server);
 
@@ -270,7 +274,7 @@ class ServerController extends Controller
         }
 
         $server->regenerateShareToken();
-        Log::info('Share link replaced', ['server' => $server->slug]);
+        SecurityLog::write('server.new-share-link', ['server' => $server->id]);
         Inertia::flash('toast', ['type' => 'success', 'message' => 'New link made. The old one no longer works.']);
 
         return back();
@@ -431,6 +435,8 @@ class ServerController extends Controller
      */
     public function stop(Request $request, Server $server, ServerLauncher $launcher): RedirectResponse
     {
+        SecurityLog::write('server.stop', ['server' => $server->id, 'without_saving' => $request->boolean('force')]);
+
         return ServerStopController::respond($server, $launcher, 'admin', $request->boolean('force'));
     }
 }

@@ -1,7 +1,9 @@
 <?php
 
+use App\Http\Controllers\Settings\EmailChangeController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
+use App\Models\EmailChange;
 use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Support\Facades\Route;
 
@@ -17,6 +19,12 @@ Route::middleware(['auth'])->group(function () {
     Route::patch('settings/profile', [ProfileController::class, 'update'])
         ->middleware('throttle:password-change')
         ->name('profile.update');
+    // The link sent to a new email address (#7179).
+    Route::get('settings/profile/new-email/{token}', [EmailChangeController::class, 'confirm'])
+        ->where('token', EmailChange::TOKEN_PATTERN)
+        ->name('email-change.confirm');
+    Route::delete('settings/profile/new-email', [EmailChangeController::class, 'destroy'])
+        ->name('email-change.destroy');
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {
