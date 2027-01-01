@@ -33,8 +33,11 @@ class Archives
      */
     public const IMPORT_FOLDER = 'import';
 
+    /** What newPath() makes (and DirectUploads' unfinished `.part`). */
+    public const OWN_PATH_PATTERN = '#^[a-z0-9-]+/\d{8}-\d{6}-[a-z0-9]{6}-(?:save|upload|link)\.(?:zip|tar\.gz)(?:\.part)?$#D';
+
     /** A file name in the import folder that the app (and prepare.sh) can use as it is. */
-    public const IMPORT_NAME_PATTERN = '/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,150}\.'.ArchiveFormat::SUFFIX_PATTERN.'$/';
+    public const IMPORT_NAME_PATTERN = '/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,150}\.'.ArchiveFormat::SUFFIX_PATTERN.'$/D';
 
     /** How many files in an import folder the admin page lists. */
     public const IMPORT_LIST_LIMIT = 50;
@@ -169,7 +172,7 @@ class Archives
      */
     public function markChecked(WorldArchive $archive, string $sha256, array $files): void
     {
-        if (preg_match('/^[0-9a-f]{64}$/', $sha256) !== 1) {
+        if (preg_match('/^[0-9a-f]{64}$/D', $sha256) !== 1) {
             return;
         }
 

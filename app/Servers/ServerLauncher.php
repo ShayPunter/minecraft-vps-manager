@@ -37,6 +37,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
 
@@ -100,6 +101,9 @@ class ServerLauncher
 
         try {
             $run = Cache::lock('mvm:start', 15)->block(5, fn (): ServerRun => DB::transaction(function () use ($server, $user, $ip, $byJoin, $maintenance): ServerRun {
+                // As it is now: an admin may have deleted it since the page was opened (#7196).
+                $current = Server::query()->find($server->id) ?? throw StartRefused::deleted($server->name);
+
                 if ($server->activeRun()->exists()) {
                     throw StartRefused::alreadyRunning($server->name);
                 }
@@ -130,13 +134,11 @@ class ServerLauncher
                 $run->status = RunStatus::Provisioning;
 
                 // The queued update (#6115) as it is now: queueing another one doesn't change this run.
-                $queued = Server::query()->find($server->id);
-
-                if ($queued?->updating_to !== null) {
-                    $run->update_to = $queued->updating_to;
-                    $run->update_software = $queued->updating_software;
-                    $run->update_pack = $queued->updating_pack;
-                    $run->update_java_version = $queued->update_java_version;
+                if ($current->updating_to !== null) {
+                    $run->update_to = $current->updating_to;
+                    $run->update_software = $current->updating_software;
+                    $run->update_pack = $current->updating_pack;
+                    $run->update_java_version = $current->update_java_version;
                     $run->update_state = UpdateState::Waiting;
                 }
 
@@ -338,15 +340,20 @@ class ServerLauncher
      * One advance per run at a time (#5752): each run is locked while it's checked, and
      * (without $force) claimed by moving checked_at on in one UPDATE that only matches while
      * it's still due, so two workers that read the same due run make one set of provider calls.
+     *
+     * An error with one run never keeps the others waiting (#7215).
+     *
+     * @return int how many runs couldn't be checked because of an unexpected error
      */
-    public function advanceActive(bool $force = false): void
+    public function advanceActive(bool $force = false): int
     {
         $interval = (int) config('minecraft.check_interval');
+        $failed = 0;
 
         $this->dueRuns($force)
             ->with('server')
             ->get()
-            ->each(function (ServerRun $run) use ($force, $interval): void {
+            ->each(function (ServerRun $run) use ($force, $interval, &$failed): void {
                 // Longer than the worst case of one advance (Hetzner 30 s, Cloudflare 10 s,
                 // the probe and the SSH restart check 20 s), so it can't lapse mid-check.
                 $lock = Cache::lock("mvm:advance:{$run->id}", 180);
@@ -371,10 +378,17 @@ class ServerLauncher
                     Log::warning("Couldn't check run {$run->id}: {$e->getMessage()}");
                     $run->checked_at = now();
                     $run->save();
+                } catch (Throwable $e) {
+                    $failed++;
+                    Log::error("Couldn't check run {$run->id}: ".$e::class.': '.Str::limit($e->getMessage(), 500));
+                    // Not through the model: what it holds may be what couldn't be saved.
+                    ServerRun::query()->whereKey($run->id)->update(['checked_at' => now()]);
                 } finally {
                     $lock->release();
                 }
             });
+
+        return $failed;
     }
 
     /**
@@ -609,7 +623,7 @@ class ServerLauncher
      * world and deletes the VPS. False when there's nothing to stop (ended, still being
      * created, or already stopping).
      *
-     * @param  string  $reason  idle, admin, starter, crash_loop, update (#6115: "Update now" is done)
+     * @param  string  $reason  idle, max_uptime (#7837), admin, starter, crash_loop, update (#6115: "Update now" is done)
      * @param  bool  $force  skip the world save (an admin's "delete without saving" after a failed stop)
      */
     public function requestStop(ServerRun $run, string $reason, bool $force = false): bool

@@ -10,7 +10,7 @@ use InvalidArgumentException;
  */
 final readonly class InstallPlan
 {
-    public const VERSION_PATTERN = '/^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/';
+    public const VERSION_PATTERN = '/^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$/D';
 
     /**
      * @param  list<Download>  $downloads
@@ -36,7 +36,7 @@ final readonly class InstallPlan
             }
         }
 
-        if (preg_match('/^[A-Za-z0-9 .,()+_-]{1,100}$/', $description) !== 1) {
+        if (preg_match('/^[A-Za-z0-9 .,()+_-]{1,100}$/D', $description) !== 1) {
             throw new InvalidArgumentException('Refusing the install description.');
         }
 

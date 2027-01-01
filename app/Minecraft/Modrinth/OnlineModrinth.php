@@ -18,11 +18,17 @@ use ZipArchive;
  * Modrinth's public API (v2, no key) for modpacks (#5352). Search and version lists are
  * cached for ten minutes, a version for a day, as plain arrays. plan() downloads the
  * .mrpack into a temp file in the app (packs are small: the mods themselves come from their
- * links), checks its SHA-512 and every entry like a world upload, and reads the index.
+ * links), checks its SHA-512 and every entry like a world upload, and reads the index. Both
+ * the download and the index have a size limit (#7221).
  */
 class OnlineModrinth implements ModrinthSource
 {
     public const API = 'https://api.modrinth.com/v2';
+
+    public const MAX_MRPACK_BYTES = 512 * 1024 * 1024;
+
+    /** A pack of a thousand mods has an index of about 1 MB. */
+    public const MAX_INDEX_BYTES = 10 * 1024 * 1024;
 
     public function __construct(private readonly ModLoaders $loaders) {}
 
@@ -114,8 +120,21 @@ class OnlineModrinth implements ModrinthSource
 
         try {
             try {
-                $this->client()->timeout(300)->sink($tmp)->get($version->fileUrl)->throw();
+                $this->client()->timeout(300)->sink($tmp)
+                    ->withOptions(['progress' => function (mixed $expected, mixed $received): void {
+                        // Ends the download there; it comes out as a ConnectionException.
+                        if (max($expected, $received) > self::MAX_MRPACK_BYTES) {
+                            throw new ModrinthException('The .mrpack is over '.(self::MAX_MRPACK_BYTES / 1024 ** 2).' MB, more than this app reads.', permanent: true);
+                        }
+                    }])
+                    ->get($version->fileUrl)->throw();
             } catch (ConnectionException|RequestException $e) {
+                for ($cause = $e->getPrevious(); $cause !== null; $cause = $cause->getPrevious()) {
+                    if ($cause instanceof ModrinthException) {
+                        throw $cause;
+                    }
+                }
+
                 throw new ModrinthException("Couldn't download the .mrpack: {$e->getMessage()}");
             }
 
@@ -182,7 +201,11 @@ class OnlineModrinth implements ModrinthSource
         }
 
         try {
-            $json = $zip->getFromName('modrinth.index.json');
+            if (($zip->statName('modrinth.index.json')['size'] ?? 0) > self::MAX_INDEX_BYTES) {
+                throw new ModrinthException('The .mrpack\'s modrinth.index.json is over '.(self::MAX_INDEX_BYTES / 1024 ** 2).' MB, more than this app reads.', permanent: true);
+            }
+
+            $json = $zip->getFromName('modrinth.index.json', self::MAX_INDEX_BYTES);
         } finally {
             $zip->close();
         }

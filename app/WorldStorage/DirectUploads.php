@@ -188,7 +188,7 @@ class DirectUploads
      */
     public function pending(string $token): ?array
     {
-        $pending = preg_match('/^[A-Za-z0-9]{40}$/', $token) === 1 ? $this->cache->get(self::KEY.$token) : null;
+        $pending = preg_match('/^[A-Za-z0-9]{40}$/D', $token) === 1 ? $this->cache->get(self::KEY.$token) : null;
 
         /** @var array{server_id: int, user_id: int, path: string, upload_id: string, size: int, parts: int, part_bytes: int}|null */
         return is_array($pending) ? $pending : null;
@@ -218,7 +218,7 @@ class DirectUploads
     /** What an earlier complete() with this token made. */
     public function finished(Server $server, string $token): ?WorldArchive
     {
-        $id = preg_match('/^[A-Za-z0-9]{40}$/', $token) === 1 ? $this->cache->get(self::DONE_KEY.$token) : null;
+        $id = preg_match('/^[A-Za-z0-9]{40}$/D', $token) === 1 ? $this->cache->get(self::DONE_KEY.$token) : null;
 
         return is_int($id) ? $server->worldArchives()->whereKey($id)->first() : null;
     }

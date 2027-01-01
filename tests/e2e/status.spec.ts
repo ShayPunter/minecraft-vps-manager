@@ -199,8 +199,16 @@ test('Stop asks first while people are playing, and when nobody knows', async ({
     await expect(dialog).toHaveCount(0);
 
     // Coming back to the tab brings the new count straight away, long before the next check.
-    await changeAnswers(page, 'busy-server', { players_online: 3 });
+    const latestStop = card.locator('[data-test="server-latest-stop"]');
+    await expect(latestStop).toHaveCount(0);
+    await changeAnswers(page, 'busy-server', {
+        players_online: 3,
+        max_uptime_ends_at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
     await expect(card).toContainText('3 playing');
+    await expect(latestStop).toHaveText(
+        /^Stops .*\d\d:\d\d at the latest, also with players on\.$/,
+    );
     await stop.click();
     await expect(dialog).toContainText(
         '3 people are playing and will be disconnected. The world is saved first.',

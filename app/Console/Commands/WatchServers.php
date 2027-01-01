@@ -17,9 +17,9 @@ class WatchServers extends Command
 {
     public function handle(Watchdog $watchdog): int
     {
-        $watchdog->watch();
+        $ok = $watchdog->watch();
         Heartbeat::beat(Heartbeat::SCHEDULER);
 
-        return self::SUCCESS;
+        return $ok ? self::SUCCESS : self::FAILURE;
     }
 }

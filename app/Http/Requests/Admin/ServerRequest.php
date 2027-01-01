@@ -143,6 +143,8 @@ class ServerRequest extends FormRequest
             'idle_minutes' => ['required', 'integer', 'min:5', 'max:240'],
             // Blank = the defaults (Server::bootTimeoutMinutes()).
             'boot_timeout_minutes' => ['nullable', 'integer', 'min:10', 'max:'.config('minecraft.max_boot_timeout_minutes')],
+            // Blank = no limit (#7837). A month at most.
+            'max_uptime_hours' => ['nullable', 'integer', 'min:1', 'max:720'],
             'subdomain' => [
                 'nullable', 'string', 'max:190', 'regex:'.Server::SUBDOMAIN_PATTERN,
                 Rule::unique(Server::class, 'subdomain')->ignore($server instanceof Server ? $server->id : null),

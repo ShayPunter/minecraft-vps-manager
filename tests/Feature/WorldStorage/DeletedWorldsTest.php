@@ -6,12 +6,19 @@ use App\Enums\Visibility;
 use App\Minecraft\Software;
 use App\Models\DeletedWorld;
 use App\Models\Server;
+use App\Models\ServerRun;
 use App\Models\User;
 use App\Models\WorldArchive;
 use App\Models\WorldStorageSetting;
+use App\Servers\ServerLauncher;
+use App\Servers\StartRefused;
+use App\Servers\VersionUpdates;
 use App\WorldStorage\Archives;
 use App\WorldStorage\DeletedWorlds;
+use App\WorldStorage\RangeReader;
 use App\WorldStorage\WorldStorage;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Inertia\Testing\AssertableInertia;
@@ -81,7 +88,7 @@ class DeletedWorldsTest extends WorldStorageTestCase
             ->where('deletedWorlds.0.delete_after', $world->delete_after->toIso8601String())
             ->missing('deletedWorlds.0.server'));
 
-        Artisan::call('app:world-history');
+        Artisan::call('app:world-history', ['--names' => true]);
         $output = Artisan::output();
         $this->assertStringContainsString('survival (deleted 2026-12-01 12:00)', $output);
         $this->assertStringContainsString('survival/new.zip, goes 2026-12-31 12:00', $output);
@@ -122,7 +129,7 @@ class DeletedWorldsTest extends WorldStorageTestCase
         $this->assertSame(['survival/a.zip', 'survival/b.zip'], DeletedWorld::query()->orderBy('path')->pluck('path')->all());
         $this->assertFileExists($this->storageRoot.'/survival/a.zip');
         $this->assertFileExists($this->storageRoot.'/survival/b.zip');
-        Artisan::call('app:world-history');
+        Artisan::call('app:world-history', ['--names' => true]);
         $this->assertStringContainsString('survival/a.zip, goes never', Artisan::output());
 
         // The older one comes back with the version it was saved on, and the other one stays.
@@ -135,6 +142,69 @@ class DeletedWorldsTest extends WorldStorageTestCase
         $this->delete('/admin/world-storage/deleted/'.DeletedWorld::query()->sole()->id)->assertRedirect('/admin/world-storage');
         $this->assertFileDoesNotExist($this->storageRoot.'/survival/b.zip');
         $this->assertFileExists($this->storageRoot.'/survival/a.zip');
+    }
+
+    public function test_a_start_during_the_delete_stops_the_delete(): void
+    {
+        $server = $this->server();
+        $this->save($server, 'old.zip');
+        $newest = $this->save($server, 'new.zip');
+
+        // Someone starts it after the first check, while the older worlds are being removed.
+        $this->app->bind(DeletedWorlds::class, fn ($app) => new class($app->make(WorldStorage::class), $app->make(Archives::class), $app->make(VersionUpdates::class)) extends DeletedWorlds
+        {
+            public function worthKeeping(Server $server): Collection
+            {
+                app(ServerLauncher::class)->start($server, null, null);
+
+                return parent::worthKeeping($server);
+            }
+        });
+
+        $this->actingAs($this->admin)->delete('/admin/servers/survival', ['delete_archives' => '1'])
+            ->assertInertiaFlash('toast.message', 'Stop Survival before deleting it.');
+
+        $this->assertNotNull($server->fresh());
+        $this->assertTrue($server->activeRun()->exists());
+        $this->assertNotNull($newest->fresh());
+        $this->assertSame(0, DeletedWorld::query()->count());
+    }
+
+    public function test_a_save_made_during_the_delete_is_kept_too(): void
+    {
+        $server = $this->server();
+        $this->save($server, 'new.zip');
+
+        $this->app->bind(Archives::class, fn ($app) => new class($app->make(WorldStorage::class), $app->make(RangeReader::class), $app->make(Repository::class)) extends Archives
+        {
+            public function deleteAllBut(Server $server, array $keep): array
+            {
+                $failed = parent::deleteAllBut($server, $keep);
+                app(WorldStorage::class)->disk()->put('survival/newer.zip', 'newer');
+                $this->record($server, 'survival/newer.zip', 5, hash('sha256', 'newer'), 'save', null, null, []);
+
+                return $failed;
+            }
+        });
+
+        $this->deleteWithWorlds($server);
+
+        $this->assertEqualsCanonicalizing(['survival/new.zip', 'survival/newer.zip'], DeletedWorld::query()->pluck('path')->all());
+    }
+
+    public function test_a_server_deleted_meanwhile_isnt_started(): void
+    {
+        $server = $this->server(['eula_accepted_at' => now()]);
+        Server::query()->whereKey($server->id)->delete();
+
+        try {
+            app(ServerLauncher::class)->start($server, $this->admin, null);
+            $this->fail('Expected a refusal.');
+        } catch (StartRefused $e) {
+            $this->assertSame("Survival was just deleted, so it can't be started.", $e->getMessage());
+        }
+
+        $this->assertSame(0, ServerRun::query()->count());
     }
 
     public function test_a_server_without_a_world_leaves_nothing_to_list(): void

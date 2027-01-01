@@ -40,9 +40,10 @@ vite-plus, so read its [advisories](https://github.com/voidzero-dev/vite-plus/se
   command then needs `--email` (and `--name` for a new account), and generates and prints a
   password when `--password` is left out (#5299). Every failure ends "Nothing was changed."
   with exit 1. `php artisan app:users` lists id, email and role to check the result.
-- "Where did my world go?": `php artisan app:world-history [slug]` (reads only, safe to paste: no addresses, logins
-  or error text) lists every run and save per server, and the zips in storage no server knows (a deleted
-  server's). `tinker --execute` prints nothing in Forge's Commands panel, so checks on production need a command.
+- "Where did my world go?": `php artisan app:world-history [slug]` (reads only; no addresses, logins or error
+  text, but server names and run times, private servers' too, so give a slug before pasting it somewhere) lists
+  every run and save per server, and the zips in storage no server knows (a deleted server's). Files people named
+  themselves show as folder and size; `--names` prints them (#7199). `tinker --execute` prints nothing in Forge's Commands panel, so checks on production need a command.
 - Checks, same as CI (`.github/workflows/ci.yml`, one job named **Tests**, the required
   check on `main`): `vendor/bin/pint --test`, `vendor/bin/phpstan analyse --memory-limit=1G`
   (the default 128M crashes a worker), `npm run build` (generates Wayfinder routes in
@@ -153,6 +154,10 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   with nobody on, counted from `online_at` or the last ping with players, so boot time never
   counts; `ServerRun::idleStopsAt()`, which `ServerPresenter` also sends as `stops_at` +
   `stops_in_seconds` so the pages count down to the same minute with `useCountdown`, #5378).
+  Maximum uptime (#7837): `servers.max_uptime_hours` (1–720, null = no limit), read live.
+  `stopAtMaxUptime()` stops an online run that many hours after `online_at`, whoever is on
+  (`stop_reason` `max_uptime`, the normal saving stop), with one alert an hour before
+  (`max_uptime_alerted_hours`); the cards show the time (`max_uptime_ends_at`).
   Start estimates (#5379, `App\Servers\BootEstimate`): median Start → Online of the
   server's last 5 runs that came online, installs (installable software, run without a
   world archive) and ordinary starts counted apart, else no estimate. Never other servers'
@@ -165,7 +170,12 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   the VPS name so a run still provisioning isn't hit; one alert per run older than
   `MVM_MAX_RUN_HOURS` (8)). Players come from Minecraft's server-list ping
   (`TcpMinecraftProbe::playersOnline`, checked against a real vanilla server in Docker);
-  no answer counts as idle.
+  no answer counts as idle. Every step and every run has its own try (#7215): an unexpected
+  error is logged, the rest goes on, and the command exits 1. `SchedulerAlerts`: that exit alerts
+  once an hour per command, and the sweep alerts when `servers:watch` hasn't finished for 10
+  minutes or the queue worker ran no heartbeat job for 30 (not while it's on another job).
+  `withoutOverlapping(10)` / `(30)`, so a pass that died can't block the next for a day. When the
+  whole scheduler stops, nothing in the app can say so.
 - Stopping: `ServerLauncher::requestStop()` sets `stopping` (atomic update, so two clicks
   or the watchdog can't double up) and queues `StopServerRun` (1 try, 11400 s timeout; the
   database queue's `retry_after` defaults to 14700 for it). `stop()`: a run that was ever
@@ -912,7 +922,7 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   server; status = name + a state line (Asleep / Starting with `BootEstimate` / Online:
   "refresh" or, with no own record, its IP / Stopping), version name = the state with
   protocol -1 (the client shows it in red where the player count goes), favicon from
-  `Favicons` (the sweep fetches `icon_url` with `Http::` and caches a 64×64 PNG data URI
+  `Favicons` (the sweep fetches `icon_url` with `PinnedHttpsFetcher`, 2 MB and 2048 px at most, and caches a 64×64 PNG data URI
   for a day, failures for an hour; needs GD: local PHP here lacks it, load it with
   `-d extension=<php dir>/ext/php_gd.dll` and run `vendor/bin/phpunit` directly, since
   `artisan test` drops `-d`; CI installs gd). Join = `ServerLauncher::start($server,

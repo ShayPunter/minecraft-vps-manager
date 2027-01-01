@@ -54,7 +54,13 @@ export type ServerSummary = {
     progress: string | null;
     /** Why and when it stopped, while it's off and nothing went wrong (#6741). */
     last_stop: {
-        reason: 'idle' | 'admin' | 'starter' | 'update' | 'other';
+        reason:
+            | 'idle'
+            | 'max_uptime'
+            | 'admin'
+            | 'starter'
+            | 'update'
+            | 'other';
         at: string;
         saved: boolean;
     } | null;
@@ -75,6 +81,8 @@ export type ServerSummary = {
     stops_at: string | null;
     /** Seconds left at the time of the answer (0 = due); null unless online. */
     stops_in_seconds: number | null;
+    /** When its maximum uptime ends, whoever is on (#7837); null without one, or unless online. */
+    max_uptime_ends_at: string | null;
     /** Median Start → Online of recent starts (#5379); null without history or once online. */
     typical_boot_seconds: number | null;
     /** Seconds since Start while starting, else null. */
@@ -168,6 +176,7 @@ export type ServerDefinition = {
     java_version: number;
     idle_minutes: number;
     boot_timeout_minutes?: number | null;
+    max_uptime_hours?: number | null;
     subdomain: string | null;
     wake_on_join?: boolean;
     eula_accepted_at?: string | null;

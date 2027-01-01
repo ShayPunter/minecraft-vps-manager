@@ -26,7 +26,7 @@ class ServerFiles
     public const DIR = WorldSync::DIR.'/files';
 
     // server.properties keys: lowercase words with dots or dashes (level-seed, query.port).
-    public const KEY_PATTERN = '/^[a-z0-9][a-z0-9.-]{0,63}$/';
+    public const KEY_PATTERN = '/^[a-z0-9][a-z0-9.-]{0,63}$/D';
 
     /**
      * Keys the app sets on every start, whatever the world or the admin says (#6119): the
@@ -35,7 +35,7 @@ class ServerFiles
     public const APP_SET = ['server-port'];
 
     // Java edition names: 3–16 letters, digits or underscores.
-    public const PLAYER_PATTERN = '/^[A-Za-z0-9_]{3,16}$/';
+    public const PLAYER_PATTERN = '/^[A-Za-z0-9_]{3,16}$/D';
 
     /**
      * The settings with their own field in the form. Everything else goes in the free box.
