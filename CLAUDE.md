@@ -23,6 +23,13 @@ its `composer/composer.phar`. TypeScript stays on 6.x (Dependabot ignores >=7: v
 can't run on TS 7's native compiler). The 2022/2023 Laravel 10 / Jetstream / Linode code
 was replaced wholesale; it's in git history before #5280 if anyone needs to look.
 
+Versions (#7183): new releases wait 7 days (`composer.json` `policy.cooldown`, `.npmrc` `min-release-age`, Dependabot's
+`cooldown`); installing from a lock file isn't affected. Only a named security fix may skip it, for that one package. Actions
+in `ci.yml` are pinned to a commit, images (also in `tests/ftps/server.sh`) to a digest. `vite-plus`, the `vite` alias and
+`overrides.vite` move together by hand (`npm view vite-plus@<v> dependencies.vite`); `npm audit` and Dependabot don't report
+vite-plus, so read its [advisories](https://github.com/voidzero-dev/vite-plus/security/advisories) with the weekly updates.
+`WorkflowsTest` checks all of this.
+
 ## Commands
 
 - Install: `composer install`, `npm ci`.

@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: "weekly"
     cooldown:
-      default-days: 5
+      default-days: 7
     groups:
       github-actions:
         patterns:
@@ -16,7 +16,7 @@ updates:
     schedule:
       interval: "weekly"
     cooldown:
-      default-days: 5
+      default-days: 7
     groups:
       composer:
         update-types: ["minor", "patch"]
@@ -26,12 +26,14 @@ updates:
     schedule:
       interval: "weekly"
     cooldown:
-      default-days: 5
+      default-days: 7
     groups:
       npm:
         update-types: ["minor", "patch"]
     ignore:
       # vite is aliased to Vite+'s core and moves with vite-plus; bump them together by hand.
+      # That also silences their advisories: check https://github.com/voidzero-dev/vite-plus/security/advisories
+      # with the weekly updates.
       - dependency-name: "vite"
       - dependency-name: "vite-plus"
       # TypeScript 7 (the native compiler) has no JS compiler API, so vue-tsc can't run on it

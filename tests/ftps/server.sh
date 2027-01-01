@@ -31,8 +31,9 @@ pasv_min_port=21100
 pasv_max_port=21110
 pasv_address=127.0.0.1
 CONF
+# alpine 3.22, pinned like the images in ci.yml.
 docker run -d --rm --name mvm-ftps-test -p 127.0.0.1:2121:2121 -p 127.0.0.1:21100-21110:21100-21110 \
-    alpine:3.22 sleep 3600 >/dev/null
+    alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f sleep 3600 >/dev/null
 docker cp "$DIR/vsftpd.conf" mvm-ftps-test:/etc/vsftpd-test.conf >/dev/null
 docker cp "$DIR/server.pem" mvm-ftps-test:/etc/vsftpd.pem >/dev/null
 docker cp "$DIR/server.key" mvm-ftps-test:/etc/vsftpd.key >/dev/null
