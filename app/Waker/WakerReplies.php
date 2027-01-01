@@ -5,6 +5,7 @@ namespace App\Waker;
 use App\Dns\Dns;
 use App\Enums\RunStatus;
 use App\Enums\Visibility;
+use App\Http\ClientIp;
 use App\Models\Server;
 use App\Models\ServerRun;
 use App\Servers\BootEstimate;
@@ -99,7 +100,7 @@ class WakerReplies implements Replies
             return "You aren't on this server's whitelist, so joining doesn't start it.";
         }
 
-        if (! RateLimiter::attempt("waker-start:{$ip}", self::STARTS_PER_MINUTE, fn (): bool => true, 60)) {
+        if (! RateLimiter::attempt('waker-start:'.ClientIp::group($ip), self::STARTS_PER_MINUTE, fn (): bool => true, 60)) {
             return 'Too many tries. Wait a minute and join again.';
         }
 

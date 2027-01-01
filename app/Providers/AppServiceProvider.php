@@ -8,6 +8,7 @@ use App\Cloud\HetznerCloud;
 use App\Dns\CloudflareDns;
 use App\Dns\DnsProvider;
 use App\Dns\FakeDnsProvider;
+use App\Http\ClientIp;
 use App\Http\TooManyTries;
 use App\Minecraft\FakePlayers;
 use App\Minecraft\FakeVersions;
@@ -144,7 +145,7 @@ class AppServiceProvider extends ServiceProvider
 
         // Start creates a VPS (real money): a few a minute per person, or per IP for guests.
         RateLimiter::for('server-start', fn (Request $request): Limit => Limit::perMinute(5)
-            ->by($request->user()?->id !== null ? 'user:'.$request->user()->id : 'ip:'.$request->ip()));
+            ->by($request->user()?->id !== null ? 'user:'.$request->user()->id : 'ip:'.ClientIp::key($request)));
 
         TooManyTries::register();
         SecurityLog::register();
@@ -155,8 +156,8 @@ class AppServiceProvider extends ServiceProvider
         // fill the bucket and the real shipper got 429s. The per-IP cap bounds one caller
         // across every run id.
         RateLimiter::for('run-log', fn (Request $request): array => [
-            Limit::perMinute(120)->by('run:'.(string) $request->route('run').'|ip:'.$request->ip()),
-            Limit::perMinute(300)->by('run-log-ip:'.$request->ip()),
+            Limit::perMinute(120)->by('run:'.(string) $request->route('run').'|ip:'.ClientIp::key($request)),
+            Limit::perMinute(300)->by('run-log-ip:'.ClientIp::key($request)),
         ]);
     }
 

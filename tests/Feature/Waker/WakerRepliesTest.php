@@ -346,6 +346,14 @@ class WakerRepliesTest extends TestCase
         }
 
         $this->assertSame('Too many tries. Wait a minute and join again.', $this->replies()->join('atm9.example.com', 'Steve', self::IP));
+
+        // An IPv6 network counts as one address (#8379).
+        for ($i = 1; $i <= WakerReplies::STARTS_PER_MINUTE; $i++) {
+            $this->assertStringContainsString("can't start", $this->replies()->join('atm9.example.com', 'Steve', "2001:db8:1:2::{$i}"));
+        }
+
+        $this->assertSame('Too many tries. Wait a minute and join again.', $this->replies()->join('atm9.example.com', 'Steve', '2001:db8:1:2:ffff::1'));
+        $this->assertStringContainsString("can't start", $this->replies()->join('atm9.example.com', 'Steve', '2001:db8:1:3::1'));
         // Another address isn't held up.
         $this->assertStringContainsString("can't start", $this->replies()->join('atm9.example.com', 'Steve', '198.51.100.8'));
     }

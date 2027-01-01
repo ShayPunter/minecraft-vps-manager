@@ -2,6 +2,8 @@
 
 namespace App\Waker;
 
+use App\Http\ClientIp;
+
 /**
  * One connection to the waker (#5620), as a state machine over the bytes that arrive.
  *
@@ -165,7 +167,7 @@ final class Session
      */
     private function withinLimit(): void
     {
-        if (! $this->limit->allow($this->ip)) {
+        if (! $this->limit->allow(ClientIp::group($this->ip))) {
             throw new ProtocolError('Too many requests.');
         }
     }

@@ -7,8 +7,9 @@
 |
 | minecraft.shaypunter.co.uk sits behind Cloudflare, so the address PHP sees is Cloudflare's
 | edge, not the visitor. Trusting Cloudflare's ranges makes $request->ip()
-| the visitor again (from X-Forwarded-For, which Cloudflare appends to), so
-| rate limits (login, server starts, run-log intake) hit one visitor, not everyone on an edge.
+| the visitor again, so rate limits (login, server starts, run-log intake) hit
+| one visitor, not everyone on an edge. The address is the one in CF-Connecting-IP,
+| which the VisitorAddressFromCloudflare middleware puts in X-Forwarded-For (#8379).
 | Only X-Forwarded-For and X-Forwarded-Proto are trusted (bootstrap/app.php):
 | Cloudflare passes a visitor's own X-Forwarded-Host through untouched.
 |
