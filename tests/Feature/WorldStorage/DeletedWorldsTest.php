@@ -88,7 +88,7 @@ class DeletedWorldsTest extends WorldStorageTestCase
             ->where('deletedWorlds.0.delete_after', $world->delete_after->toIso8601String())
             ->missing('deletedWorlds.0.server'));
 
-        Artisan::call('app:world-history');
+        Artisan::call('app:world-history', ['--names' => true]);
         $output = Artisan::output();
         $this->assertStringContainsString('survival (deleted 2026-12-01 12:00)', $output);
         $this->assertStringContainsString('survival/new.zip, goes 2026-12-31 12:00', $output);
@@ -129,7 +129,7 @@ class DeletedWorldsTest extends WorldStorageTestCase
         $this->assertSame(['survival/a.zip', 'survival/b.zip'], DeletedWorld::query()->orderBy('path')->pluck('path')->all());
         $this->assertFileExists($this->storageRoot.'/survival/a.zip');
         $this->assertFileExists($this->storageRoot.'/survival/b.zip');
-        Artisan::call('app:world-history');
+        Artisan::call('app:world-history', ['--names' => true]);
         $this->assertStringContainsString('survival/a.zip, goes never', Artisan::output());
 
         // The older one comes back with the version it was saved on, and the other one stays.

@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Cloud\CloudProvider;
 use App\Cloud\FakeCloudProvider;
+use App\Enums\Visibility;
+use App\Models\DeletedWorld;
 use App\Models\Server;
 use App\Models\WorldStorageSetting;
 use App\Servers\ServerLauncher;
@@ -54,7 +56,9 @@ class WorldHistoryCommandTest extends TestCase
         $this->assertStringContainsString("run {$run->id}: ", $output);
         $this->assertStringContainsString("started with no save, made save {$archive->id}", $output);
         $this->assertStringContainsString("{$archive->path}, current", $output);
-        $this->assertStringContainsString('vanilla/from-a-deleted-server.zip, 0 MB', $output);
+        $this->assertStringContainsString('vanilla/(a file someone named), 0 MB', $output);
+        $this->assertStringNotContainsString('from-a-deleted-server', $output);
+        $this->assertStringContainsString('vanilla/from-a-deleted-server.zip, 0 MB', $this->history('--names'));
         $this->assertSame(1, substr_count($output, $archive->path), 'A known save is not listed as unknown.');
         // Safe to paste somewhere.
         $this->assertNotSame('', $ip);
@@ -63,6 +67,33 @@ class WorldHistoryCommandTest extends TestCase
         // Nothing changed.
         $this->assertTrue($disk->exists('vanilla/from-a-deleted-server.zip'));
         $this->assertTrue($disk->exists($archive->path));
+    }
+
+    public function test_one_slug_shows_nothing_of_the_others_and_hidden_servers_are_marked(): void
+    {
+        Server::factory()->create(['slug' => 'open', 'visibility' => Visibility::Public]);
+        Server::factory()->create(['slug' => 'secret', 'visibility' => Visibility::Link]);
+
+        foreach (['open', 'secret', 'open-2'] as $slug) {
+            DeletedWorld::query()->forceCreate([
+                'server_name' => $slug, 'server_slug' => $slug, 'path' => "{$slug}/20261201-101500-abc123-save.zip",
+                'server' => [], 'archive' => [], 'size' => 5_242_880, 'saved_at' => now(), 'delete_after' => now()->addDays(30),
+            ]);
+            $this->app->make(WorldStorage::class)->disk()->put("{$slug}/20261202-101500-def456-upload.zip", 'zip');
+        }
+
+        $output = $this->history('open');
+
+        $this->assertStringContainsString('## open (server', $output);
+        $this->assertStringContainsString('open/20261201-101500-abc123-save.zip', $output);
+        $this->assertStringContainsString('open/20261202-101500-def456-upload.zip, 0 MB', $output);
+        $this->assertStringNotContainsString('secret', $output);
+        $this->assertStringNotContainsString('open-2', $output);
+
+        $all = $this->history();
+        $this->assertMatchesRegularExpression('/^## secret \(server \d+\) \[Link only\], made/m', $all);
+        $this->assertMatchesRegularExpression('/^## open \(server \d+\), made/m', $all);
+        $this->assertStringContainsString('open-2/20261202-101500-def456-upload.zip', $all);
     }
 
     public function test_it_can_show_one_server_and_survives_missing_storage(): void

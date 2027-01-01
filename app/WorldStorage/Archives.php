@@ -33,6 +33,9 @@ class Archives
      */
     public const IMPORT_FOLDER = 'import';
 
+    /** What newPath() makes (and DirectUploads' unfinished `.part`). */
+    public const OWN_PATH_PATTERN = '#^[a-z0-9-]+/\d{8}-\d{6}-[a-z0-9]{6}-(?:save|upload|link)\.(?:zip|tar\.gz)(?:\.part)?$#D';
+
     /** A file name in the import folder that the app (and prepare.sh) can use as it is. */
     public const IMPORT_NAME_PATTERN = '/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,150}\.'.ArchiveFormat::SUFFIX_PATTERN.'$/';
 

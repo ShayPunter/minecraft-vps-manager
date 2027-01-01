@@ -124,6 +124,28 @@ class ProfileUpdateTest extends TestCase
         $this->assertNull($user->fresh());
     }
 
+    public function test_the_last_admin_cant_delete_their_account(): void
+    {
+        $admin = User::factory()->admin()->create();
+        User::factory()->create();
+
+        $this->actingAs($admin)
+            ->from(route('profile.edit'))
+            ->delete(route('profile.destroy'), ['password' => 'password'])
+            ->assertRedirect(route('profile.edit'))
+            ->assertSessionHasErrors(['password' => "You're the only admin. Make someone else an admin first, under Admin → Users."]);
+
+        $this->assertAuthenticatedAs($admin);
+        $this->assertNotNull($admin->fresh());
+
+        // With a second admin it's fine.
+        $other = User::factory()->admin()->create();
+        $this->delete(route('profile.destroy'), ['password' => 'password'])->assertRedirect(route('home'));
+        $this->assertGuest();
+        $this->assertNull($admin->fresh());
+        $this->assertNotNull($other->fresh());
+    }
+
     public function test_correct_password_must_be_provided_to_delete_account()
     {
         $user = User::factory()->create();
