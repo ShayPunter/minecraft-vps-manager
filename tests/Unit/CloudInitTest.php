@@ -36,7 +36,7 @@ class CloudInitTest extends TestCase
     {
         $config = $this->decode(CloudInit::for($this->server()));
 
-        $this->assertSame(['openjdk-21-jre-headless', 'zip', 'unzip'], $config['packages']);
+        $this->assertSame(['openjdk-21-jre-headless', 'zip', 'unzip', 'ufw'], $config['packages']);
         $this->assertSame(['systemctl', 'daemon-reload'], end($config['runcmd']));
         $this->assertNotContains(['systemctl', 'enable', '--now', 'minecraft-vanilla.service'], $config['runcmd']);
         $this->assertContains(['mkdir', '-p', '/opt/minecraft/vanilla'], $config['runcmd']);
@@ -49,6 +49,12 @@ class CloudInitTest extends TestCase
         $this->assertStringContainsString("User=minecraft\n", $unit);
         $this->assertStringContainsString("WorkingDirectory=/opt/minecraft/vanilla\n", $unit);
         $this->assertStringContainsString("ExecStart=/usr/local/bin/mvm-start\n", $unit);
+        // #7205: the cloud's own data is for root, and nothing of this user starts by itself.
+        $this->assertStringContainsString("\nIPAddressDeny=169.254.169.254\n", $unit);
+
+        foreach (['/etc/cron.deny', '/etc/at.deny'] as $path) {
+            $this->assertSame(['path' => $path, 'append' => true, 'permissions' => '0644', 'content' => "minecraft\n"], $files[$path]);
+        }
     }
 
     public function test_the_name_never_reaches_the_document(): void

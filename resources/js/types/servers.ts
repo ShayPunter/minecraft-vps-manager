@@ -177,6 +177,7 @@ export type ServerDefinition = {
     idle_minutes: number;
     boot_timeout_minutes?: number | null;
     max_uptime_hours?: number | null;
+    extra_ports?: string | null;
     subdomain: string | null;
     wake_on_join?: boolean;
     eula_accepted_at?: string | null;

@@ -15,14 +15,17 @@ use App\Minecraft\Software;
 use App\Minecraft\VersionSource;
 use App\Minecraft\VersionSourceException;
 use App\Models\Server;
+use App\Servers\Firewall;
 use App\Servers\ServerCatalog;
 use App\Servers\ServerConfigForm;
 use App\Servers\UpdateRefused;
 use App\Servers\VersionUpdates;
+use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
+use InvalidArgumentException;
 
 /**
  * Create and edit a server. Admin-only (the route group), so authorize() just checks that.
@@ -145,6 +148,14 @@ class ServerRequest extends FormRequest
             'boot_timeout_minutes' => ['nullable', 'integer', 'min:10', 'max:'.config('minecraft.max_boot_timeout_minutes')],
             // Blank = no limit (#7837). A month at most.
             'max_uptime_hours' => ['nullable', 'integer', 'min:1', 'max:720'],
+            // What the VPS's firewall opens next to Minecraft's port (#7212). Blank = nothing.
+            'extra_ports' => ['nullable', 'string', 'max:200', function (string $attribute, mixed $value, Closure $fail): void {
+                try {
+                    Firewall::ports(is_string($value) ? $value : '');
+                } catch (InvalidArgumentException $e) {
+                    $fail($e->getMessage());
+                }
+            }],
             'subdomain' => [
                 'nullable', 'string', 'max:190', 'regex:'.Server::SUBDOMAIN_PATTERN,
                 Rule::unique(Server::class, 'subdomain')->ignore($server instanceof Server ? $server->id : null),

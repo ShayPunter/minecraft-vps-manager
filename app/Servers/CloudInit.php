@@ -44,7 +44,8 @@ class CloudInit
             'package_update' => true,
             // zip/unzip pack and unpack worlds (#5288, WorldSync); curl (FTP storage) and
             // the OpenSSH sftp client are in Hetzner's Ubuntu image already.
-            'packages' => ["openjdk-{$java}-jre-headless", 'zip', 'unzip'],
+            // ufw is the firewall prepare.sh switches on (#7212).
+            'packages' => ["openjdk-{$java}-jre-headless", 'zip', 'unzip', 'ufw'],
             'write_files' => [
                 [
                     'path' => '/usr/local/bin/mvm-start',
@@ -58,6 +59,9 @@ class CloudInit
                     'encoding' => 'b64',
                     'content' => base64_encode(self::unit($server->slug, $dir)),
                 ],
+                // Nothing of Minecraft's user may start by itself after a stop (#7205).
+                ['path' => '/etc/cron.deny', 'append' => true, 'permissions' => '0644', 'content' => "minecraft\n"],
+                ['path' => '/etc/at.deny', 'append' => true, 'permissions' => '0644', 'content' => "minecraft\n"],
             ],
             'runcmd' => [
                 ['useradd', '--system', '--home-dir', self::BASE_DIR, '--shell', '/usr/sbin/nologin', 'minecraft'],
@@ -201,6 +205,9 @@ class CloudInit
             # journald keeps every line: by default it drops a service's output past 10,000
             # lines in 30 s, and a big modpack's boot prints more (Shay, Nov 29).
             LogRateLimitIntervalSec=0
+            # The cloud's own data about this VPS is for root only (#7205; prepare.sh has a
+            # firewall rule for the same).
+            IPAddressDeny=169.254.169.254
 
             [Install]
             WantedBy=multi-user.target

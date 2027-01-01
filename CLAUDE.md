@@ -158,6 +158,11 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   with nobody on, counted from `online_at` or the last ping with players, so boot time never
   counts; `ServerRun::idleStopsAt()`, which `ServerPresenter` also sends as `stops_at` +
   `stops_in_seconds` so the pages count down to the same minute with `useCountdown`, #5378).
+  Firewall (#7212, `App\Servers\Firewall`): prepare.sh switches ufw on right before the start:
+  25565/tcp and `servers.extra_ports` for everyone, 22 only for the address in `$SSH_CONNECTION`.
+  A `systemd-run` timer (`mvm-firewall-undo`, 180 s) switches it off again unless the app logs in
+  (`Firewall::CONFIRM`) and ends it; `prepared_at` is only set after that login. `ufw` comes before
+  `closedPortScript()`, whose DROP must stay on top.
   Maximum uptime (#7837): `servers.max_uptime_hours` (1–720, null = no limit), read live.
   `stopAtMaxUptime()` stops an online run that many hours after `online_at`, whoever is on
   (`stop_reason` `max_uptime`, the normal saving stop), with one alert an hour before
@@ -452,7 +457,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   exit 75 (another script holds the `flock`) → `prepare_queued_at` cleared, tried on the
   next check; any other failure → `abandon()` (VPS deleted, run failed). **save.sh** (in
   `stop()`, after the clean `systemctl stop`, for runs with `prepared_at` or `online_at`):
-  refuses while the unit is active, removes symbolic links (each named in the output, #5527)
+  refuses while the unit is active, ends whatever the `minecraft` user still runs (exit 36 if that
+  fails: VPS kept), then reads, changes and zips the folder **as that user** (`$AS`, #7205; `cd /`
+  first, `find` can't start from /root as another user). It removes symbolic links (each named in the output, #5527)
   and zips the folder (`-y`, so zip never follows one),
   uploads `<path>.part`, downloads it again and compares the SHA-256, renames, prints
   `size=… sha256=…` (or `empty=1` for an empty or missing folder: on a run that was online that's a failed

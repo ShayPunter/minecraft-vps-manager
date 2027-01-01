@@ -226,6 +226,7 @@ const fieldSections: Record<string, SectionKey> = {
     idle_minutes: 'machine',
     boot_timeout_minutes: 'machine',
     max_uptime_hours: 'machine',
+    extra_ports: 'machine',
     software: 'software',
     minecraft_version: 'software',
     pack_url: 'software',

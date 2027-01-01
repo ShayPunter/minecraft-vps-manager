@@ -19,7 +19,8 @@ use InvalidArgumentException;
  *
  *   prepare: wait for cloud-init, download the current archive, check its size and SHA-256,
  *            unpack it into the server folder, start Minecraft.
- *   save:    (Minecraft already stopped) zip the server folder, upload it as `<path>.part`,
+ *   save:    (Minecraft already stopped) end whatever its user still runs, zip the server
+ *            folder as that user (#7205), upload it as `<path>.part`,
  *            download it again and compare the SHA-256, then rename it to `<path>`.
  *
  * The storage password or key only reaches the VPS while Minecraft isn't running: before the
@@ -214,7 +215,7 @@ class WorldSync
     {
         return <<<'SH'
             drop_windows_names() {
-                find "$1" -mindepth 1 \( -name '*\\*' -o -path "$1/[A-Za-z]:*" \) -prune -exec sh -c '
+                ${AS-} find "$1" -mindepth 1 \( -name '*\\*' -o -path "$1/[A-Za-z]:*" \) -prune -exec sh -c '
                     for item; do
                         printf "Left out %s: a mod made it from a Windows path.\n" "${item##*/}"
                         rm -rf "$item"
@@ -260,12 +261,12 @@ class WorldSync
     {
         return <<<'SH'
             bundled() {
-                unzip -p "$1" META-INF/versions.list 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print "versions/" $3; n = 1 } END { exit !n }' || return 1
-                unzip -p "$1" META-INF/libraries.list 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print "libraries/" $3; n = 1 } END { exit !n }' || return 1
+                ${AS-} unzip -p "$1" META-INF/versions.list 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print "versions/" $3; n = 1 } END { exit !n }' || return 1
+                ${AS-} unzip -p "$1" META-INF/libraries.list 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print "libraries/" $3; n = 1 } END { exit !n }' || return 1
             }
             server_files() {
                 bundled "$DIR/server.jar" || return 1
-                base=$(unzip -p "$DIR/server.jar" META-INF/download-context 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print $3; exit }')
+                base=$(${AS-} unzip -p "$DIR/server.jar" META-INF/download-context 2>/dev/null | tr -d '\r' | awk -F '\t' 'NF >= 3 { print $3; exit }')
                 if [ -n "$base" ]; then
                     case "$base" in */*) return 1 ;; esac
                     bundled "$DIR/cache/$base" || return 1
@@ -273,7 +274,7 @@ class WorldSync
                 fi
                 if [ "$1" = 1 ]; then
                     # A long manifest line goes on in the next one, after a space.
-                    unzip -p "$DIR/fabric-server-launch.jar" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r' \
+                    ${AS-} unzip -p "$DIR/fabric-server-launch.jar" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r' \
                         | awk '/^ / { line = line substr($0, 2); next } { print line; line = $0 } END { print line }' \
                         | sed -n 's/^Class-Path: //p' | tr ' ' '\n' | awk '/^libraries\// { print; n = 1 } END { exit !n }' || return 1
                 fi
@@ -315,11 +316,11 @@ class WorldSync
                 while IFS= read -r file; do
                     case "$file" in *..*) continue ;; cache/*/*) continue ;; versions/?*|libraries/?*|cache/mojang_?*.jar) ;; *) continue ;; esac
                     if [ ! -f "$DIR/$file" ] || grep -Fxq -e "$file" "$M/work/new-files"; then continue; fi
-                    rm -f "${DIR:?}/${file:?}" || continue
+                    ${AS-} rm -f "${DIR:?}/${file:?}" || continue
                     removed=$((removed + 1))
                     folder=$(dirname "$file")
                     while [ "$folder" != versions ] && [ "$folder" != libraries ] && [ "$folder" != . ]; do
-                        rmdir "$DIR/$folder" 2>/dev/null || break
+                        ${AS-} rmdir "$DIR/$folder" 2>/dev/null || break
                         folder=$(dirname "$folder")
                     done
                 done < "$M/old-files"
@@ -340,18 +341,92 @@ class WorldSync
      */
     private static function zipStep(Software $running): string
     {
-        return self::windowsNamesFunction()."drop_windows_names \"\$DIR\" || true\n".<<<'SH'
-            find "$DIR" -type l > "$M/work/links"
+        return self::handOverScript().self::windowsNamesFunction()."drop_windows_names \"\$DIR\" || true\n".<<<'SH'
+            ${AS-} find "$DIR" -type l > "$M/work/links"
             while IFS= read -r link; do
                 echo "Not saving the symbolic link ${link#"$DIR"/}."
-                rm -f "$link"
+                ${AS-} rm -f "$link"
             done < "$M/work/links"
             rm -f "$M/work/links"
 
             SH
             .(in_array($running, Software::versioned(), true) ? self::oldFilesStep($running) : '')
             .<<<'SH'
-            (cd "$DIR" && zip -q -r -y "$M/work/save.zip" .)
+            # Zipped as the minecraft user, which can't write in $M: in a folder of its own first.
+            box=$(mktemp -d /var/tmp/mvm-save.XXXXXXXX)
+            chown minecraft "$box"
+            ${AS-} sh -c 'cd "$1" && exec zip -q -r -y "$2" .' sh "$DIR" "$box/save.zip"
+            mv "$box/save.zip" "$M/work/save.zip"
+            rm -rf "${box:?}"
+
+            SH;
+    }
+
+    /**
+     * save.sh, before anything else in the folder (#7205): the unit has stopped, but a process a
+     * mod or start script left behind may not have. It's ended, or there's no save. From here on
+     * every command that reads or changes the folder runs as the minecraft user ($AS), so a save
+     * only ever holds what that user can read. What an admin put there as root becomes that
+     * user's first, so it's saved as before.
+     */
+    private static function handOverScript(): string
+    {
+        return <<<'SH'
+            # Nothing of the minecraft user may still run (#7205).
+            cd /
+            for tool in runuser pkill; do
+                if ! command -v "$tool" >/dev/null 2>&1; then echo "$tool isn't installed on the VPS."; exit 20; fi
+            done
+            left=0
+            for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                left=0
+                pkill -KILL -u minecraft || left=$?
+                if [ "$left" != 0 ]; then break; fi
+                sleep 1
+            done
+            # 1: nothing is running any more.
+            if [ "$left" != 1 ]; then echo "Something of the minecraft user is still running: not saving the world meanwhile."; exit 36; fi
+            find "$DIR" ! -user minecraft \( -type d -o -links 1 \) -exec chown -h minecraft:minecraft {} +
+            find "$DIR" ! -user minecraft > "$M/work/others"
+            while IFS= read -r other; do
+                echo "Not saving ${other#"$DIR"/}: it's another user's file."
+                rm -f "$other"
+            done < "$M/work/others"
+            rm -f "$M/work/others"
+            AS='runuser -u minecraft --'
+            # A mod can leave a file without any permissions; its owner has to be able to read it.
+            $AS chmod -R u+rwX "$DIR" || true
+
+            SH;
+    }
+
+    /**
+     * prepare.sh, before any program runs as the minecraft user (#7205): the cloud's own data
+     * about the VPS (169.254.169.254) is for root. The unit refuses the address by itself too, so
+     * a VPS without the firewall tool still starts, and says so.
+     */
+    private static function cloudDataScript(): string
+    {
+        return <<<'SH'
+            # The cloud's own data about this VPS is for root only (#7205).
+            cloud_data() { iptables "$1" OUTPUT -d 169.254.169.254 -m owner --uid-owner minecraft -j REJECT; }
+            if ! cloud_data -C >/dev/null 2>&1 && ! cloud_data -I; then
+                echo "Couldn't add the firewall rule for the cloud's own data; the Minecraft service still can't reach it."
+            fi
+
+            SH;
+    }
+
+    /** save.sh: the files admins edit in the app, as saved (#5377, ServerFiles). */
+    private static function savedFilesStep(): string
+    {
+        return <<<'SH'
+            # The files admins edit in the app, as saved (#5377, ServerFiles).
+            for name in server.properties run.sh user_jvm_args.txt whitelist.json ops.json; do
+                if [ -f "$DIR/$name" ] && [ ! -L "$DIR/$name" ] && [ "$(stat -c %s "$DIR/$name")" -le 65536 ]; then
+                    echo "mvmfile $name $(${AS-} base64 -w 0 "$DIR/$name")"
+                fi
+            done
 
             SH;
     }
@@ -798,6 +873,7 @@ class WorldSync
             mkdir -p "$M/work" "$DIR"
 
             SH
+            .self::cloudDataScript()
             .self::checkZipFunction()
             .$fetch
             .self::unlinkScript()
@@ -820,6 +896,7 @@ class WorldSync
             chown -R minecraft:minecraft /opt/minecraft
 
             SH
+            .Firewall::script(self::minecraftPort(), $server->extra_ports)
             .($closed ? self::closedPortScript(self::minecraftPort()) : '')
             .<<<'SH'
             systemctl start "$UNIT"
@@ -858,8 +935,8 @@ class WorldSync
         return $running !== Software::Fabric ? '' : <<<'SH'
             echo mvmmods
             if [ -d "$DIR/mods" ] && [ ! -L "$DIR/mods" ]; then
-                find "$DIR/mods" -maxdepth 1 -type f -name '*.jar' | sort | head -n 500 | while IFS= read -r mod; do
-                    echo "mvmmod $(sha512sum < "$mod" | cut -d " " -f 1) $(basename "$mod" | tr -d '\n' | base64 -w 0)"
+                ${AS-} find "$DIR/mods" -maxdepth 1 -type f -name '*.jar' | sort | head -n 500 | while IFS= read -r mod; do
+                    echo "mvmmod $(${AS-} cat "$mod" | sha512sum | cut -d " " -f 1) $(basename "$mod" | tr -d '\n' | base64 -w 0)"
                 done
             fi
 
@@ -937,7 +1014,7 @@ class WorldSync
     private static function levelName(string $folder = '$DIR'): string
     {
         return 'PROPERTIES="'.$folder."/server.properties\"\n".<<<'SH'
-            level=$(sed -n 's/^level-name=//p' "$PROPERTIES" 2>/dev/null | head -n 1 | tr -d '\r' || true)
+            level=$(${AS-} sed -n 's/^level-name=//p' "$PROPERTIES" 2>/dev/null | head -n 1 | tr -d '\r' || true)
             case "$level" in ''|/*|*..*) level=world ;; esac
 
             SH;
@@ -984,7 +1061,7 @@ class WorldSync
     {
         return ! in_array($running, Software::versioned(), true) ? '' : 'MAX_LEVEL='.WorldVersion::MAX_BYTES."\n".self::levelName().<<<'SH'
             if [ -f "$DIR/$level/level.dat" ] && [ "$(stat -c %s "$DIR/$level/level.dat")" -le "$MAX_LEVEL" ]; then
-                echo "mvmlevel $(base64 -w 0 "$DIR/$level/level.dat")"
+                echo "mvmlevel $(${AS-} base64 -w 0 "$DIR/$level/level.dat")"
             fi
 
             SH;
@@ -1020,14 +1097,9 @@ class WorldSync
             fi
             finish "$P.part" "$P"
             rm -f "$M/work/save.zip"
-            # The files admins edit in the app, as saved (#5377, ServerFiles).
-            for name in server.properties run.sh user_jvm_args.txt whitelist.json ops.json; do
-                if [ -f "$DIR/$name" ] && [ ! -L "$DIR/$name" ] && [ "$(stat -c %s "$DIR/$name")" -le 65536 ]; then
-                    echo "mvmfile $name $(base64 -w 0 "$DIR/$name")"
-                fi
-            done
 
             SH
+            .self::savedFilesStep()
             .self::levelStep($running)
             .self::modsStep($running)
             .<<<'SH'
@@ -1049,7 +1121,8 @@ class WorldSync
             exec 9>"$M/lock"
             if ! flock -n 9; then echo "Another world setup or save is still running on this VPS."; exit 75; fi
             # The storage login is only here while this script runs.
-            cleanup() { rm -rf "$M/work" "$M/key" "$M/password" "$M/askpass" "$M/curl.conf" "$M/known_hosts" "$M/get.conf" "$M/parts" "$M/complete.conf" "$M/files" "$M/changes" "$M/mrfiles"; }
+            box=
+            cleanup() { rm -rf ${box:+"$box"} "$M/work" "$M/key" "$M/password" "$M/askpass" "$M/curl.conf" "$M/known_hosts" "$M/get.conf" "$M/parts" "$M/complete.conf" "$M/files" "$M/changes" "$M/mrfiles"; }
             trap cleanup EXIT
 
             SH;
@@ -1243,14 +1316,9 @@ class WorldSync
                 exit 31
             fi
             rm -f "$M/work/save.zip"
-            # The files admins edit in the app, as saved (#5377, ServerFiles).
-            for name in server.properties run.sh user_jvm_args.txt whitelist.json ops.json; do
-                if [ -f "$DIR/$name" ] && [ ! -L "$DIR/$name" ] && [ "$(stat -c %s "$DIR/$name")" -le 65536 ]; then
-                    echo "mvmfile $name $(base64 -w 0 "$DIR/$name")"
-                fi
-            done
 
             SH
+            .self::savedFilesStep()
             .self::levelStep($running)
             .self::modsStep($running)
             .<<<'SH'

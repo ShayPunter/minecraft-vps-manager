@@ -172,7 +172,7 @@ class UpdateScriptTest extends TestCase
         $this->assertSame(28, $exit);
         $this->assertStringContainsString('not starting it', $output);
 
-        $this->assertStringNotContainsString('iptables', $this->prepare(Software::Vanilla, $plan));
+        $this->assertStringNotContainsString('shut iptables', $this->prepare(Software::Vanilla, $plan));
     }
 
     public function test_a_saved_world_is_only_installed_over_for_an_update(): void
@@ -180,6 +180,79 @@ class UpdateScriptTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
 
         $this->prepare(Software::Vanilla, new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(str_repeat('0', 40))]), upgrade: false);
+    }
+
+    public function test_a_save_only_starts_once_nothing_of_the_minecraft_user_runs(): void
+    {
+        $script = WorldSync::saveFiles($this->server(Software::Vanilla), $this->storage())['/root/.mvm/save.sh'][0];
+        $this->bin('runuser', 'echo "as $2: $4"');
+        $this->bin('find', ':');
+        $this->bin('sleep', 'echo "sleep $1"');
+        // Two tries find something to end, the third finds nothing (pkill says 1).
+        $this->bin('pkill', "echo \"pkill \$*\"; echo x >> '{$this->root}/tries'; [ \"\$(wc -l < '{$this->root}/tries')\" -lt 3 ]");
+
+        [$exit, $output] = $this->runPart($script, '# Nothing of the minecraft user', 'drop_windows_names() {');
+        $this->assertSame([0, "pkill -KILL -u minecraft\nsleep 1\npkill -KILL -u minecraft\nsleep 1\npkill -KILL -u minecraft\nas minecraft: chmod"], [$exit, $output]);
+
+        // One that won't go, or a pkill that fails (3): no save, so the VPS stays.
+        foreach (['exit 0', 'exit 3'] as $pkill) {
+            $this->bin('pkill', $pkill);
+            [$exit, $output] = $this->runPart($script, '# Nothing of the minecraft user', 'drop_windows_names() {');
+            $this->assertSame(36, $exit);
+            $this->assertStringContainsString('still running: not saving the world meanwhile.', $output);
+            $this->assertStringNotContainsString('as minecraft', $output);
+        }
+    }
+
+    public function test_the_rule_for_the_clouds_own_data_is_added_once_and_never_stops_a_start(): void
+    {
+        $script = $this->prepare(Software::Vanilla, new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(str_repeat('0', 40))]));
+        $rule = 'OUTPUT -d 169.254.169.254 -m owner --uid-owner minecraft -j REJECT';
+        $part = fn (): array => $this->runPart($script, "# The cloud's own data", 'check_zip() {');
+
+        $this->bin('iptables', 'echo "iptables $*"; [ "$1" = -I ]');
+        $this->assertSame([0, "iptables -I {$rule}"], $part());
+
+        $this->bin('iptables', 'echo "iptables $*"; [ "$1" = -C ]');
+        $this->assertSame([0, ''], $part(), "It's there already.");
+
+        $this->bin('iptables', 'exit 1');
+        [$exit, $output] = $part();
+        $this->assertSame(0, $exit);
+        $this->assertStringContainsString("Couldn't add the firewall rule", $output);
+    }
+
+    public function test_the_firewall_opens_ssh_for_the_app_only_and_a_failure_starts_without_it(): void
+    {
+        $script = $this->prepare(Software::Vanilla, new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(str_repeat('0', 40))]));
+        $off = "{$this->root}/firewall-off";
+        $script = str_replace("OFF='/root/.mvm/firewall-off'", "OFF='{$off}'", $script);
+        $run = fn (string $ssh): array => $this->runPart(str_replace('# The firewall (#7212)', "SSH_CONNECTION='{$ssh}'\n# The firewall (#7212)", $script), "SSH_CONNECTION='", 'systemctl start "$UNIT"');
+        $this->bin('ufw', "echo \"\$*\" >> '{$this->root}/calls'");
+        $this->bin('systemctl', ':');
+        $this->bin('systemd-run', "echo undo >> '{$this->root}/calls'");
+
+        $this->assertSame([0, 'The firewall is on. Open to everyone: 25565/tcp.'], $run('203.0.113.7 50000 198.51.100.1 22'));
+        $this->assertSame([
+            '--force reset', 'default deny incoming', 'default allow outgoing',
+            'allow proto tcp from 203.0.113.7 to any port 22', 'allow 25565/tcp', 'undo', '--force enable',
+        ], file("{$this->root}/calls", FILE_IGNORE_NEW_LINES));
+        $this->assertFileDoesNotExist($off);
+
+        // No timer to undo it, or no address to let in: it's off, and stays off on the next try.
+        foreach (['203.0.113.7 50000 198.51.100.1 22' => 'exit 1', '' => ':'] as $ssh => $timer) {
+            file_put_contents("{$this->root}/calls", '');
+            $this->bin('systemd-run', $timer);
+            [$exit, $output] = $run($ssh);
+            $this->assertSame(0, $exit);
+            $this->assertStringContainsString('starting without it', $output);
+            $calls = file("{$this->root}/calls", FILE_IGNORE_NEW_LINES);
+            $this->assertNotContains('--force enable', $calls);
+            $this->assertSame('--force disable', end($calls));
+            $this->assertFileExists($off);
+            $this->assertStringContainsString('stays off', $run($ssh)[1]);
+            unlink($off);
+        }
     }
 
     public function test_a_world_that_leaves_paper_gets_vanillas_folders(): void
@@ -312,7 +385,7 @@ class UpdateScriptTest extends TestCase
         $this->files(['C:\\Users\\PC\\Downloads/pack.txt', 'D:data/x', 'config/a\\b.toml', 'config/keep.toml', 'config/C:keep']);
         $save = WorldSync::saveFiles($this->server(Software::Modrinth), $this->storage())['/root/.mvm/save.sh'][0];
 
-        [$exit, $output] = $this->runPart($save, 'drop_windows_names() {', '(cd "$DIR" && zip');
+        [$exit, $output] = $this->runPart($save, 'drop_windows_names() {', '# Zipped as the minecraft user');
 
         $this->assertSame(0, $exit, $output);
         $this->assertStringContainsString('Left out C:\\Users\\PC\\Downloads: a mod made it from a Windows path.', $output);
@@ -415,7 +488,7 @@ class UpdateScriptTest extends TestCase
     /** @return array{0: int, 1: string} */
     private function dropOldFiles(Software $running): array
     {
-        return $this->runPart(WorldSync::saveFiles($this->server($running), $this->storage())['/root/.mvm/save.sh'][0], 'bundled() {', '(cd "$DIR" && zip');
+        return $this->runPart(WorldSync::saveFiles($this->server($running), $this->storage())['/root/.mvm/save.sh'][0], 'bundled() {', '# Zipped as the minecraft user');
     }
 
     public function test_an_updates_save_drops_the_files_only_the_old_version_used(): void
