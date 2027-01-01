@@ -38,3 +38,7 @@ updates:
       # (#5432). Stay on 6.x, the last JS release.
       - dependency-name: "typescript"
         versions: [">=7"]
+      # The types follow the Node version the app is built with (24, in CI and on the server).
+      # Raise this together with node-version in ci.yml.
+      - dependency-name: "@types/node"
+        versions: [">=25"]
