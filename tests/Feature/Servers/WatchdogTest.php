@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Notifications\ServerAlert;
 use App\Servers\FakeMinecraftProbe;
 use App\Servers\FakeRemoteShell;
+use App\Servers\Firewall;
 use App\Servers\LogPuller;
 use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
@@ -414,7 +415,7 @@ class WatchdogTest extends TestCase
         $this->assertNull($this->cloud()->findServer($vpsId));
         // Never online: prepare.sh ran, but there was no world to save. Before the VPS was
         // deleted, the app pulled its last log lines (#5367).
-        $this->assertSame([WorldSync::PREPARE_COMMAND, RunLog::fallbackCommand($server)], array_column($this->shell()->commands(), 'command'));
+        $this->assertSame([WorldSync::PREPARE_COMMAND, Firewall::CONFIRM, RunLog::fallbackCommand($server)], array_column($this->shell()->commands(), 'command'));
         $this->assertAlerted("Broken didn't start");
     }
 

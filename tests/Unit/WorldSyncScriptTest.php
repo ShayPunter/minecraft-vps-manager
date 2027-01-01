@@ -195,6 +195,26 @@ class WorldSyncScriptTest extends TestCase
         }
     }
 
+    public function test_the_firewall_goes_on_right_before_the_start_and_under_a_closed_port(): void
+    {
+        $server = $this->server();
+        $server->extra_ports = '24454/udp, 8123';
+        $script = WorldSync::prepareFiles($server, null, null, closed: true)['/root/.mvm/prepare.sh'][0];
+
+        $this->assertStringContainsString("OPEN='25565/tcp 24454/udp 8123'\n", $script);
+        $on = strpos($script, 'elif firewall_on; then');
+        $this->assertNotFalse($on);
+        $this->assertLessThan($on, strpos($script, 'chown -R minecraft:minecraft /opt/minecraft'));
+        // #6115: "nobody can join" is put on top of it.
+        $this->assertLessThan(strpos($script, 'shut iptables'), $on);
+        // The way back is there before the firewall is.
+        $this->assertLessThan(strpos($script, 'ufw --force enable'), strpos($script, 'systemd-run --quiet'));
+
+        $server->extra_ports = "1' ; reboot";
+        $this->expectException(InvalidArgumentException::class);
+        WorldSync::prepareFiles($server, null, null);
+    }
+
     public function test_saves_leave_symbolic_links_out(): void
     {
         foreach ([WorldSync::saveFiles($this->server(), $this->sftp()), WorldSync::saveFiles($this->server(), $this->s3(), $this->upload())] as $files) {

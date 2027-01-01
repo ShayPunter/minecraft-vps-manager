@@ -694,6 +694,25 @@ function toggleFallback(name: string, on: boolean): void {
         </div>
 
         <div class="grid gap-2">
+            <Label for="extra_ports">Extra open ports</Label>
+            <Input
+                id="extra_ports"
+                name="extra_ports"
+                maxlength="200"
+                :default-value="server?.extra_ports ?? ''"
+                placeholder="24454/udp, 8123/tcp"
+                aria-describedby="extra-ports-help"
+                data-test="extra-ports"
+            />
+            <p id="extra-ports-help" class="text-sm text-muted-foreground">
+                The VPS's firewall lets players in on Minecraft's own port only.
+                Add a port here for a mod that needs one, like voice chat or a
+                web map. A change counts from the next start.
+            </p>
+            <InputError :message="errors.extra_ports" />
+        </div>
+
+        <div class="grid gap-2">
             <Label for="boot_timeout_minutes"
                 >Give up on a start after (minutes)</Label
             >

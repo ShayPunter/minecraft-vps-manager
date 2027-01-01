@@ -973,6 +973,24 @@ class ServerLauncher
             $this->archives->markChecked($archive, $m[1], ServerFiles::fromSaveOutput($result->output));
         }
 
+        // The firewall is on now: the start only counts once the app got in again (#7212).
+        try {
+            $firewall = $this->shell->run($run->ipv4, Firewall::CONFIRM, 30, $run->ssh_private_key, $run->ssh_host_key);
+        } catch (RemoteShellException $e) {
+            Log::warning("Run {$run->id}: couldn't log in after the firewall went on; it goes off by itself: {$e->getMessage()}");
+            $this->log->append($run, 'prepare', 'The app couldn\'t log in again yet with the firewall on. Trying again; the firewall goes off by itself if that doesn\'t work.');
+            $this->retryPrepare($run);
+
+            return;
+        }
+
+        if (str_contains($firewall->output, 'firewall=off')) {
+            Log::warning("Run {$run->id}: this VPS runs without its firewall; the server's log says why.");
+        } elseif (str_contains($firewall->output, 'firewall=unknown')) {
+            // The timer is still there, or was never made: it goes off by itself at worst.
+            Log::warning("Run {$run->id}: couldn't end the firewall's undo timer.");
+        }
+
         $run->refresh();
 
         if ($run->status !== RunStatus::Starting) {

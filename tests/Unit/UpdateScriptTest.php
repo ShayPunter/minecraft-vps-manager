@@ -222,6 +222,39 @@ class UpdateScriptTest extends TestCase
         $this->assertStringContainsString("Couldn't add the firewall rule", $output);
     }
 
+    public function test_the_firewall_opens_ssh_for_the_app_only_and_a_failure_starts_without_it(): void
+    {
+        $script = $this->prepare(Software::Vanilla, new InstallPlan(Software::Vanilla, '26.3', 'Vanilla 26.3', [$this->jar(str_repeat('0', 40))]));
+        $off = "{$this->root}/firewall-off";
+        $script = str_replace("OFF='/root/.mvm/firewall-off'", "OFF='{$off}'", $script);
+        $run = fn (string $ssh): array => $this->runPart(str_replace('# The firewall (#7212)', "SSH_CONNECTION='{$ssh}'\n# The firewall (#7212)", $script), "SSH_CONNECTION='", 'systemctl start "$UNIT"');
+        $this->bin('ufw', "echo \"\$*\" >> '{$this->root}/calls'");
+        $this->bin('systemctl', ':');
+        $this->bin('systemd-run', "echo undo >> '{$this->root}/calls'");
+
+        $this->assertSame([0, 'The firewall is on. Open to everyone: 25565/tcp.'], $run('203.0.113.7 50000 198.51.100.1 22'));
+        $this->assertSame([
+            '--force reset', 'default deny incoming', 'default allow outgoing',
+            'allow proto tcp from 203.0.113.7 to any port 22', 'allow 25565/tcp', 'undo', '--force enable',
+        ], file("{$this->root}/calls", FILE_IGNORE_NEW_LINES));
+        $this->assertFileDoesNotExist($off);
+
+        // No timer to undo it, or no address to let in: it's off, and stays off on the next try.
+        foreach (['203.0.113.7 50000 198.51.100.1 22' => 'exit 1', '' => ':'] as $ssh => $timer) {
+            file_put_contents("{$this->root}/calls", '');
+            $this->bin('systemd-run', $timer);
+            [$exit, $output] = $run($ssh);
+            $this->assertSame(0, $exit);
+            $this->assertStringContainsString('starting without it', $output);
+            $calls = file("{$this->root}/calls", FILE_IGNORE_NEW_LINES);
+            $this->assertNotContains('--force enable', $calls);
+            $this->assertSame('--force disable', end($calls));
+            $this->assertFileExists($off);
+            $this->assertStringContainsString('stays off', $run($ssh)[1]);
+            unlink($off);
+        }
+    }
+
     public function test_a_world_that_leaves_paper_gets_vanillas_folders(): void
     {
         $dir = "{$this->root}/dir";

@@ -192,6 +192,17 @@ server packs, is unpacked from inside that folder) and starts Minecraft. A serve
 saved world starts with a new one. If the download or the check fails, the start fails and
 the VPS is deleted.
 
+### The firewall
+
+Right before Minecraft starts, the VPS's own firewall (ufw) goes on: Minecraft's port is open to
+everyone, SSH only to the address the app logs in from, and nothing else comes in. A mod that
+needs its own port (voice chat, a web map) gets it under **Extra open ports** on the server's
+edit page, from the next start. The app then logs in once more; if it can't, the firewall goes
+off by itself after three minutes and the server's log says so.
+
+Moving the app to another machine, or giving it another address? Stop every server first: a
+running VPS only accepts SSH from the old address, so the app couldn't save and stop it.
+
 ### When Minecraft crashes
 
 systemd restarts Minecraft 10 seconds after any exit, a crash or a clean one (`Restart=always`).

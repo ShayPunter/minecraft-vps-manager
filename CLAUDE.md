@@ -154,6 +154,11 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   with nobody on, counted from `online_at` or the last ping with players, so boot time never
   counts; `ServerRun::idleStopsAt()`, which `ServerPresenter` also sends as `stops_at` +
   `stops_in_seconds` so the pages count down to the same minute with `useCountdown`, #5378).
+  Firewall (#7212, `App\Servers\Firewall`): prepare.sh switches ufw on right before the start:
+  25565/tcp and `servers.extra_ports` for everyone, 22 only for the address in `$SSH_CONNECTION`.
+  A `systemd-run` timer (`mvm-firewall-undo`, 180 s) switches it off again unless the app logs in
+  (`Firewall::CONFIRM`) and ends it; `prepared_at` is only set after that login. `ufw` comes before
+  `closedPortScript()`, whose DROP must stay on top.
   Maximum uptime (#7837): `servers.max_uptime_hours` (1–720, null = no limit), read live.
   `stopAtMaxUptime()` stops an online run that many hours after `online_at`, whoever is on
   (`stop_reason` `max_uptime`, the normal saving stop), with one alert an hour before
