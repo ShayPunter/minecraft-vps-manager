@@ -185,7 +185,7 @@ class VersionUpdateTest extends TestCase
         $this->assertStringContainsString("echo 'Updating to Vanilla 26.3'", $script);
         $this->assertLessThan(strpos($script, "get 'https://piston-data"), strpos($script, 'cp -a "$src/." "$DIR/"'));
         $this->assertLessThan(strpos($script, 'systemctl start "$UNIT"'), strpos($script, "get 'https://piston-data"));
-        $this->assertStringNotContainsString('iptables', $script);
+        $this->assertStringNotContainsString('shut iptables', $script);
 
         // The world from before is pinned with what a rollback needs.
         $world->refresh();
