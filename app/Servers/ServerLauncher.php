@@ -609,7 +609,7 @@ class ServerLauncher
      * world and deletes the VPS. False when there's nothing to stop (ended, still being
      * created, or already stopping).
      *
-     * @param  string  $reason  idle, admin, starter, crash_loop, update (#6115: "Update now" is done)
+     * @param  string  $reason  idle, max_uptime (#7837), admin, starter, crash_loop, update (#6115: "Update now" is done)
      * @param  bool  $force  skip the world save (an admin's "delete without saving" after a failed stop)
      */
     public function requestStop(ServerRun $run, string $reason, bool $force = false): bool

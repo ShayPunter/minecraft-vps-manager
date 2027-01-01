@@ -113,6 +113,8 @@ class ServerPresenter
             // this answer, so the page counts down without trusting the viewer's clock.
             // 0 = due: the watchdog's next minute stops it. Null unless online.
             ...self::idleStop($status === RunStatus::Online ? $run : null, $server->idle_minutes),
+            // When its maximum uptime ends, whoever is on (#7837).
+            'max_uptime_ends_at' => $status === RunStatus::Online ? $run?->maxUptimeEndsAt($server->max_uptime_hours)?->toIso8601String() : null,
             ...self::bootEstimate($server, $run, $status),
             // Its next (or current) start downloads and installs a whole modpack (#6743).
             'installs_pack' => $server->software->isPack() && BootEstimate::installs($server),
@@ -267,7 +269,7 @@ class ServerPresenter
         }
 
         return [
-            'reason' => in_array($run->stop_reason, ['idle', 'admin', 'starter', 'update'], true) ? $run->stop_reason : 'other',
+            'reason' => in_array($run->stop_reason, ['idle', 'max_uptime', 'admin', 'starter', 'update'], true) ? $run->stop_reason : 'other',
             'at' => $run->ended_at->toIso8601String(),
             'saved' => $run->saved_world_archive_id !== null,
         ];

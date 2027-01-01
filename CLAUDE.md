@@ -146,6 +146,10 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   with nobody on, counted from `online_at` or the last ping with players, so boot time never
   counts; `ServerRun::idleStopsAt()`, which `ServerPresenter` also sends as `stops_at` +
   `stops_in_seconds` so the pages count down to the same minute with `useCountdown`, #5378).
+  Maximum uptime (#7837): `servers.max_uptime_hours` (1–720, null = no limit), read live.
+  `stopAtMaxUptime()` stops an online run that many hours after `online_at`, whoever is on
+  (`stop_reason` `max_uptime`, the normal saving stop), with one alert an hour before
+  (`max_uptime_alerted_hours`); the cards show the time (`max_uptime_ends_at`).
   Start estimates (#5379, `App\Servers\BootEstimate`): median Start → Online of the
   server's last 5 runs that came online, installs (installable software, run without a
   world archive) and ordinary starts counted apart, else no estimate. Never other servers'

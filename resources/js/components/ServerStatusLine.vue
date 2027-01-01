@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import ServerLogController from '@/actions/App/Http/Controllers/Admin/ServerLogController';
 import BootEstimateNote from '@/components/BootEstimateNote.vue';
 import IdleStopNote from '@/components/IdleStopNote.vue';
-import { stoppedText } from '@/lib/stopped';
+import { latestStopText, stoppedText } from '@/lib/stopped';
 import type { ServerSummary } from '@/types/servers';
 
 /**
@@ -20,6 +20,7 @@ const starting = computed(() =>
     ['provisioning', 'booting', 'starting'].includes(props.server.status),
 );
 const stopped = computed(() => stoppedText(props.server));
+const latestStop = computed(() => latestStopText(props.server));
 const showLog = computed(
     () =>
         props.log &&
@@ -45,6 +46,12 @@ const showLog = computed(
                 minutes, it's restarted.</template
             >
             <IdleStopNote v-else :server="server" />
+            <span
+                v-if="latestStop"
+                class="block"
+                data-test="server-latest-stop"
+                >{{ latestStop }}</span
+            >
         </p>
         <p
             v-else-if="starting || server.status === 'stopping'"

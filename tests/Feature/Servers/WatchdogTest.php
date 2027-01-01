@@ -552,6 +552,68 @@ class WatchdogTest extends TestCase
             ->where('servers.0.stops_in_seconds', null));
     }
 
+    public function test_a_maximum_uptime_stops_it_with_players_on_and_warns_an_hour_before(): void
+    {
+        $run = $this->online(['idle_minutes' => 15, 'max_uptime_hours' => 3]);
+        $endsAt = $run->online_at?->addHours(3)->toIso8601String();
+        $this->probe()->setPlayers(4);
+        $card = fn (): array => ServerPresenter::one(Server::query()->sole()->load('activeRun', 'latestRun'));
+
+        $this->assertSame($endsAt, $card()['max_uptime_ends_at']);
+
+        $this->travel(119)->minutes();
+        $this->watch();
+        Notification::assertNothingSent();
+
+        $this->travel(1)->minutes();
+        $this->watch();
+        $this->travel(1)->minutes();
+        $this->watch();
+        Notification::assertSentOnDemandTimes(ServerAlert::class, 1);
+        $this->assertAlerted('Vanilla stops in 60 minutes');
+
+        $this->travel(58)->minutes();
+        $this->watch();
+        $this->assertSame(RunStatus::Online, $run->refresh()->status);
+
+        $this->travel(1)->minutes();
+        $this->watch();
+        $run->refresh();
+        $this->assertSame(RunStatus::Stopped, $run->status);
+        $this->assertSame('max_uptime', $run->stop_reason);
+        $this->assertNotNull($run->saved_world_archive_id, 'The world is saved like on any stop.');
+        $this->assertNull($this->cloud()->findServer((int) $run->provider_server_id));
+        $this->assertNull($card()['max_uptime_ends_at']);
+        $this->assertSame('max_uptime', $card()['last_stop']['reason']);
+    }
+
+    public function test_a_changed_maximum_uptime_counts_for_the_running_server(): void
+    {
+        $run = $this->online(['idle_minutes' => 15]);
+        $this->probe()->setPlayers(1);
+
+        $this->travel(5)->hours();
+        $this->watch();
+        $this->assertSame(RunStatus::Online, $run->refresh()->status, 'No limit unless one is set.');
+
+        // Six hours: warned now. Then eight: warned again an hour before that.
+        $run->server->update(['max_uptime_hours' => 6]);
+        $this->watch();
+        $run->server->update(['max_uptime_hours' => 8]);
+        $this->travel(2)->hours();
+        $this->watch();
+        $this->assertSame(RunStatus::Online, $run->refresh()->status);
+        Notification::assertSentOnDemandTimes(ServerAlert::class, 2);
+
+        // Less than it has been on already: it stops at the next minute, also when Minecraft
+        // doesn't answer.
+        $this->probe()->silent();
+        $run->server->update(['max_uptime_hours' => 1]);
+        $this->watch();
+        $this->assertSame('max_uptime', $run->refresh()->stop_reason);
+        Notification::assertSentOnDemandTimes(ServerAlert::class, 2);
+    }
+
     public function test_the_starter_and_admins_can_stop_others_cant(): void
     {
         $starter = User::factory()->create();

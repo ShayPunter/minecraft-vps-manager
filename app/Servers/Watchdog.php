@@ -17,7 +17,8 @@ use Throwable;
  * Keeps the bill down without losing a world (#5283).
  *
  *   watch() every minute: moves starting runs on, gives up on runs that never come online,
- *           and stops online servers nobody has played on for the server's idle minutes.
+ *           stops online servers at their maximum uptime (#7837), and those nobody has
+ *           played on for the server's idle minutes.
  *   sweep() every 10 minutes: deletes VPSes with the app's label that no active run knows,
  *           retries failed stops, deletes the app's DNS records no active run owns (#5338),
  *           fixes the waker's records and icons (#5620), checks versions against the saved
@@ -42,6 +43,7 @@ class Watchdog
     {
         $this->launcher->advanceActive(force: true);
         $this->abandonSlowStarts();
+        $this->stopAtMaxUptime();
         $this->stopIdleServers();
         $this->logPuller->pullSilent();
     }
@@ -150,6 +152,51 @@ class Watchdog
                 if ($run->update_state !== UpdateState::Failed) {
                     $this->alerter->send("{$run->server->name} didn't start", $error, $run->server->name);
                 }
+            });
+    }
+
+    /**
+     * The server's maximum uptime (#7837), counted from when it came online: a normal stop,
+     * whoever is on and whether or not Minecraft answers. Admins hear about it an hour before.
+     */
+    private function stopAtMaxUptime(): void
+    {
+        ServerRun::query()
+            ->active()
+            ->where('status', RunStatus::Online)
+            ->whereHas('server', fn ($query) => $query->whereNotNull('max_uptime_hours'))
+            ->with('server')
+            ->get()
+            ->each(function (ServerRun $run): void {
+                $hours = $run->server->max_uptime_hours;
+                $endsAt = $run->maxUptimeEndsAt($hours);
+
+                if ($endsAt === null) {
+                    return;
+                }
+
+                if ($endsAt->lessThanOrEqualTo(now())) {
+                    $this->launcher->requestStop($run, 'max_uptime');
+
+                    return;
+                }
+
+                // With a limit of one hour the warning would come with the start itself.
+                if ($hours === 1 || $run->max_uptime_alerted_hours === $hours || $endsAt->greaterThan(now()->addHour())) {
+                    return;
+                }
+
+                $run->max_uptime_alerted_hours = $hours;
+                $run->save();
+
+                $minutes = (int) ceil(now()->diffInSeconds($endsAt) / 60);
+
+                $this->alerter->send(
+                    "{$run->server->name} stops in {$minutes} ".($minutes === 1 ? 'minute' : 'minutes'),
+                    "It reaches its maximum uptime of {$hours} hours then. The world is saved and the server stops, also with players on. "
+                    .'To keep it online longer, raise "Stop after a maximum uptime" under Machine on the server page.',
+                    $run->server->name,
+                );
             });
     }
 

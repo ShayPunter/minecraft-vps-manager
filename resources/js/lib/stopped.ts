@@ -35,6 +35,16 @@ function ago(at: Date, now: Date): string {
         : clock(at, now);
 }
 
+/** The end of a server's maximum uptime (#7837): "Stops at 21:40 at the latest." */
+export function latestStopText(
+    server: Pick<ServerSummary, 'max_uptime_ends_at'>,
+    now: Date = new Date(),
+): string | null {
+    return server.max_uptime_ends_at === null
+        ? null
+        : `Stops ${clock(new Date(server.max_uptime_ends_at), now)} at the latest, also with players on.`;
+}
+
 /** Why and when a server stopped (#6741), without anyone's name. */
 export function stoppedText(
     server: Pick<ServerSummary, 'last_stop' | 'idle_minutes'>,
@@ -52,6 +62,8 @@ export function stoppedText(
     switch (stop.reason) {
         case 'idle':
             return `Stopped ${ago(at, now)}: nobody was on for ${server.idle_minutes} ${server.idle_minutes === 1 ? 'minute' : 'minutes'}.${saved}`;
+        case 'max_uptime':
+            return `Stopped ${clock(at, now)}: it had been online for as long as it may.${saved}`;
         case 'admin':
             return `Stopped by an admin ${clock(at, now)}.${saved}`;
         case 'starter':
