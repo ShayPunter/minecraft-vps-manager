@@ -168,7 +168,8 @@ test('the form keeps what was picked and says what it changes by itself', async 
     await maxUptime.fill('12');
     await page.locator('[data-test="save-server"]').click();
     await expect(page.getByText('Saved Kept Choices.')).toBeVisible();
-    await page.reload();
+    // Saving goes back to the list.
+    await page.goto('/admin/servers/kept-choices/edit');
     await openSection(page, 'machine');
     await expect(maxUptime).toHaveValue('12');
     const price = page.locator('[data-test="type-price"]');
