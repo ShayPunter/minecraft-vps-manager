@@ -281,6 +281,13 @@ class E2ESeeder extends Seeder
                 'created_at' => now()->subYear(),
             ]);
         }
+
+        // account-hardening.spec (#7184): logs out and presses Back.
+        User::factory()->create([
+            'name' => 'Lee Leaver',
+            'email' => 'leaver@example.com',
+            'created_at' => now()->subYear(),
+        ]);
     }
 
     /** Base32; tests/e2e/two-factor.spec.ts makes the codes from them. */

@@ -77,6 +77,7 @@ class PasswordLinkController extends Controller
         Auth::guard('web')->logoutCurrentDevice();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+        Inertia::clearHistory();
 
         // The link stands in for the password only, never for the second factor.
         if ($user->hasEnabledTwoFactorAuthentication()) {

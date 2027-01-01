@@ -200,10 +200,16 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   exit 1, WARN doesn't fail. Never prints a secret (tested). The Forge setup steps are in the README.
 - Security headers (#5533, `App\Http\Middleware\SecurityHeaders`, appended globally): HSTS
   one year (no includeSubDomains/preload), CSP `base-uri 'self'; object-src 'none';
-  frame-ancestors 'none'` only (the layout's dark-mode script is inline, so a full CSP needs
-  a nonce), nosniff, Permissions-Policy, and Referrer-Policy strict-origin-when-cross-origin
+  frame-ancestors 'none'`, nosniff, Permissions-Policy, and Referrer-Policy strict-origin-when-cross-origin
   unless the response set its own (the share page keeps no-referrer). No X-Frame-Options:
   nginx sends SAMEORIGIN and frame-ancestors wins. `SecurityHeadersTest`.
+  The full policy (#7185) goes out report-only on HTML pages; enforcing it is a later step. Scripts need the response's
+  nonce (`Vite::cspNonce()`), so a new inline script needs `nonce="..."`. A page that sends to another origin names it in
+  the request attribute `SecurityHeaders::CONNECT_TO`; the policy belongs to the document, so such a page has to open as a
+  whole page (`Inertia::location`, see `ServerController::edit` and the S3 bucket). Every E2E test fails on a break.
+- Logging out (#7184): `config/inertia.php` encrypts the browser's history, and logging out, deleting the account and opening a
+  password link call `Inertia::clearHistory()`, so Back shows nothing. New form fields that hold a secret go in
+  `dontFlash` in `bootstrap/app.php`. `LeftBehindTest`.
 - Cloudflare (#5703): the site answers through Cloudflare, so `bootstrap/app.php` trusts
   X-Forwarded-For/-Proto from Cloudflare's published ranges only (`config/trustedproxy.php`,
   copied from MCPacks; `TRUSTED_PROXIES` replaces the list). `$request->ip()` is then the

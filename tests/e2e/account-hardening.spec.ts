@@ -45,3 +45,33 @@ test('forgot password never tells who has an account', async ({ page }) => {
         );
     }
 });
+
+// Card 7184: the browser can't show the last pages after logging out.
+test('Back shows no page from before logging out', async ({ page }) => {
+    await logIn(page, 'leaver@example.com');
+    await page.goto('/settings/profile');
+    await page.locator('a[href$="/settings/appearance"]').first().click();
+    await expect(page).toHaveURL(/\/settings\/appearance$/);
+    await page.locator('[data-test="sidebar-menu-button"]').click();
+    await page.locator('[data-test="logout-button"]').click();
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByText('leaver@example.com')).toHaveCount(0);
+});
+
+// Card 7185: the check in fixtures.ts only says something when the browser reports a break.
+test('the browser reports what the full policy would block', async ({
+    page,
+    consoleErrors,
+}) => {
+    await page.goto('/login');
+    await page.evaluate(() => {
+        const script = document.createElement('script');
+        script.textContent = 'window.ranWithoutNonce = true';
+        document.head.append(script);
+    });
+    await expect.poll(() => consoleErrors.join()).toContain('script-src');
+    consoleErrors.length = 0;
+});
