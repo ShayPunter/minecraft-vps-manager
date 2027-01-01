@@ -162,7 +162,12 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   the VPS name so a run still provisioning isn't hit; one alert per run older than
   `MVM_MAX_RUN_HOURS` (8)). Players come from Minecraft's server-list ping
   (`TcpMinecraftProbe::playersOnline`, checked against a real vanilla server in Docker);
-  no answer counts as idle.
+  no answer counts as idle. Every step and every run has its own try (#7215): an unexpected
+  error is logged, the rest goes on, and the command exits 1. `SchedulerAlerts`: that exit alerts
+  once an hour per command, and the sweep alerts when `servers:watch` hasn't finished for 10
+  minutes or the queue worker ran no heartbeat job for 30 (not while it's on another job).
+  `withoutOverlapping(10)` / `(30)`, so a pass that died can't block the next for a day. When the
+  whole scheduler stops, nothing in the app can say so.
 - Stopping: `ServerLauncher::requestStop()` sets `stopping` (atomic update, so two clicks
   or the watchdog can't double up) and queues `StopServerRun` (1 try, 11400 s timeout; the
   database queue's `retry_after` defaults to 14700 for it). `stop()`: a run that was ever

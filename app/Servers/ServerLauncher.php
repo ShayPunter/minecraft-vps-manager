@@ -37,6 +37,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
 
@@ -339,15 +340,20 @@ class ServerLauncher
      * One advance per run at a time (#5752): each run is locked while it's checked, and
      * (without $force) claimed by moving checked_at on in one UPDATE that only matches while
      * it's still due, so two workers that read the same due run make one set of provider calls.
+     *
+     * An error with one run never keeps the others waiting (#7215).
+     *
+     * @return int how many runs couldn't be checked because of an unexpected error
      */
-    public function advanceActive(bool $force = false): void
+    public function advanceActive(bool $force = false): int
     {
         $interval = (int) config('minecraft.check_interval');
+        $failed = 0;
 
         $this->dueRuns($force)
             ->with('server')
             ->get()
-            ->each(function (ServerRun $run) use ($force, $interval): void {
+            ->each(function (ServerRun $run) use ($force, $interval, &$failed): void {
                 // Longer than the worst case of one advance (Hetzner 30 s, Cloudflare 10 s,
                 // the probe and the SSH restart check 20 s), so it can't lapse mid-check.
                 $lock = Cache::lock("mvm:advance:{$run->id}", 180);
@@ -372,10 +378,17 @@ class ServerLauncher
                     Log::warning("Couldn't check run {$run->id}: {$e->getMessage()}");
                     $run->checked_at = now();
                     $run->save();
+                } catch (Throwable $e) {
+                    $failed++;
+                    Log::error("Couldn't check run {$run->id}: ".$e::class.': '.Str::limit($e->getMessage(), 500));
+                    // Not through the model: what it holds may be what couldn't be saved.
+                    ServerRun::query()->whereKey($run->id)->update(['checked_at' => now()]);
                 } finally {
                     $lock->release();
                 }
             });
+
+        return $failed;
     }
 
     /**

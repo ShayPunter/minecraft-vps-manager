@@ -17,14 +17,19 @@ use App\Servers\LogPuller;
 use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
 use App\Servers\RunLog;
+use App\Servers\SchedulerAlerts;
 use App\Servers\ServerLauncher;
 use App\Servers\ServerPresenter;
 use App\Servers\WorldSync;
+use App\Support\Heartbeat;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia;
+use RuntimeException;
 use Tests\Concerns\UsesFakeWorldStorage;
 use Tests\TestCase;
 
@@ -691,6 +696,116 @@ class WatchdogTest extends TestCase
         $this->assertSame(RunStatus::Stopped, $run->refresh()->status);
         $this->assertNull($this->cloud()->findServer($vpsId));
         $this->assertCount($commandsBefore, $this->shell()->commands(), 'A forced delete skips the save.');
+    }
+
+    public function test_an_error_with_one_server_doesnt_keep_the_others_up(): void
+    {
+        config(['minecraft.max_running' => 4]);
+        $broken = $this->online(['name' => 'Broken', 'slug' => 'broken']);
+        $idle = $this->online(['name' => 'Idle', 'slug' => 'idle']);
+        $slow = $this->app->make(ServerLauncher::class)->start(Server::factory()->create(['slug' => 'slow']), null, null)->refresh();
+        $this->cloud()->setStatus((int) $slow->provider_server_id, 'running');
+
+        $this->app->instance(MinecraftProbe::class, new class((string) $broken->ipv4, (string) $slow->refresh()->ipv4) implements MinecraftProbe
+        {
+            public function __construct(private readonly string $broken, private readonly string $slow) {}
+
+            public function acceptsConnections(string $host, int $port): bool
+            {
+                return $host === $this->slow ? throw new RuntimeException('Broken start') : true;
+            }
+
+            public function playersOnline(string $host, int $port): ?int
+            {
+                return $host === $this->broken ? throw new RuntimeException('Broken ping') : 0;
+            }
+        });
+        $this->app->forgetInstance(ServerLauncher::class);
+
+        $this->travel(15)->minutes();
+        $this->artisan('servers:watch')->assertFailed();
+
+        $this->assertSame(RunStatus::Online, $broken->refresh()->status);
+        $this->assertSame(RunStatus::Stopped, $idle->refresh()->status);
+        $this->assertSame('idle', $idle->stop_reason);
+        $this->assertNotNull(Heartbeat::last(Heartbeat::SCHEDULER), 'The scheduler did run.');
+    }
+
+    public function test_an_error_in_one_step_doesnt_skip_the_next_ones(): void
+    {
+        $run = $this->online();
+        $this->app->instance(CloudProvider::class, new class($this->app->make('cache.store')) extends FakeCloudProvider
+        {
+            public function managedServers(): array
+            {
+                throw new RuntimeException('Unexpected');
+            }
+        });
+
+        $this->travel(8)->hours();
+        $run->forceFill(['last_players_at' => now(), 'status' => RunStatus::StopFailed, 'stop_reason' => 'admin'])->save();
+        $this->artisan('servers:sweep')->assertFailed();
+
+        $this->assertSame(RunStatus::Stopped, $run->refresh()->status, 'The failed stop was still tried again.');
+    }
+
+    public function test_a_failing_watchdog_alerts_once_an_hour(): void
+    {
+        $alerts = $this->app->make(SchedulerAlerts::class);
+        $alerts->failed('servers:watch');
+        $alerts->failed('servers:watch');
+        Notification::assertSentTimes(ServerAlert::class, 1);
+        $this->assertAlerted('servers:watch went wrong');
+
+        $alerts->failed('servers:sweep');
+        $this->travel(61)->minutes();
+        $alerts->failed('servers:watch');
+        Notification::assertSentTimes(ServerAlert::class, 3);
+    }
+
+    public function test_the_sweep_says_when_the_watch_or_the_queue_worker_stopped(): void
+    {
+        config(['queue.default' => 'database']);
+        $this->sweep();
+        Notification::assertNothingSent();
+
+        Heartbeat::beat(Heartbeat::SCHEDULER);
+        Heartbeat::beat(Heartbeat::QUEUE);
+        $this->travel(9)->minutes();
+        $this->sweep();
+        Notification::assertNothingSent();
+
+        $this->travel(2)->minutes();
+        $this->sweep();
+        $this->sweep();
+        Notification::assertSentTimes(ServerAlert::class, 1);
+        $this->assertAlerted("The watchdog isn't running");
+
+        // A worker that's on a long job isn't a stopped one.
+        Heartbeat::beat(Heartbeat::SCHEDULER);
+        $this->travel(30)->minutes();
+        Heartbeat::beat(Heartbeat::SCHEDULER);
+        $job = DB::table('jobs')->insertGetId(['queue' => 'default', 'payload' => '{}', 'attempts' => 1, 'reserved_at' => now()->subMinutes(40)->getTimestamp(), 'available_at' => 1, 'created_at' => 1]);
+        $this->sweep();
+        Notification::assertSentTimes(ServerAlert::class, 1);
+
+        DB::table('jobs')->where('id', $job)->delete();
+        $this->sweep();
+        Notification::assertSentTimes(ServerAlert::class, 2);
+        $this->assertAlerted("The queue worker isn't running");
+    }
+
+    public function test_a_watchdog_pass_that_died_blocks_the_next_for_minutes(): void
+    {
+        $expires = [];
+
+        foreach ($this->app->make(Schedule::class)->events() as $event) {
+            if (preg_match('/servers:(watch|sweep)/', (string) $event->command, $m) === 1) {
+                $expires[$m[1]] = $event->withoutOverlapping ? $event->expiresAt : null;
+            }
+        }
+
+        $this->assertSame(['watch' => 10, 'sweep' => 30], $expires);
     }
 
     public function test_the_scheduler_runs_the_watchdog(): void
