@@ -27,6 +27,7 @@ use App\Servers\MinecraftProbe;
 use App\Servers\RemoteShell;
 use App\Servers\SshRemoteShell;
 use App\Servers\TcpMinecraftProbe;
+use App\Waker\Favicons;
 use App\WorldStorage\Links\FakeLinkFetcher;
 use App\WorldStorage\Links\LinkFetcher;
 use App\WorldStorage\Links\PinnedHttpsFetcher;
@@ -120,6 +121,11 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(LinkFetcher::class, fn ($app): LinkFetcher => $app->environment('testing', 'e2e')
             ? new FakeLinkFetcher($app->make(WorldStorage::class))
             : new PinnedHttpsFetcher);
+
+        // Server icons (#7211) go the same way, without the long wait a world gets.
+        $this->app->when(Favicons::class)->needs(LinkFetcher::class)->give(fn ($app): LinkFetcher => $app->environment('testing', 'e2e')
+            ? $app->make(LinkFetcher::class)
+            : new PinnedHttpsFetcher(timeoutSeconds: 10, purpose: 'server icon'));
 
         // Tests and E2E keep worlds in a local folder, whatever the settings say (#5288).
         $this->app->singleton(WorldStorage::class, fn ($app): WorldStorage => new WorldStorage(

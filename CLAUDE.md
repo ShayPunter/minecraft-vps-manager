@@ -915,7 +915,7 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   server; status = name + a state line (Asleep / Starting with `BootEstimate` / Online:
   "refresh" or, with no own record, its IP / Stopping), version name = the state with
   protocol -1 (the client shows it in red where the player count goes), favicon from
-  `Favicons` (the sweep fetches `icon_url` with `Http::` and caches a 64×64 PNG data URI
+  `Favicons` (the sweep fetches `icon_url` with `PinnedHttpsFetcher`, 2 MB and 2048 px at most, and caches a 64×64 PNG data URI
   for a day, failures for an hour; needs GD: local PHP here lacks it, load it with
   `-d extension=<php dir>/ext/php_gd.dll` and run `vendor/bin/phpunit` directly, since
   `artisan test` drops `-d`; CI installs gd). Join = `ServerLauncher::start($server,
