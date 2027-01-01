@@ -228,7 +228,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   copied from MCPacks; `TRUSTED_PROXIES` replaces the list). `$request->ip()` is then the
   visitor, or the VPS for the log shipper, for every per-IP limit and `started_from_ip`.
   Any other address keeps REMOTE_ADDR (`TrustedProxyTest`). Update the ranges from
-  https://www.cloudflare.com/ips if Cloudflare adds one.
+  https://www.cloudflare.com/ips if Cloudflare adds one. The address is the one in CF-Connecting-IP (#8379,
+  `VisitorAddressFromCloudflare`, before TrustProxies). A limit per address uses `App\Http\ClientIp`, never
+  `$request->ip()`: an IPv6 /64 counts as one visitor.
 - Run errors (`server_runs.error`: script output, SSH/provider messages, storage user@host,
   IPs) go to admins only (#5527): `ServerPresenter::errorFor()` gives everyone else
   `PUBLIC_ERROR` on the cards and in the start/stop toasts; the label still shows.

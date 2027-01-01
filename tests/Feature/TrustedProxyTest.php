@@ -81,6 +81,62 @@ class TrustedProxyTest extends TestCase
         );
     }
 
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function forwardedLists(): array
+    {
+        return [
+            'the visitor alone' => ['203.0.113.7'],
+            'two addresses' => ['192.0.2.66, 203.0.113.7'],
+            "one of Cloudflare's own" => ['192.0.2.66, 2a06:98c0:3600::103'],
+            'not an address' => ['nonsense'],
+        ];
+    }
+
+    /** #8379: Cloudflare names the visitor in a header of its own. */
+    #[DataProvider('forwardedLists')]
+    public function test_the_address_cloudflare_names_counts_whatever_the_list_says(string $list): void
+    {
+        $this->assertSame('203.0.113.7', $this->seen([
+            'REMOTE_ADDR' => '162.158.1.20',
+            'HTTP_X_FORWARDED_FOR' => $list,
+            'HTTP_CF_CONNECTING_IP' => '203.0.113.7',
+        ])['ip']);
+    }
+
+    public function test_without_that_header_the_entry_cloudflare_added_counts(): void
+    {
+        $this->assertSame('2a06:98c0:3600::103', $this->seen([
+            'REMOTE_ADDR' => '162.158.1.20',
+            'HTTP_X_FORWARDED_FOR' => '192.0.2.66, 2a06:98c0:3600::103',
+        ])['ip']);
+    }
+
+    public function test_the_cloudflare_header_from_anyone_else_is_ignored(): void
+    {
+        $this->assertSame('198.51.100.9', $this->seen([
+            'REMOTE_ADDR' => '198.51.100.9',
+            'HTTP_X_FORWARDED_FOR' => '203.0.113.6',
+            'HTTP_CF_CONNECTING_IP' => '203.0.113.7',
+        ])['ip']);
+    }
+
+    public function test_one_ipv6_network_shares_the_start_limit_of_guests(): void
+    {
+        Server::factory()->public()->create(['slug' => 'open-world']);
+        $start = fn (string $visitor) => $this->from('/')->post('/servers/open-world/start', [], [
+            'REMOTE_ADDR' => '172.64.10.10', 'HTTP_CF_CONNECTING_IP' => $visitor,
+        ]);
+
+        for ($i = 1; $i <= 5; $i++) {
+            $start("2001:db8:1:2::{$i}")->assertRedirect('/');
+        }
+
+        $start('2001:db8:1:2:ffff::1')->assertTooManyRequests();
+        $start('2001:db8:1:3::1')->assertRedirect('/');
+    }
+
     public function test_guests_behind_one_edge_get_their_own_start_limit_and_address(): void
     {
         Server::factory()->public()->create(['slug' => 'open-world']);

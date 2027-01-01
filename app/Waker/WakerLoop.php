@@ -2,6 +2,7 @@
 
 namespace App\Waker;
 
+use App\Http\ClientIp;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
@@ -29,7 +30,7 @@ final class WakerLoop
     /** @var resource|null */
     private $server = null;
 
-    /** @var array<int, array{socket: resource, session: Session, ip: string, out: string, deadline: float, closing: bool}> */
+    /** @var array<int, array{socket: resource, session: Session, ip: string, visitor: string, out: string, deadline: float, closing: bool}> */
     private array $connections = [];
 
     private int $nextId = 1;
@@ -136,7 +137,8 @@ final class WakerLoop
         }
 
         $ip = self::ipOf((string) $peer);
-        $fromIp = count(array_filter($this->connections, fn (array $c): bool => $c['ip'] === $ip));
+        $visitor = ClientIp::group($ip);
+        $fromIp = count(array_filter($this->connections, fn (array $c): bool => $c['visitor'] === $visitor));
 
         if (count($this->connections) >= $this->maxConnections || $fromIp >= $this->maxPerIp) {
             fclose($socket);
@@ -149,6 +151,7 @@ final class WakerLoop
             'socket' => $socket,
             'session' => new Session($this->replies, $ip, $this->limit),
             'ip' => $ip,
+            'visitor' => $visitor,
             'out' => '',
             'deadline' => microtime(true) + $this->timeoutSeconds,
             'closing' => false,
