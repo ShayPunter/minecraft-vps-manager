@@ -110,9 +110,9 @@ const changesEmail = computed(() => email.value !== user.value.email);
             data-test="new-email"
         >
             <p>
-                To switch to <strong class="break-all">{{ newEmail }}</strong
-                >, open the link we sent there. It works for 24 hours, in a
-                browser where you're logged in.
+                To switch to <strong class="break-all">{{ newEmail }}</strong>,
+                open the link we sent there. It works for 24 hours, in a browser
+                where you're logged in.
             </p>
             <Form
                 v-bind="EmailChangeController.destroy.form()"

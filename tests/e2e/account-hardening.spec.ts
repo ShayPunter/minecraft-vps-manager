@@ -60,6 +60,10 @@ test('the link sent to a new email address switches to it after logging in', asy
         page.getByRole('textbox', { name: 'Email address' }),
     ).toHaveValue('moved@example.com');
 
+    // Opened again as its own page, with its message there before the layout.
+    await page.goto(`/settings/profile/new-email/${'e2e0'.repeat(10)}`);
+    await expect(page.getByText("This link doesn't work.")).toBeVisible();
+
     await logOut(page);
     await logIn(page, 'moved@example.com');
 });
