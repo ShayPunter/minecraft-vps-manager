@@ -75,7 +75,7 @@ class AccountHardeningTest extends TestCase
             'current_password' => 'wrong-password',
         ])->assertSessionHasErrors('current_password');
 
-        $this->assertSame('old@example.com', $user->fresh()->email);
+        $this->assertFalse($user->emailChange()->exists());
 
         $this->patch(route('profile.update'), [
             'name' => $user->name,
@@ -83,7 +83,9 @@ class AccountHardeningTest extends TestCase
             'current_password' => 'password',
         ])->assertSessionHasNoErrors();
 
-        $this->assertSame('new@example.com', $user->fresh()->email);
+        // It counts once the link in the mail is opened (#7179, EmailChangeTest).
+        $this->assertSame('new@example.com', $user->emailChange()->sole()->email);
+        $this->assertSame('old@example.com', $user->fresh()->email);
     }
 
     public function test_a_name_change_needs_no_password(): void
