@@ -184,7 +184,9 @@ outlines and focus rings in light and dark (#6737; the colour rules are in `reso
   once an hour per command, and the sweep alerts when `servers:watch` hasn't finished for 10
   minutes or the queue worker ran no heartbeat job for 30 (not while it's on another job).
   `withoutOverlapping(10)` / `(30)`, so a pass that died can't block the next for a day. When the
-  whole scheduler stops, nothing in the app can say so.
+  whole scheduler stops, nothing in the app can say so: `OutsideCheck` (#9347) calls `MVM_OUTSIDE_CHECK_URL`
+  after every watch pass, also a failed one, and that service warns when the calls stop. Its address is a
+  secret: messages and logs only name the host.
 - Stopping: `ServerLauncher::requestStop()` sets `stopping` (atomic update, so two clicks
   or the watchdog can't double up) and queues `StopServerRun` (1 try, 11400 s timeout; the
   database queue's `retry_after` defaults to 14700 for it). `stop()`: a run that was ever

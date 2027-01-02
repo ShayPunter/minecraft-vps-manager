@@ -10,6 +10,7 @@ use App\Jobs\QueueHeartbeat;
 use App\Models\Server;
 use App\Models\User;
 use App\Servers\AlertWebhook;
+use App\Servers\OutsideCheck;
 use App\Servers\SshKeyPair;
 use App\Support\Heartbeat;
 use App\WorldStorage\StorageUnavailable;
@@ -39,6 +40,7 @@ class Doctor extends Command
         $this->checkSshKeys();
         $this->checkQueue();
         $this->checkScheduler();
+        $this->checkOutsideCheck();
         $this->checkAdmins();
         $this->checkWorldStorage($storage);
         $this->checkDns($dns);
@@ -147,6 +149,24 @@ class Doctor extends Command
 
         $this->row('FAIL', 'Scheduler', ($last === null ? "servers:watch hasn't run yet." : "servers:watch last ran {$last->diffForHumans()}.")
             .' Turn on the Laravel scheduler for this site in Forge (it runs schedule:run every minute).');
+    }
+
+    /** Optional (#9347), so a WARN at most. */
+    private function checkOutsideCheck(): void
+    {
+        $check = app(OutsideCheck::class);
+
+        if ($check->host() === null) {
+            $this->row('OK', 'Outside check', 'Not used (no MVM_OUTSIDE_CHECK_URL). Nobody warns when the whole scheduler stops.');
+
+            return;
+        }
+
+        $problem = $check->signal();
+
+        $problem === null
+            ? $this->row('OK', 'Outside check', "{$check->host()} got a signal. It gets one every minute.")
+            : $this->row('WARN', 'Outside check', $problem);
     }
 
     /**
