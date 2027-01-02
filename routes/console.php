@@ -1,5 +1,6 @@
 <?php
 
+use App\Servers\OutsideCheck;
 use App\Servers\SchedulerAlerts;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -13,7 +14,9 @@ Artisan::command('inspire', function () {
 // and stop idle ones (world saved first). Runs whether anyone has a page open or not.
 // A pass that died holds the next ones up for 10 minutes at most, not Laravel's 24 hours (#7215).
 Schedule::command('servers:watch')->everyMinute()->withoutOverlapping(10)
-    ->onFailure(fn (SchedulerAlerts $alerts) => $alerts->failed('servers:watch'));
+    ->onFailure(fn (SchedulerAlerts $alerts) => $alerts->failed('servers:watch'))
+    // Someone outside warns when this stops (#9347).
+    ->after(fn (OutsideCheck $check) => $check->afterWatch());
 
 // Delete VPSes no run knows about, retry failed stops, alert on very long runs.
 Schedule::command('servers:sweep')->everyTenMinutes()->withoutOverlapping(30)

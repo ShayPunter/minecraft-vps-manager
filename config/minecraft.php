@@ -81,6 +81,9 @@ return [
     'alert_mail' => env('MVM_ALERT_MAIL') ?: null,
     'alert_discord_webhook' => env('MVM_ALERT_DISCORD_WEBHOOK') ?: null,
 
+    // Called after every watchdog pass, so a service outside warns when the calls stop (#9347).
+    'outside_check_url' => env('MVM_OUTSIDE_CHECK_URL') ?: null,
+
     // Java versions offered on the server form (Ubuntu 24.04 openjdk packages).
     'java_versions' => [17, 21, 25],
 ];

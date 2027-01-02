@@ -9,6 +9,7 @@ use App\Models\WorldStorageSetting;
 use App\Support\Heartbeat;
 use App\WorldStorage\WorldStorage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\Concerns\UsesFakeWorldStorage;
 use Tests\TestCase;
 
@@ -126,6 +127,30 @@ class DoctorCommandTest extends TestCase
         $this->artisan('app:doctor')
             ->expectsOutputToContain('servers:watch last ran 10 minutes ago')
             ->assertFailed();
+    }
+
+    public function test_it_tries_the_outside_check_when_one_is_set(): void
+    {
+        $this->ready();
+        config(['queue.default' => 'database']);
+        $this->app['config']->set('queue.connections.database', ['driver' => 'sync']);
+
+        $this->artisan('app:doctor')
+            ->expectsOutputToContain('Not used (no MVM_OUTSIDE_CHECK_URL)')
+            ->assertSuccessful();
+
+        config(['minecraft.outside_check_url' => 'https://uptime.example.com/api/push/s3cr3t']);
+        Http::fake(['uptime.example.com/*' => Http::sequence()->push(['ok' => true])->push(['ok' => false], 404)]);
+
+        $this->artisan('app:doctor')
+            ->expectsOutputToContain('uptime.example.com got a signal.')
+            ->doesntExpectOutputToContain('s3cr3t')
+            ->assertSuccessful();
+
+        $this->artisan('app:doctor')
+            ->expectsOutputToContain('uptime.example.com answered HTTP 404.')
+            ->doesntExpectOutputToContain('s3cr3t')
+            ->assertSuccessful();
     }
 
     public function test_the_scheduled_commands_leave_heartbeats(): void

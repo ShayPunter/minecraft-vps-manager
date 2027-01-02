@@ -40,6 +40,7 @@ one before the VPS is deleted. Servers can't start until world storage is set up
     | `MAIL_*`                    | a real mailer, so alerts arrive (with `log` they only reach the log)                     |
     | `MVM_ALERT_MAIL`            | where alerts go; empty = every admin                                                     |
     | `MVM_ALERT_DISCORD_WEBHOOK` | optional: alerts in a Discord channel too (or set it in Admin → Alerts)                  |
+    | `MVM_OUTSIDE_CHECK_URL`     | optional, in quotes: an address called every minute (Uptime Kuma "Push" monitor)         |
     | `MVM_MAX_RUNNING`           | VPSes at once, across all servers (default 2)                                            |
     | `MVM_GUEST_STARTS_PER_DAY`  | guest starts per server per day, UTC (default 3; 0 = sign-in only)                       |
     | `MVM_GUEST_FREE_SLOTS`      | slots a guest start or a join must leave free for signed-in players (default 1)          |
@@ -122,7 +123,7 @@ one before the VPS is deleted. Servers can't start until world storage is set up
    **Wake on join** on a server that has a subdomain.
 10. **Check it**: `php artisan app:doctor`. It tries the token with one read-only call, checks
     the app can make SSH keys, has the worker run a test job, checks the scheduler ran in the last
-    3 minutes, tests world storage (writes and deletes a small file) and DNS if it's set up, checks the waker answered in the last 3 minutes when a waker address is set, and says where alerts go. It prints no secrets and exits 1 if anything fails (DNS and the waker only warn).
+    3 minutes, tests world storage (writes and deletes a small file) and DNS if it's set up, checks the waker answered in the last 3 minutes when a waker address is set, sends the outside check one signal if it's set, and says where alerts go. It prints no secrets and exits 1 if anything fails (DNS and the waker only warn).
 
 ### How a start works
 
